@@ -1,8 +1,8 @@
 class Termdown < Formula
   desc "Preview Markdown in Rex terminal panes, paired with your Claude Code agents"
   homepage "https://github.com/tarvy/termdown"
-  url "https://github.com/tarvy/termdown.git", tag: "termdown-v0.5.4", revision: "f51c9da60792be6837abc5c5310a4c0b83b777bb"
-  version "0.5.4"
+  url "https://github.com/tarvy/termdown.git", tag: "termdown-v0.5.5", revision: "24b14576dda61ac90a9f873733b78ee8bb425d81"
+  version "0.5.5"
 
   depends_on macos: :sonoma
 
