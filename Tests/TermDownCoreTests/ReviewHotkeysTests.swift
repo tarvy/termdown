@@ -8,7 +8,7 @@ final class ReviewHotkeysTests: XCTestCase {
     XCTAssertEqual(hotkeys.map(\.key), (1...9).map(String.init))
     XCTAssertEqual(
       hotkeys.map(\.type),
-      ["delete", "awkward", "cringe", "shorten", "shorten_hard", "expand", "source", "overstated", "note"])
+      ["delete", "awkward", "cringe", "shorten", "mannered", "expand", "source", "overstated", "note"])
     XCTAssertEqual(hotkeys.last?.prompt, "Instruction for this passage:")
     XCTAssertNil(hotkeys.first?.prompt)
   }
@@ -17,6 +17,42 @@ final class ReviewHotkeysTests: XCTestCase {
     for hotkey in ReviewHotkeys.load() {
       XCTAssertFalse(hotkey.apply?.isEmpty ?? true, "\(hotkey.type) has no apply line")
     }
+  }
+
+  func testKeyFiveMarksManneredProse() throws {
+    let hotkey = try XCTUnwrap(ReviewHotkeys.load().first { $0.key == "5" })
+    XCTAssertEqual(hotkey.type, "mannered")
+    XCTAssertEqual(hotkey.label, "Mannered")
+    XCTAssertEqual(hotkey.hint, "AI-mannered prose: say it plainly")
+    XCTAssertEqual(hotkey.color, "#6d28d9")
+  }
+
+  func testSkillsAreNamedOnlyAsOptional() throws {
+    let hotkeys = ReviewHotkeys.load()
+    let cringe = try XCTUnwrap(hotkeys.first { $0.type == "cringe" }?.apply)
+    let mannered = try XCTUnwrap(hotkeys.first { $0.type == "mannered" }?.apply)
+    XCTAssertTrue(cringe.contains("`de-cringe-writing`"))
+    XCTAssertTrue(mannered.contains("`humanizer`"))
+    XCTAssertTrue(mannered.contains("`elements-of-style:writing-clearly-and-concisely`"))
+    for apply in [cringe, mannered] {
+      XCTAssertTrue(apply.contains("is installed") || apply.contains("are installed"))
+      XCTAssertTrue(apply.contains("Otherwise"), "works without the skill")
+      XCTAssertFalse(apply.contains("\u{2014}"))
+    }
+    XCTAssertTrue(mannered.contains("change only the highlighted"))
+  }
+
+  func testASkillBackedKeyStaysInsideTheHighlight() throws {
+    for type in ["cringe", "mannered"] {
+      let apply = try XCTUnwrap(ReviewHotkeys.load().first { $0.type == type }?.apply)
+      XCTAssertTrue(apply.contains("change only the highlighted `text`"), type)
+    }
+  }
+
+  func testKeyFiveUsesWhicheverOfItsSkillsIsInstalled() throws {
+    let apply = try XCTUnwrap(ReviewHotkeys.load().first { $0.type == "mannered" }?.apply)
+    XCTAssertTrue(apply.contains("whichever"))
+    XCTAssertFalse(apply.contains("run both"))
   }
 
   func testNothingOutsideThisRepositorySuppliesTheSet() throws {
