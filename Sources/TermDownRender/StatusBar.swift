@@ -196,7 +196,7 @@ public struct StatusBar {
   static let legendFallbackColor = RGB(hex: 0x9ca3af)
 
   /// The first word of each label, so `Note...` and `Source?` become `Note` and `Source`. A label whose short form
-  /// an earlier one already took gets a `+`, so `Shorten` and `Shorten a lot` read `Shorten` and `Shorten+`.
+  /// an earlier one already took gets a `+`.
   static func shortLabels(_ labels: [String]) -> [String] {
     var taken = Set<String>()
     return labels.map { full in
