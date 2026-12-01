@@ -272,7 +272,8 @@ final class ReviewHostTests: XCTestCase {
     }
   }
 
-  func testAPaneRexCannotCaptureIsBusy() throws {
+  /// A pane Rex cannot capture is not busy: the person is told the pane could not be read, and nothing is written.
+  func testAPaneRexCannotCaptureIsUnreadableNotBusy() throws {
     let fixture = try EditorFixture(Self.draft, opener: "block:claude")
     let host = fixture.host
     let review = ReviewStore(draft: fixture.file)
@@ -286,7 +287,7 @@ final class ReviewHostTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: review.editsFile.path))
     XCTAssertTrue(host.interaction.review.isOn, "a refused send keeps review on")
     XCTAssertEqual(host.interaction.review.marks.count, 1)
-    XCTAssertEqual(fixture.status, "Agent is busy or has unsent text: finish there, then press s again")
+    XCTAssertEqual(fixture.status, "Could not read the agent's pane: nothing was sent, press s to try again")
   }
 
   /// Enter failed: the handoff sits in the agent's prompt. The pass was written, so it counts as submitted.
@@ -668,10 +669,171 @@ final class ReviewHostTests: XCTestCase {
       prompt: {
         prompted = true
         return "pass"
-      }, target: nil)
+      }, agent: nil)
     XCTAssertEqual(result, .noAgent)
     XCTAssertFalse(prompted)
     XCTAssertEqual(paneCalls(fixture), [])
+  }
+
+  // MARK: Finding the agent's live pane
+
+  nonisolated static let stale = "block:gone"
+  nonisolated static let live = "block:live"
+
+  /// Rex as the live repro had it: the agent's `REX_BLOCK` names a pane Rex no longer has, and the session's real
+  /// pane is `live`. `other` runs something else.
+  func staleRex(_ fixture: EditorFixture, live: String = """
+    {"child":{"pid":300},"foreground":{"pid":500}}
+    """) {
+    let session = EditorFixture.session
+    let runner = fixture.runner
+    let missing = Data("Error: block target \"\(Self.stale)\" not found\n".utf8)
+    runner.reply(
+      to: "block ls -s \(session) --json",
+      (0, Data(#"{"blocks":[{"block_id":"block:other"},{"block_id":"\#(Self.live)"}]}"#.utf8), Data()))
+    runner.reply(to: "block inspect -s \(session) \(Self.stale)", (3, Data(), missing))
+    runner.reply(to: "do com.superlogical.terminal.process -s \(session) -b \(Self.stale) --json", (3, Data(), missing))
+    runner.reply(
+      to: "do com.superlogical.terminal.process -s \(session) -b \(Self.live) --json", (0, Data(live.utf8), Data()))
+    runner.reply(
+      to: "do com.superlogical.terminal.process -s \(session) -b block:other --json",
+      (0, Data(#"{"child":{"pid":310}}"#.utf8), Data()))
+  }
+
+  /// The agent, as `ide_connected` and its environment describe it: process 500, `REX_BLOCK` naming a gone pane.
+  func connectStaleAgent(_ host: ViewerHost, pid: Int32 = 500) {
+    let ide = host.ide ?? IDEBridge(workspaceFolders: [], file: host.interaction.file)
+    ide.standIns = [
+      ConnectedAgent(
+        id: 1, pid: pid, block: Self.stale, session: EditorFixture.session, environmentBlock: Self.stale, title: "claude")
+    ]
+    host.ide = ide
+    reportChosenAgent(host)
+  }
+
+  /// The Rex calls that touch a pane, with the pane they touch.
+  func paneTargets(_ fixture: EditorFixture) -> [String] {
+    fixture.runner.rexCalls.filter { ["capture", "send", "send-key"].contains($0.first) }.map { "\($0[0]) \($0[2])" }
+  }
+
+  /// The regression: an agent whose `REX_BLOCK` names a missing pane, while its real pane is idle and empty, gets the
+  /// pass and Enter in that real pane. Before, the capture of the gone pane failed and the pass was refused as busy.
+  func testAStaleRexBlockStillSendsThePassToTheAgentsLivePane() throws {
+    let processes = FakeProcessTable(parents: [500: 400, 400: 300], terminals: [500: 7, 400: 7, 300: 7, 310: 8])
+    let fixture = try EditorFixture(Self.draft, processes: processes)
+    let host = fixture.host
+    staleRex(fixture)
+    try agentPane("idle-placeholder", fixture: fixture)
+    connectStaleAgent(host)
+    type("m", into: host)
+    try mark("quick", key: "1", in: host)
+    type("s", into: host)
+
+    XCTAssertEqual(fixture.status, "Pass 1 sent to claude")
+    XCTAssertNotEqual(fixture.status, ViewerHost.agentBusyMessage)
+    XCTAssertEqual(
+      paneTargets(fixture),
+      ["capture \(Self.live)", "send \(Self.live)", "capture \(Self.live)", "send-key \(Self.live)"])
+    XCTAssertTrue(exists(ReviewStore(draft: fixture.file).passEditsFile(1)))
+    XCTAssertFalse(host.interaction.review.isOn)
+  }
+
+  /// A pane that cannot be found is reported as not found, never as busy, and nothing is written or sent.
+  func testAnAgentWithNoLivePaneIsNotFoundNotBusy() throws {
+    let processes = FakeProcessTable(parents: [500: 1], terminals: [500: 9, 300: 7, 310: 8])
+    let fixture = try EditorFixture(Self.draft, processes: processes)
+    let host = fixture.host
+    staleRex(fixture, live: #"{"child":{"pid":300}}"#)
+    try paneShows("idle-placeholder", fixture: fixture)
+    connectStaleAgent(host)
+    type("m", into: host)
+    try mark("quick", key: "1", in: host)
+    type("s", into: host)
+
+    XCTAssertEqual(fixture.status, AgentPaneMiss(staleBlock: Self.stale).message)
+    XCTAssertTrue(fixture.status?.hasPrefix("Can't find the agent's pane: its REX_BLOCK (block:gone) is gone") == true)
+    XCTAssertEqual(paneCalls(fixture), [], "no capture, paste or Enter anywhere")
+    XCTAssertFalse(exists(ReviewStore(draft: fixture.file).passEditsFile(1)))
+    XCTAssertEqual(host.interaction.review.marks.count, 1, "the marks are kept for a resend")
+    XCTAssertTrue(host.interaction.review.isOn)
+  }
+
+  /// The pane is there but Rex cannot read it: that is said, not that the agent is busy.
+  func testAPaneRexCannotReadIsNotReportedBusy() throws {
+    let processes = FakeProcessTable(parents: [500: 400, 400: 300], terminals: [500: 7, 400: 7, 300: 7, 310: 8])
+    let fixture = try EditorFixture(Self.draft, processes: processes)
+    let host = fixture.host
+    staleRex(fixture)
+    fixture.runner.reply(to: "capture", (1, Data(), Data("Error: timed out\n".utf8)))
+    connectStaleAgent(host)
+    type("m", into: host)
+    try mark("quick", key: "1", in: host)
+    type("s", into: host)
+
+    XCTAssertEqual(fixture.status, ViewerHost.agentUnreadableMessage)
+    XCTAssertEqual(paneTargets(fixture), ["capture \(Self.live)"])
+    XCTAssertFalse(exists(ReviewStore(draft: fixture.file).passEditsFile(1)))
+  }
+
+  /// The live repro's own shape: a Claude Code background session (process 51976 on a terminal of its own) is shown by
+  /// `claude agents` in `live`, which writes its name into the prompt box. The pass goes there.
+  func testABackgroundSessionGetsThePassInThePaneThatShowsIt() throws {
+    let processes = FakeProcessTable(
+      parents: [51976: 51965, 51965: 1, 54409: 54304, 54304: 54303], terminals: [51976: 10, 54409: 12, 54303: 12, 310: 8])
+    let fixture = try EditorFixture(Self.draft, processes: processes)
+    let sessions = fixture.home.url.appendingPathComponent("claude/sessions", isDirectory: true)
+    try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+    try Data(#"{"pid":51976,"kind":"bg","name":"meadows plan-build-verify rename"}"#.utf8)
+      .write(to: sessions.appendingPathComponent("51976.json"))
+    let host = fixture.host
+    staleRex(fixture, live: String(decoding: try rexFixture("rex-block-process.json"), as: UTF8.self))
+    try agentPane("idle-background-session", fixture: fixture)
+    fixture.runner.reply(
+      to: "capture -b block:other -s \(EditorFixture.session) --format vt --trim",
+      (0, try rexFixture("agent-pane/idle-placeholder.vt"), Data()))
+    connectStaleAgent(host, pid: 51976)
+    type("m", into: host)
+    try mark("quick", key: "1", in: host)
+    type("s", into: host)
+
+    XCTAssertEqual(fixture.status, "Pass 1 sent to claude")
+    XCTAssertEqual(paneTargets(fixture).last, "send-key \(Self.live)")
+    let writes = paneTargets(fixture).filter { $0.hasPrefix("send") }
+    XCTAssertEqual(writes, ["send \(Self.live)", "send-key \(Self.live)"], "the paste and Enter go only to the pane showing it")
+  }
+
+  /// Between finding the pane by its session's name and reading it, the pane switched to another session: nothing is
+  /// sent there.
+  func testAPaneThatNoLongerShowsTheSessionGetsNothing() throws {
+    let processes = FakeProcessTable(parents: [51976: 51965], terminals: [51976: 10, 54303: 12, 310: 8])
+    let fixture = try EditorFixture(Self.draft, processes: processes)
+    let sessions = fixture.home.url.appendingPathComponent("claude/sessions", isDirectory: true)
+    try FileManager.default.createDirectory(at: sessions, withIntermediateDirectories: true)
+    try Data(#"{"pid":51976,"name":"meadows plan-build-verify rename"}"#.utf8)
+      .write(to: sessions.appendingPathComponent("51976.json"))
+    let host = fixture.host
+    staleRex(fixture, live: String(decoding: try rexFixture("rex-block-process.json"), as: UTF8.self))
+    let named = try rexFixture("agent-pane/idle-background-session.vt")
+    let unnamed = try rexFixture("agent-pane/idle-placeholder.vt")
+    let captures = Recorder<String>()
+    let runner = fixture.runner
+    runner.reply(to: "capture -b block:other -s \(EditorFixture.session) --format vt --trim", (0, unnamed, Data()))
+    runner.reply(to: "capture", (0, named, Data()))
+    runner.onCall = { arguments in
+      guard arguments.first == "capture", arguments[2] == Self.live else { return }
+      captures.add(arguments[2])
+      // Found by name on the first read; every read after it shows another session.
+      runner.reply(to: "capture", (0, unnamed, Data()))
+    }
+    connectStaleAgent(host, pid: 51976)
+    type("m", into: host)
+    try mark("quick", key: "1", in: host)
+    type("s", into: host)
+
+    XCTAssertEqual(
+      fixture.status, AgentPaneMiss(backgroundSession: "meadows plan-build-verify rename").message)
+    XCTAssertFalse(fixture.runner.rexCalls.contains { $0.first == "send" || $0.first == "send-key" })
+    XCTAssertFalse(exists(ReviewStore(draft: fixture.file).passEditsFile(1)))
   }
 
   /// The last agent left while a describe for it was still out: that late answer must not bring back a connected,

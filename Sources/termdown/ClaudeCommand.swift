@@ -23,7 +23,10 @@ enum ClaudeCommand {
 
     let environment = ProcessInfo.processInfo.environment
     var port: Int?
-    if let pane = environment["REX_BLOCK"], !pane.isEmpty {
+    // The live pane, as `open` names its opener: $REX_BLOCK can be stale. The agent starts with it in its environment.
+    let caller = CallerPane.locate(environment: environment, rex: OpenCommand.rexExecutable())
+    if let live = caller?.block, live != environment[callerBlockVariable] { setenv(callerBlockVariable, live, 1) }
+    if let pane = caller?.block ?? environment[callerBlockVariable], !pane.isEmpty {
       let session = environment["REX_SESSION"]
       var name: String?
       if let file {

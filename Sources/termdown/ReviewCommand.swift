@@ -12,12 +12,14 @@ enum ReviewCommand {
     case .success(let review) where review.check:
       let file = URL(fileURLWithPath: review.file).standardizedFileURL
       let environment = ProcessInfo.processInfo.environment
+      let caller = CallerPane.locate(environment: environment, rex: OpenCommand.rexExecutable())
       let ownTab = ownTabPreview(
-        file: file.path, previews: OpenCommand.callerTabPreviews(), callerBlock: environment[callerBlockVariable])
+        file: file.path, previews: OpenCommand.callerTabPreviews(callerBlock: caller?.block),
+        callerBlock: caller?.block, callerProcesses: caller?.processes ?? [])
       let check = ReviewCheck(
         file: file.path, fileExists: FileManager.default.fileExists(atPath: file.path),
         rexSession: environment["REX_SESSION"], reviewIsLive: ReviewStore(draft: file).reviewIsLive(),
-        previewHere: ownTab.here, connected: ownTab.connected)
+        previewHere: ownTab.here, connected: ownTab.connected, pane: caller?.block, staleBlock: caller?.staleBlock)
       print(check.text, terminator: "")
       exit(check.status)
     case .success(let review):

@@ -147,7 +147,7 @@ extension ViewerHost {
           let edits = store.passEditsFile(pass)
           trace("review pass \(pass) \(action.rawValue) \(edits.path)")
           return AgentPrompt.review(draft: store.draft.path, edits: edits.path, pass: pass)
-        }, target: ide?.reviewTarget)
+        }, agent: ide?.reviewAgent)
     } catch {
       perform(interaction.show("Could not write the review files", kind: .error, at: Self.now()))
       return
@@ -168,12 +168,17 @@ extension ViewerHost {
           "Could not reach the agent's pane: pass \(pass) is saved, press s to resend", kind: .error, at: Self.now()))
     case .busy:
       perform(interaction.show(Self.agentBusyMessage, kind: .error, at: Self.now()))
+    case .notFound(let miss):
+      perform(interaction.show(miss.message, kind: .error, at: Self.now()))
+    case .unreadable:
+      perform(interaction.show(Self.agentUnreadableMessage, kind: .error, at: Self.now()))
     case .noAgent:
       perform(interaction.show(ViewerInteraction.noAgentMessage, kind: .info, at: Self.now()))
     }
   }
 
   static let agentBusyMessage = "Agent is busy or has unsent text: finish there, then press s again"
+  static let agentUnreadableMessage = "Could not read the agent's pane: nothing was sent, press s to try again"
 
   /// The marks as the painter takes them, rebuilt only when the marks or the prepared document change.
   func reviewAnnotations() -> [(rendered: Range<Int>, color: RGB)] {

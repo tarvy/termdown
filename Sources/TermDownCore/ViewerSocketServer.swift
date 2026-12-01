@@ -49,6 +49,7 @@ public final class ViewerStatus: @unchecked Sendable {
   private let opener: String?
   private var file: URL?
   private var agents: [String] = []
+  private var agentPIDs: [Int32] = []
 
   public init(file: URL? = nil, opener: String?, openedAt: Double = Date().timeIntervalSince1970) {
     self.file = file
@@ -60,13 +61,18 @@ public final class ViewerStatus: @unchecked Sendable {
     lock.withLock { self.file = file }
   }
 
-  /// The Rex blocks of the agents now connected through `/ide`.
-  public func connectedAgents(_ blocks: [String]) {
-    lock.withLock { agents = blocks }
+  /// The Rex blocks and processes of the agents now connected through `/ide`.
+  public func connectedAgents(_ blocks: [String], pids: [Int32] = []) {
+    lock.withLock {
+      agents = blocks
+      agentPIDs = pids
+    }
   }
 
   public var state: ViewerState {
-    lock.withLock { ViewerState(file: file?.path, openedAt: openedAt, opener: opener, agents: agents) }
+    lock.withLock {
+      ViewerState(file: file?.path, openedAt: openedAt, opener: opener, agents: agents, agentPIDs: agentPIDs)
+    }
   }
 }
 
