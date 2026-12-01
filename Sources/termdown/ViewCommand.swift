@@ -19,6 +19,7 @@ enum ViewCommand {
     guard let size = Terminal.size() else { fail("could not read the terminal size", status: 1) }
 
     let paths = SupportPaths(home: FileManager.default.homeDirectoryForCurrentUser)
+    let rexPath = (try? ConfigStore.load(paths))?.rexPath ?? locateExecutable("rex")
     let status = ViewerStatus(file: url, opener: arguments.origin.opener)
     let control = ViewerControl()
     let server = startControlSocket(control, status: status, paths: paths)
@@ -80,12 +81,12 @@ enum ViewCommand {
       ide.stop()
     }
     host.onDocumentShown = { status.show($0) }
-    let environment = ProcessInfo.processInfo.environment
+    let ownEnvironment = ProcessInfo.processInfo.environment
     let editor = EditorCoordinator(
       context: EditorContext(
-        paths: paths, rexPath: (try? ConfigStore.load(paths))?.rexPath ?? locateExecutable("rex"),
-        session: environment["REX_SESSION"], block: environment["REX_BLOCK"], previewSocket: server?.path,
-        ownEnvironment: environment, opener: arguments.origin.opener),
+        paths: paths, rexPath: rexPath,
+        session: ownEnvironment["REX_SESSION"], block: ownEnvironment["REX_BLOCK"], previewSocket: server?.path,
+        ownEnvironment: ownEnvironment, opener: arguments.origin.opener),
       system: EditorSystem(log: { log.write($0) }))
     ide.setPaneLocator { editor.locatePane($0) }
     host.setEditMode(SettingsStore.load(paths).editMode)
