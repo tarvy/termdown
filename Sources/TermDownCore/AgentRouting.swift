@@ -6,17 +6,24 @@ public struct ConnectedAgent: Equatable, Sendable {
   public var id: Int
   /// The agent's process, from its `ide_connected` notification. Nil until it sends one.
   public var pid: Int32?
-  /// The Rex pane the agent runs in, from its environment's `REX_BLOCK`.
+  /// The Rex pane the agent runs in: the live pane found from its process once that is known, else its `REX_BLOCK`.
   public var block: String?
   public var session: String?
+  /// The `REX_BLOCK` the agent's process inherited. It goes stale when the pane is replaced, and a Claude Code
+  /// background session takes it from whichever pane started its host, so it is only a hint.
+  public var environmentBlock: String?
   /// The pane's title, when Rex reports one.
   public var title: String?
 
-  public init(id: Int, pid: Int32? = nil, block: String? = nil, session: String? = nil, title: String? = nil) {
+  public init(
+    id: Int, pid: Int32? = nil, block: String? = nil, session: String? = nil, environmentBlock: String? = nil,
+    title: String? = nil
+  ) {
     self.id = id
     self.pid = pid
     self.block = block
     self.session = session
+    self.environmentBlock = environmentBlock
     self.title = title
   }
 }

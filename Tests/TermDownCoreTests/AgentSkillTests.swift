@@ -99,7 +99,7 @@ final class AgentSkillTests: XCTestCase {
     XCTAssertTrue(
       agentGuide.contains(
         "If a write is refused because the file changed, re-read it and never overwrite the user's saved changes."))
-    XCTAssertEqual(agentStubVersion, "4")
+    XCTAssertEqual(agentStubVersion, "5")
   }
 
   func testGuideTellsAgentsToAskForIDEWhenNotConnected() {
@@ -123,7 +123,9 @@ final class AgentSkillTests: XCTestCase {
 
   func testIdeIsPrefilledInYourOwnPromptWithoutANewline() {
     for (name, text) in [("review stub", agentReviewStub), ("guide", agentGuide), ("review guide", reviewGuide())] {
-      XCTAssertTrue(text.contains(#"`rex send -b "$REX_BLOCK" "/ide"`, with no newline"#), name)
+      XCTAssertTrue(text.contains(#"`rex send -b PANE "/ide"`, with no newline"#), name)
+      XCTAssertTrue(text.contains("the block on the check's `PANE:` line"), name)
+      XCTAssertFalse(text.contains(#"rex send -b "$REX_BLOCK""#), "\(name): $REX_BLOCK can be stale")
       XCTAssertTrue(text.contains("`CONNECTED:`"), name)
     }
   }

@@ -77,6 +77,15 @@ final class FakeRexRunner: ProcessRunning, @unchecked Sendable {
   }
 }
 
+/// Local processes as the kernel would report them: each one's parent and controlling terminal.
+struct FakeProcessTable: ProcessTable {
+  var parents: [Int32: Int32] = [:]
+  var terminals: [Int32: Int32] = [:]
+
+  func parent(of pid: Int32) -> Int32? { parents[pid] }
+  func terminal(of pid: Int32) -> Int32? { terminals[pid] }
+}
+
 final class FakeControl: @unchecked Sendable {
   private let lock = NSLock()
   private var recorded: [(EditorControlCommand, URL)] = []
@@ -175,7 +184,7 @@ final class EditorFixture {
   init(
     _ markdown: String = "# Title\n\nBody text.\n", files: [String: String] = [:], editor: String? = "nvim",
     inRex: Bool = true, previewSocket: Bool = true, homeSuffix: String = "", themeQueryTimedOut: Bool = false,
-    opener: String? = nil
+    opener: String? = nil, processes: FakeProcessTable = FakeProcessTable()
   ) throws {
     hostFixture = try HostFixture(markdown, files: files, themeQueryTimedOut: themeQueryTimedOut)
     host = hostFixture.host
@@ -189,7 +198,8 @@ final class EditorFixture {
     let system = EditorSystem(
       runner: runner, isExecutable: { $0.hasPrefix("/fake/bin/") || $0 == "/bin/zsh" },
       sendControl: { control.send($0, $1) }, launchGUI: { try gui.launch($0) }, paneWait: waits.launcher,
-      makeToken: { tokens.next() }, log: { logs.add($0) }, pause: { _ in })
+      makeToken: { tokens.next() }, log: { logs.add($0) }, pause: { _ in }, processTable: processes,
+      claudeDirectory: home.url.appendingPathComponent("claude", isDirectory: true))
     let context = EditorContext(
       paths: paths, rexPath: "/fake/rex", session: inRex ? Self.session : nil, block: Self.previewBlock,
       previewSocket: previewSocket ? home.url.appendingPathComponent("preview.sock") : nil,

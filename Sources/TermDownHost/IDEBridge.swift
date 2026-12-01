@@ -75,6 +75,18 @@ public final class IDEBridge: @unchecked Sendable {
   /// Called on the main queue when an agent connects, identifies itself or leaves.
   public var onAgentsChanged: (@Sendable () -> Void)?
 
+  private var paneLocator: (@Sendable (ConnectedAgent) -> AgentPaneLookup)?
+  private let locating = DispatchQueue(label: "termdown.ide.locate")
+
+  /// Finds the live pane each agent runs in, now for those already connected and then as each one identifies itself.
+  /// It is called off the IDE queue. While it is unset, or finds nothing, an agent keeps the `REX_BLOCK` it inherited.
+  public func setPaneLocator(_ locator: @escaping @Sendable (ConnectedAgent) -> AgentPaneLookup) {
+    queue.async { [self] in
+      paneLocator = locator
+      for (key, agent) in agents { locatePane(of: agent, key: key) }
+    }
+  }
+
   public init(
     workspaceFolders: [String], file: URL? = nil, pairing: AgentPairing = .opener, rex: RexPlacement = RexPlacement(),
     log: @escaping @Sendable (String) -> Void = { _ in }
@@ -294,6 +306,29 @@ public final class IDEBridge: @unchecked Sendable {
     }
   }
 
+  /// Replaces the agent's inherited `REX_BLOCK` with the pane it is found in now, unless it reconnected meanwhile.
+  private func locatePane(of agent: ConnectedAgent, key: ObjectIdentifier) {
+    guard let paneLocator, agent.pid != nil else { return }
+    locating.async { [self] in
+      let lookup = paneLocator(agent)
+      queue.async { [self] in
+        guard agents[key]?.pid == agent.pid else { return }
+        switch lookup {
+        case .found(let pane):
+          log("ide: agent \(agent.pid ?? 0) found in \(pane.block) (\(pane.evidence))")
+          guard agents[key]?.block != pane.block || agents[key]?.session != pane.session else { return }
+          agents[key]?.block = pane.block
+          agents[key]?.session = pane.session
+          agentsChanged()
+        case .notFound(let miss):
+          log("ide: agent \(agent.pid ?? 0) has no live pane: \(miss.message)")
+        case .notInRex:
+          break
+        }
+      }
+    }
+  }
+
   private func handle(_ data: Data, on connection: NWConnection) {
     guard let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
       return send(["jsonrpc": "2.0", "id": NSNull(), "error": ["code": -32700, "message": "Parse error"]], on: connection)
@@ -306,10 +341,13 @@ public final class IDEBridge: @unchecked Sendable {
       if method == "ide_connected", let pid = ((message["params"] as? [String: Any])?["pid"] as? NSNumber)?.int32Value {
         let environment = ProcessEnvironment.read(pid)
         agents[key]?.pid = pid
-        agents[key]?.block = environment?["REX_BLOCK"].flatMap { $0.isEmpty ? nil : $0 }
+        let inherited = environment?["REX_BLOCK"].flatMap { $0.isEmpty ? nil : $0 }
+        agents[key]?.environmentBlock = inherited
+        agents[key]?.block = inherited
         agents[key]?.session = environment?["REX_SESSION"].flatMap { $0.isEmpty ? nil : $0 }
         log("ide: agent \(pid) in \(agents[key]?.block ?? "no Rex pane")")
         agentsChanged()
+        if let agent = agents[key] { locatePane(of: agent, key: key) }
       }
       if method == "notifications/initialized" || method == "ide_connected", let latest, recipientKeys.contains(key) {
         send(["jsonrpc": "2.0", "method": "selection_changed", "params": latest.json], on: connection)
