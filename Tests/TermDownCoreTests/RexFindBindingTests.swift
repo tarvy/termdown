@@ -227,4 +227,10 @@ final class FakeRunner: ProcessRunning, @unchecked Sendable {
     calls.append((executable, arguments))
     return (status, Data(output.utf8), Data())
   }
+
+  func testTheBlockBindsReviewForThePaneToCmdShiftR() {
+    XCTAssertTrue(RexFindBinding.lua.contains(#"name = "termdown_review_pane""#))
+    XCTAssertTrue(RexFindBinding.lua.contains(#"rex.bind("shift+cmd+r", "termdown_review_pane")"#))
+    XCTAssertTrue(RexFindBinding.lua.contains(#""pane-files", "--block", block"#), "the candidates come from termdown pane-files")
+  }
 }
