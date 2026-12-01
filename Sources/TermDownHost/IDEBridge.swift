@@ -23,6 +23,19 @@ public struct IDESelection: Equatable, Sendable {
 
   public var isEmpty: Bool { startLine == endLine && startCharacter == endCharacter }
 
+  /// A selection as another termdown sent it in `selection_changed`: the inverse of `json`.
+  public init?(json: [String: Any]) {
+    guard let filePath = json["filePath"] as? String, let text = json["text"] as? String,
+      let selection = json["selection"] as? [String: Any],
+      let start = selection["start"] as? [String: Any], let end = selection["end"] as? [String: Any],
+      let startLine = (start["line"] as? NSNumber)?.intValue, let startCharacter = (start["character"] as? NSNumber)?.intValue,
+      let endLine = (end["line"] as? NSNumber)?.intValue, let endCharacter = (end["character"] as? NSNumber)?.intValue
+    else { return nil }
+    self.init(
+      filePath: filePath, text: text, startLine: startLine, startCharacter: startCharacter, endLine: endLine,
+      endCharacter: endCharacter)
+  }
+
   var json: [String: Any] {
     [
       "text": text, "filePath": filePath, "fileUrl": URL(fileURLWithPath: filePath).absoluteString,
@@ -53,6 +66,7 @@ public final class IDEBridge: @unchecked Sendable {
   private var nextAgentID = 1
   private let pairing: AgentPairing
   private let rex: RexPlacement
+  private let isPaneBridge: Bool
   private var choice: AgentChoice?
   private var lockURL: URL?
   private var latest: IDESelection?
@@ -75,12 +89,25 @@ public final class IDEBridge: @unchecked Sendable {
   /// Called on the main queue when an agent connects, identifies itself or leaves.
   public var onAgentsChanged: (@Sendable () -> Void)?
 
+  private var paneLocator: (@Sendable (ConnectedAgent) -> AgentPaneLookup)?
+  private let locating = DispatchQueue(label: "termdown.ide.locate")
+
+  /// Finds the live pane each agent runs in, now for those already connected and then as each one identifies itself.
+  /// It is called off the IDE queue. While it is unset, or finds nothing, an agent keeps the `REX_BLOCK` it inherited.
+  public func setPaneLocator(_ locator: @escaping @Sendable (ConnectedAgent) -> AgentPaneLookup) {
+    queue.async { [self] in
+      paneLocator = locator
+      for (key, agent) in agents { locatePane(of: agent, key: key) }
+    }
+  }
+
   public init(
     workspaceFolders: [String], file: URL? = nil, pairing: AgentPairing = .opener, rex: RexPlacement = RexPlacement(),
-    log: @escaping @Sendable (String) -> Void = { _ in }
+    paneBridge: Bool = false, log: @escaping @Sendable (String) -> Void = { _ in }
   ) {
     self.pairing = pairing
     self.rex = rex
+    isPaneBridge = paneBridge
     displayName = file.map { "\(Self.ideName): \($0.lastPathComponent)" } ?? Self.ideName
     var bytes = [UInt8](repeating: 0, count: 16)
     _ = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &bytes)
@@ -229,6 +256,7 @@ public final class IDEBridge: @unchecked Sendable {
     if let session = rex.session { body[ViewerLocks.sessionKey] = session }
     if let block = rex.block { body[ViewerLocks.blockKey] = block }
     if let opener = rex.opener { body[ViewerLocks.openerKey] = opener }
+    if isPaneBridge { body[ViewerLocks.paneBridgeKey] = true }
     guard let data = try? JSONSerialization.data(withJSONObject: body, options: [.sortedKeys]) else { return }
     let temporary = directory.appendingPathComponent("\(port).lock.tmp.\(ProcessInfo.processInfo.processIdentifier)")
     guard manager.createFile(atPath: temporary.path, contents: data, attributes: [.posixPermissions: 0o600]) else {
@@ -294,6 +322,29 @@ public final class IDEBridge: @unchecked Sendable {
     }
   }
 
+  /// Replaces the agent's inherited `REX_BLOCK` with the pane it is found in now, unless it reconnected meanwhile.
+  private func locatePane(of agent: ConnectedAgent, key: ObjectIdentifier) {
+    guard let paneLocator, agent.pid != nil else { return }
+    locating.async { [self] in
+      let lookup = paneLocator(agent)
+      queue.async { [self] in
+        guard agents[key]?.pid == agent.pid else { return }
+        switch lookup {
+        case .found(let pane):
+          log("ide: agent \(agent.pid ?? 0) found in \(pane.block) (\(pane.evidence))")
+          guard agents[key]?.block != pane.block || agents[key]?.session != pane.session else { return }
+          agents[key]?.block = pane.block
+          agents[key]?.session = pane.session
+          agentsChanged()
+        case .notFound(let miss):
+          log("ide: agent \(agent.pid ?? 0) has no live pane: \(miss.message)")
+        case .notInRex:
+          break
+        }
+      }
+    }
+  }
+
   private func handle(_ data: Data, on connection: NWConnection) {
     guard let message = try? JSONSerialization.jsonObject(with: data) as? [String: Any] else {
       return send(["jsonrpc": "2.0", "id": NSNull(), "error": ["code": -32700, "message": "Parse error"]], on: connection)
@@ -306,10 +357,13 @@ public final class IDEBridge: @unchecked Sendable {
       if method == "ide_connected", let pid = ((message["params"] as? [String: Any])?["pid"] as? NSNumber)?.int32Value {
         let environment = ProcessEnvironment.read(pid)
         agents[key]?.pid = pid
-        agents[key]?.block = environment?["REX_BLOCK"].flatMap { $0.isEmpty ? nil : $0 }
+        let inherited = environment?["REX_BLOCK"].flatMap { $0.isEmpty ? nil : $0 }
+        agents[key]?.environmentBlock = inherited
+        agents[key]?.block = inherited
         agents[key]?.session = environment?["REX_SESSION"].flatMap { $0.isEmpty ? nil : $0 }
         log("ide: agent \(pid) in \(agents[key]?.block ?? "no Rex pane")")
         agentsChanged()
+        if let agent = agents[key] { locatePane(of: agent, key: key) }
       }
       if method == "notifications/initialized" || method == "ide_connected", let latest, recipientKeys.contains(key) {
         send(["jsonrpc": "2.0", "method": "selection_changed", "params": latest.json], on: connection)
@@ -489,6 +543,9 @@ extension IDEBridge {
     folders.append(trueCase(file.deletingLastPathComponent().path))
     return folders
   }
+
+  /// `trueCase`, for the pane bridge's command.
+  public static func trueCasePath(_ path: String) -> String { trueCase(path) }
 
   /// A path with each component spelled as it is on disk (Rex can report a different case on macOS).
   static func trueCase(_ path: String) -> String {
