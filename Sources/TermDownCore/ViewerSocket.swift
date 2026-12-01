@@ -184,12 +184,16 @@ public struct ViewerState: Codable, Equatable, Sendable {
   public var opener: String?
   /// The Rex blocks of the agents connected to this preview through `/ide`. Nil from a viewer too old to say.
   public var agents: [String]?
+  /// The processes of those agents. A caller is connected when one of them is the caller or its parent, whatever its
+  /// `REX_BLOCK` says. Nil from a viewer too old to say.
+  public var agentPIDs: [Int32]?
 
-  public init(file: String?, openedAt: Double, opener: String?, agents: [String]? = nil) {
+  public init(file: String?, openedAt: Double, opener: String?, agents: [String]? = nil, agentPIDs: [Int32]? = nil) {
     self.file = file
     self.openedAt = openedAt
     self.opener = opener
     self.agents = agents
+    self.agentPIDs = agentPIDs
   }
 
   enum CodingKeys: String, CodingKey {
@@ -197,6 +201,7 @@ public struct ViewerState: Codable, Equatable, Sendable {
     case openedAt = "opened_at"
     case opener
     case agents
+    case agentPIDs = "agent_pids"
   }
 }
 
