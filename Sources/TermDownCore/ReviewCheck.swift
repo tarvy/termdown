@@ -11,25 +11,29 @@ public enum ReviewVerdict: String, Sendable, Equatable {
 }
 
 /// The preflight `termdown review --check` prints, so an agent reads one verdict instead of reasoning about
-/// conditions. It judges only the caller's own tab ($REX_BLOCK's window): a preview in another tab or session never
-/// counts as open beside the agent. `PREVIEW` says whether a preview in that tab shows the file, and `CONNECTED`
-/// whether the caller's own pane is connected to it through `/ide`.
+/// conditions. It judges only the caller's own tab (its pane's window): a preview in another tab or session never
+/// counts as open beside the agent. `PREVIEW` says whether a preview in that tab shows the file, `CONNECTED` whether
+/// the caller is connected to it through `/ide`, and `PANE` which pane the caller is in, found from its process: its
+/// $REX_BLOCK can name a pane that is gone.
 public struct ReviewCheck: Equatable, Sendable {
   public var verdict: ReviewVerdict
   public var file: String
   public var previewHere: Bool?
   public var connected: Bool?
+  /// The caller's live pane, nil when it could not be found.
+  public var pane: String?
   public var detail: String
   public var next: String
 
   /// The order matters: a missing file or Rex outranks a lock, and READY is only what is left.
   public init(
     file: String, fileExists: Bool, rexSession: String?, reviewIsLive: Bool, previewHere: Bool? = nil,
-    connected: Bool? = nil
+    connected: Bool? = nil, pane: String? = nil, staleBlock: String? = nil
   ) {
     self.file = file
     self.previewHere = previewHere
     self.connected = connected
+    self.pane = pane
     if !fileExists {
       verdict = .noFile
       detail = "there is no file at that path"
@@ -55,11 +59,15 @@ public struct ReviewCheck: Equatable, Sendable {
       detail = "no review is open for this draft"
       next = "run `termdown review \(file)` from your own shell, then end your turn"
     }
+    if let staleBlock, verdict != .noFile, verdict != .noRex {
+      detail += "; your $REX_BLOCK (\(staleBlock)) is not the pane you run in, so use the pane PANE names"
+    }
   }
 
   public var text: String {
     "REVIEW: \(verdict.rawValue)\nFILE: \(file)\nPREVIEW: \(Self.word(previewHere, yes: "here", no: "none"))\n"
-      + "CONNECTED: \(Self.word(connected, yes: "yes", no: "no"))\nDETAIL: \(detail)\nNEXT: \(next)\n"
+      + "CONNECTED: \(Self.word(connected, yes: "yes", no: "no"))\nPANE: \(pane ?? "unknown")\nDETAIL: \(detail)\n"
+      + "NEXT: \(next)\n"
   }
 
   private static func word(_ value: Bool?, yes: String, no: String) -> String {
@@ -70,15 +78,19 @@ public struct ReviewCheck: Equatable, Sendable {
   public var status: Int32 { verdict == .ready ? 0 : 1 }
 }
 
-/// Whether a preview in the caller's own tab shows `file`, and whether the caller's pane is connected to it. `previews`
-/// is nil when the caller's tab could not be read (no $REX_BLOCK, or Rex did not answer): both are then unknown. A
-/// viewer too old to list its agents leaves `connected` unknown.
-public func ownTabPreview(file: String, previews: [PreviewPane]?, callerBlock: String?) -> (
-  here: Bool?, connected: Bool?
-) {
+/// Whether a preview in the caller's own tab shows `file`, and whether the caller is connected to it. `previews` is
+/// nil when the caller's tab could not be read (its pane was not found, or Rex did not answer): both are then unknown.
+/// The caller is connected when an agent of the preview is the caller or one of its parents (`callerProcesses`), or,
+/// from a viewer that does not list processes, when an agent's pane is `callerBlock`. A viewer too old to list its
+/// agents leaves `connected` unknown.
+public func ownTabPreview(
+  file: String, previews: [PreviewPane]?, callerBlock: String?, callerProcesses: [Int32] = []
+) -> (here: Bool?, connected: Bool?) {
   guard let previews else { return (nil, nil) }
   let showing = previews.compactMap(\.state).filter { $0.file == file }
   guard !showing.isEmpty else { return (false, false) }
+  let processes = Set(callerProcesses)
+  if showing.contains(where: { !processes.isDisjoint(with: $0.agentPIDs ?? []) }) { return (true, true) }
   guard let callerBlock, !callerBlock.isEmpty else { return (true, nil) }
   if showing.contains(where: { $0.agents?.contains(callerBlock) == true }) { return (true, true) }
   return (true, showing.allSatisfy { $0.agents == nil } ? nil : false)

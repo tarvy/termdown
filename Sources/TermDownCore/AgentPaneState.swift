@@ -47,6 +47,19 @@ public enum AgentPaneState: Equatable, Sendable {
     return below.map(text).contains { line in dialogMarkers.contains { line.contains($0) } }
   }
 
+  /// The name Claude Code writes into the top rule of the last prompt box (`──── my session ─`), which says which
+  /// session a pane shows: a background session is shown by whichever pane is attached to it. Nil with no name, or
+  /// when there is no prompt box. A dialog under the box does not hide the name.
+  public static func sessionName(vt: String) -> String? {
+    guard let lines = parse(vt) else { return nil }
+    let rules = lines.indices.filter { isRule(lines[$0]) }
+    guard rules.count >= 2 else { return nil }
+    let top = rules[rules.count - 2]
+    guard rules[rules.count - 1] - top >= 2, lines[top + 1].first?.character == prompt else { return nil }
+    let name = text(lines[top]).trimmingCharacters(in: CharacterSet(charactersIn: String(rule)).union(.whitespaces))
+    return name.isEmpty ? nil : name
+  }
+
   /// The lines between the last two rules when the first starts with `❯` in its first cell and no dialog shows under
   /// the box. A dialog's selected option (` ❯ 1. Yes`) is indented, so it is never taken for the prompt.
   static func lastPromptBox(_ lines: [[Cell]]) -> ArraySlice<[Cell]>? {

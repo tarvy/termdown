@@ -67,7 +67,8 @@ enum ViewCommand {
       log: { log.write($0) })
     ide.onAgentsChanged = {
       MainActor.assumeIsolated {
-        status.connectedAgents(ide.agentState().agents.compactMap(\.block))
+        let agents = ide.agentState().agents
+        status.connectedAgents(agents.compactMap(\.block), pids: agents.compactMap(\.pid))
         host.agentsChanged()
       }
     }
@@ -86,6 +87,7 @@ enum ViewCommand {
         session: environment["REX_SESSION"], block: environment["REX_BLOCK"], previewSocket: server?.path,
         ownEnvironment: environment, opener: arguments.origin.opener),
       system: EditorSystem(log: { log.write($0) }))
+    ide.setPaneLocator { editor.locatePane($0) }
     host.setEditMode(SettingsStore.load(paths).editMode)
     host.attachEditor(editor)
     control.onEditorMessage = { host.receiveEditor($0) }

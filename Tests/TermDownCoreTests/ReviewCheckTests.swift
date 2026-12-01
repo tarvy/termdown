@@ -17,7 +17,7 @@ final class ReviewCheckTests: XCTestCase {
     XCTAssertEqual(result.status, 0)
     XCTAssertEqual(
       result.text,
-      "REVIEW: READY\nFILE: /d/draft.md\nPREVIEW: none\nCONNECTED: unknown\n"
+      "REVIEW: READY\nFILE: /d/draft.md\nPREVIEW: none\nCONNECTED: unknown\nPANE: unknown\n"
         + "DETAIL: no review is open for this draft\n"
         + "NEXT: run `termdown review /d/draft.md` from your own shell, then end your turn\n")
   }
@@ -73,6 +73,39 @@ final class ReviewCheckTests: XCTestCase {
     XCTAssertEqual(decoded.agents, ["block:me"])
     let old = try JSONDecoder().decode(ViewerState.self, from: Data(#"{"file":"/d/a.md","opened_at":1}"#.utf8))
     XCTAssertNil(old.agents)
+  }
+
+  /// The check names the pane the caller runs in now, and says plainly when $REX_BLOCK is not that pane.
+  func testThePaneLineNamesTheLivePaneAndAStaleRexBlockIsCalledOut() {
+    let live = ReviewCheck(
+      file: "/d/draft.md", fileExists: true, rexSession: "session:1", reviewIsLive: false, pane: "block:live",
+      staleBlock: "block:gone")
+    XCTAssertTrue(live.text.contains("CONNECTED: unknown\nPANE: block:live\nDETAIL: "))
+    XCTAssertTrue(
+      live.detail.hasSuffix("your $REX_BLOCK (block:gone) is not the pane you run in, so use the pane PANE names"))
+    let fresh = ReviewCheck(file: "/d/draft.md", fileExists: true, rexSession: "session:1", reviewIsLive: false, pane: "block:me")
+    XCTAssertEqual(fresh.detail, "no review is open for this draft")
+    let outside = ReviewCheck(file: "/d/draft.md", fileExists: true, rexSession: nil, reviewIsLive: false, staleBlock: "block:gone")
+    XCTAssertFalse(outside.detail.contains("REX_BLOCK"), "outside Rex there is no pane to talk about")
+  }
+
+  /// The preview lists its agents' processes: the caller is connected when one is the caller or a parent of it, even
+  /// when the caller's $REX_BLOCK names another pane.
+  func testConnectedMatchesTheCallersProcessesWhateverItsRexBlockSays() {
+    let file = "/d/draft.md"
+    let state = ViewerState(file: file, openedAt: 0, opener: nil, agents: ["block:live"], agentPIDs: [51976])
+    let preview = [PreviewPane(block: "block:p", state: state)]
+    XCTAssertTrue(
+      ownTabPreview(file: file, previews: preview, callerBlock: "block:gone", callerProcesses: [900, 800, 51976])
+        == (true, true))
+    XCTAssertTrue(
+      ownTabPreview(file: file, previews: preview, callerBlock: "block:gone", callerProcesses: [900, 800]) == (true, false),
+      "another agent's process is not yours")
+    XCTAssertTrue(
+      ownTabPreview(file: file, previews: preview, callerBlock: "block:live", callerProcesses: []) == (true, true),
+      "the live pane still counts")
+    let decoded = try? JSONDecoder().decode(ViewerState.self, from: JSONEncoder().encode(state))
+    XCTAssertEqual(decoded?.agentPIDs, [51976])
   }
 
   func testOutsideRexThereIsNoPaneToReviewIn() {
