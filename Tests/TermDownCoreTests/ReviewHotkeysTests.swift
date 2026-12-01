@@ -42,6 +42,19 @@ final class ReviewHotkeysTests: XCTestCase {
     XCTAssertTrue(mannered.contains("change only the highlighted"))
   }
 
+  func testASkillBackedKeyStaysInsideTheHighlight() throws {
+    for type in ["cringe", "mannered"] {
+      let apply = try XCTUnwrap(ReviewHotkeys.load().first { $0.type == type }?.apply)
+      XCTAssertTrue(apply.contains("change only the highlighted `text`"), type)
+    }
+  }
+
+  func testKeyFiveUsesWhicheverOfItsSkillsIsInstalled() throws {
+    let apply = try XCTUnwrap(ReviewHotkeys.load().first { $0.type == "mannered" }?.apply)
+    XCTAssertTrue(apply.contains("whichever"))
+    XCTAssertFalse(apply.contains("run both"))
+  }
+
   func testNothingOutsideThisRepositorySuppliesTheSet() throws {
     let source = try String(
       contentsOf: URL(fileURLWithPath: #filePath).deletingLastPathComponent()
