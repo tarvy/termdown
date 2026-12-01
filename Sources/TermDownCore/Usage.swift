@@ -19,7 +19,8 @@ public let commandUsage = """
                   this pane's agent is connected to it. It changes nothing.
     claude [<file>] [-- <agent arguments>]
                   Start Claude Code (the agent setting) in this pane, connected
-                  to the preview this pane opened, or to <file>'s new preview.
+                  to every preview this pane opens, now or later, with no /ide.
+                  With <file>, open its preview first.
     config [get|set|unset <name> [value]]
                   Show or change settings: previews, edit-mode, editor,
                   editor-kind, agent-pairing, agent
