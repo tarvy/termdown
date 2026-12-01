@@ -33,6 +33,8 @@ case "agents":
   AgentsCommand.run(Array(arguments.dropFirst()))
 case "claude":
   ClaudeCommand.run(Array(arguments.dropFirst()))
+case PaneFilesCommand.command:
+  PaneFilesCommand.run(Array(arguments.dropFirst()))
 case BridgeCommand.command:
   await BridgeCommand.run(Array(arguments.dropFirst()))
 case "agent-guide":
