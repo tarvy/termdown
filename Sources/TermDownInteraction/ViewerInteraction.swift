@@ -241,7 +241,7 @@ public struct ViewerInteraction {
 
   /// Short legend labels for narrow bars, by hotkey type. A type not listed falls back to its label's first word.
   static let legendShort = [
-    "delete": "Del", "awkward": "Awk", "cringe": "Cringe", "shorten": "Trim", "shorten_hard": "Halve",
+    "delete": "Del", "awkward": "Awk", "cringe": "Cringe", "shorten": "Trim", "mannered": "Manner",
     "expand": "Detail", "source": "Src?", "overstated": "Over", "note": "Note",
   ]
 
