@@ -260,4 +260,12 @@ final class AppliedChangesTests: XCTestCase {
     let markdown = try XCTUnwrap(AppliedChanges.compute(log: log, current: "New.\n")).markdown(hotkeys: hotkeys)
     XCTAssertTrue(markdown.contains("### mystery"))
   }
+
+  func testAMarkFromTheRetiredHalveKeyKeepsItsLoggedLabel() throws {
+    var old = ask("shorten_hard", "Old.", line: 1)
+    old["label"] = "Shorten a lot"
+    let log = try submitted("Old.\n", asks: [old])
+    let markdown = try XCTUnwrap(AppliedChanges.compute(log: log, current: "New.\n")).markdown(hotkeys: hotkeys)
+    XCTAssertTrue(markdown.contains("### Shorten a lot"))
+  }
 }

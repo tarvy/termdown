@@ -40,7 +40,7 @@ public struct HelpOverlay {
       ("E", editMode == .split ? here : beside),
       (",", "Choose the editor"),
       ("m", "Review mode on (needs a connected session) or off (asks before discarding marks)"),
-      ("1-8", "Review mode: mark the selection (delete, awkward, cringe, shorten, a lot, detail, source, overstated)"),
+      ("1-8", "Review mode: mark the selection (delete, awkward, cringe, shorten, mannered, detail, source, overstated)"),
       ("9", "Review mode: mark the selection with a typed note; Enter records, Esc cancels"),
       ("M", "Review mode: list the marks; Enter jumps, x deletes, 1-9 retypes, n edits a note"),
       ("Cmd-B  Cmd-I  Cmd-K", "Review mode, editing: bold, italic or link the selection or word"),

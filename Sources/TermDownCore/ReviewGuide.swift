@@ -1,7 +1,8 @@
 import Foundation
 
 /// `termdown agent-guide review`: how an agent starts a review and applies a pass. termdown owns this text and the
-/// hotkey `apply` lines it prints, so a review never depends on a skill or plugin from anywhere else.
+/// hotkey `apply` lines it prints, so a review works without any skill or plugin from anywhere else; an `apply` line
+/// may name one as optional.
 public func reviewGuide(hotkeys: [ReviewHotkey] = ReviewHotkeys.load()) -> String {
   let marks = hotkeys.map { hotkey in
     "- `\(hotkey.type)` (key \(hotkey.key), \(hotkey.label)): \(hotkey.apply ?? hint(hotkey))"
