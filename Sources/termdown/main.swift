@@ -9,6 +9,13 @@ func fail(_ message: String, status: Int32) -> Never {
 
 let arguments = Array(CommandLine.arguments.dropFirst())
 
+// Rex sets REX_BLOCK in a pane but not REX_SESSION, which every command that splits, reads or finds a pane needs.
+if let session = RexSession.missing(
+  environment: ProcessInfo.processInfo.environment, rex: { OpenCommand.rexExecutable() }, runner: ProcessRunner())
+{
+  setenv("REX_SESSION", session, 1)
+}
+
 switch arguments.first {
 case nil, "--help", "-h":
   print(commandUsage)
