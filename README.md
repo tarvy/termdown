@@ -77,15 +77,15 @@ Each preview is an IDE that Claude Code can connect to with `/ide`: text you hig
 
 - **By default, the agent that opened the preview.** When an agent runs `termdown open`, its own session gets that preview's highlights and other sessions don't, once that session is connected. Claude Code connects when a session starts (`termdown claude`) or when you run `/ide`, so a session that was already running when the preview opened needs `/ide` and the termdown preview picked from the list. The agent tells you this next to the file path. A preview you opened yourself, by clicking a file, sends to every connected session. `termdown config set agent-pairing all` sends every preview to every connected session; `ask` asks in the preview when a second session connects.
 - **Choose with `A`, or Select agent in Rex's command palette (Cmd-Shift-P).** The preview lists the connected sessions by their pane titles, plus All connected agents and Start a new agent beside this preview. Your choice lasts while the preview is open. `a` (ask the agent) and the review handoff go to the chosen session too.
-- **Start a session tied to one preview:** in a Rex pane, run
+- **Start a session that never needs `/ide`:** in a Rex pane, run
 
   ```
-  termdown claude notes.md
+  termdown claude
   ```
 
-  It opens the preview beside the pane and starts Claude Code connected to that preview only, so you don't need `/ide`. Without a file it connects to the newest preview this pane opened. Arguments after `--` go to Claude Code, and `termdown config set agent <command>` runs something else, such as `claude --model opus`.
+  It starts Claude Code connected to every preview this pane opens, now or later: the session gets their highlights and can take a review from any of them. `termdown claude notes.md` opens that file's preview first. Arguments after `--` go to Claude Code, and `termdown config set agent <command>` runs something else, such as `claude --model opus`. To make it your usual way in, wrap it in a shell function, for example `cc() { termdown claude -- "$@"; }`.
 
-Claude Code pins a session to a preview through `CLAUDE_CODE_SSE_PORT`; the preview identifies each connected session from the process ID Claude Code reports and the `REX_BLOCK` in that process's environment. If a preview closes, its port goes with it: run `/ide` in the session or start it again.
+`termdown claude` starts a small background process for the pane, the pane bridge, and pins Claude Code to it through `CLAUDE_CODE_SSE_PORT`. The bridge shows up in `/ide` as plain `termdown`. It joins each preview the pane opens and introduces the session by its own process ID, so the preview pairs with it exactly as if you had run `/ide`, and it passes the preview's selection on. It ends when Claude Code does. A preview identifies each connected session from the process ID Claude Code reports and the `REX_BLOCK` in that process's environment. A session that was not started this way connects with `/ide`; if its preview closes, the port goes with it, so run `/ide` again.
 
 To teach only some agents, name them: `termdown agents install claude cursor`. The names are `claude`, `codex` and `cursor`; `pi`, `opencode` and `devin` also pick the shared `~/.agents` directory. `remove` and `status` take the same names, and with none they cover every agent.
 
