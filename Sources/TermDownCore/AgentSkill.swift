@@ -1,6 +1,6 @@
 import Foundation
 
-public let agentStubVersion = "4"
+public let agentStubVersion = "5"
 public let agentStubMarkerKey = "termdown-stub"
 
 public let agentStub = """
@@ -42,13 +42,14 @@ public let agentReviewStub = """
   some termdown pane exists: `termdown review --check FILE` must print `PREVIEW: here` first.
 
   To start a review:
-  1. Run `termdown review --check FILE`. It prints `REVIEW:`, `PREVIEW:`, `CONNECTED:` and `NEXT:` lines. Do what
-     `NEXT:` says.
+  1. Run `termdown review --check FILE`. It prints `REVIEW:`, `PREVIEW:`, `CONNECTED:`, `PANE:` and `NEXT:` lines. Do
+     what `NEXT:` says.
   2. After `termdown review FILE`, run the check again: only with `PREVIEW: here` may you tell the user, in one line,
      that the draft is open for review in the preview beside them.
   3. If `CONNECTED:` is not `yes`, prefill `/ide` in your own prompt as the last thing you do:
-     `rex send -b "$REX_BLOCK" "/ide"`, with no newline, and tell the user to press Enter and pick the termdown
-     preview. Never press Enter or pick for them. Then end your turn. Each pass arrives later as a message.
+     `rex send -b PANE "/ide"`, with no newline, where PANE is the block on the check's `PANE:` line ($REX_BLOCK can
+     name a pane that is gone), and tell the user to press Enter and pick the termdown preview. Never press Enter or
+     pick for them. Then end your turn. Each pass arrives later as a message.
 
   To apply a pass (a message starting `Review pass N on @<draft>`), and for what each mark asks for, run
   `termdown agent-guide review` and follow it.
@@ -107,7 +108,7 @@ public let agentGuide = """
 
   Pairing with agents:
   - Each preview is an IDE that Claude Code can connect to; text the user highlights in it reaches the agents it is paired with. By default a preview pairs with the agent in the pane that opened it, but only once that session is connected to it. Claude Code connects when a session starts (`termdown claude`) or when the user runs `/ide`; a session that was already running when the preview opened stays unconnected.
-  - After opening, check `CONNECTED:` in `termdown review --check FILE`. If it is not `yes` (and this session was not started by `termdown claude`), prefill `/ide` in your own prompt as the last thing you do before ending your turn: `rex send -b "$REX_BLOCK" "/ide"`, with no newline. Then tell the user once, next to the file path: "Press Enter to run `/ide` and pick the termdown preview, so highlights from the preview reach this session." Say the same if a preview you were connected to has closed. Prefilling is the only help: never press Enter, pick from the `/ide` list, or send anything else to your prompt.
+  - After opening, check `CONNECTED:` in `termdown review --check FILE`. If it is not `yes` (and this session was not started by `termdown claude`), prefill `/ide` in your own prompt as the last thing you do before ending your turn: `rex send -b PANE "/ide"`, with no newline, where PANE is the block on the check's `PANE:` line ($REX_BLOCK can name a pane that is gone). Then tell the user once, next to the file path: "Press Enter to run `/ide` and pick the termdown preview, so highlights from the preview reach this session." Say the same if a preview you were connected to has closed. Prefilling is the only help: never press Enter, pick from the `/ide` list, or send anything else to your prompt.
   - When the user wants a Claude Code session tied to one preview, suggest `termdown claude <file>` in a Rex pane: it opens the preview beside the pane and starts Claude Code connected to that preview only.
   - When the user asks to change which agent gets a preview's highlights, tell them to press A in the preview, or run Select agent from Rex's command palette (Cmd-Shift-P). `termdown config set agent-pairing opener|all|ask` changes the default.
 

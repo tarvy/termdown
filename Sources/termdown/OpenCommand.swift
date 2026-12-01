@@ -39,8 +39,10 @@ enum OpenCommand {
     let termDown = config?.termdownPath ?? ownExecutable().path
     let viewerIsCurrent = isSameExecutable(termDown, ownExecutable().path)
 
+    let environment = ProcessInfo.processInfo.environment
+    let caller = CallerPane.locate(environment: environment, runner: runner, rex: rex)
     let target = try openTarget(
-      environment: ProcessInfo.processInfo.environment,
+      environment: caller?.environment(environment) ?? environment,
       inspectBlock: { try? rexJSON(runner, rex, ["block", "inspect", $0, "--json"]) },
       focusedTarget: { try focusedTarget(runner, rex) })
     return Prepared(
@@ -89,14 +91,18 @@ enum OpenCommand {
     }
   }
 
-  /// The previews in the caller's own tab ($REX_BLOCK's window), or nil when that tab cannot be read. Only this tab
+  /// The rex executable, from the config or the PATH.
+  static func rexExecutable() -> String? {
+    (try? ConfigStore.load(currentPaths()))?.rexPath ?? locateExecutable("rex")
+  }
+
+  /// The previews in the caller's own tab (its live pane's window), or nil when that tab cannot be read. Only this tab
   /// counts: a preview elsewhere is never the one beside the caller.
-  static func callerTabPreviews() -> [PreviewPane]? {
-    guard let block = ProcessInfo.processInfo.environment[callerBlockVariable], !block.isEmpty else { return nil }
+  static func callerTabPreviews(callerBlock: String?) -> [PreviewPane]? {
+    guard let block = callerBlock, !block.isEmpty else { return nil }
     let runner = ProcessRunner()
     let paths = currentPaths()
-    let config = try? ConfigStore.load(paths)
-    guard let rex = config?.rexPath ?? locateExecutable("rex"),
+    guard let rex = rexExecutable(),
       let inspect = try? rexJSON(runner, rex, ["block", "inspect", block, "--json"]),
       let target = callerTarget(blockInspectJSON: inspect), let window = target.window,
       let blocks = try? rexJSON(runner, rex, ["block", "ls", "-s", target.session, "--json"])

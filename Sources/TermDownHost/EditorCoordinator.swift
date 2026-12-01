@@ -48,10 +48,14 @@ public enum ReviewSendResult: Equatable, Sendable {
   /// Written and sent to the agent's pane, but not submitted. `dialog`: after the paste the pane showed a dialog or
   /// could not be read, so Enter was withheld. Otherwise the paste never showed in the prompt box, or Enter failed.
   case pasted(dialog: Bool)
-  /// Refused before writing anything: the pane is not at an idle, empty prompt, or cannot be read.
+  /// Refused before writing anything: the pane is not at an idle, empty prompt.
   case busy
   /// Refused before writing anything: there is no agent pane to send to.
   case noAgent
+  /// Refused before writing anything: the agent is in Rex, but no live pane runs or shows it.
+  case notFound(AgentPaneMiss)
+  /// Refused before writing anything: the agent's pane exists, but Rex could not read its screen.
+  case unreadable
   /// Written, but Rex could not deliver the paste.
   case unreachable
 }
@@ -79,6 +83,10 @@ public struct EditorSystem: @unchecked Sendable {
   public var log: @Sendable (String) -> Void
   /// Waits between checks of an agent's pane; tests pass one that returns at once.
   public var pause: @Sendable (TimeInterval) -> Void
+  /// Parents and terminals of local processes, to find the pane an agent runs in.
+  public var processTable: ProcessTable
+  /// Where Claude Code records its sessions, to name a background session.
+  public var claudeDirectory: URL
 
   public init(
     runner: ProcessRunning = ProcessRunner(timeout: EditorCoordinator.rexTimeout),
@@ -88,7 +96,9 @@ public struct EditorSystem: @unchecked Sendable {
     paneWait: PaneWaitLauncher? = nil,
     makeToken: @escaping @Sendable () -> String = EditorCoordinator.randomToken,
     log: @escaping @Sendable (String) -> Void = { _ in },
-    pause: @escaping @Sendable (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
+    pause: @escaping @Sendable (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) },
+    processTable: ProcessTable = SystemProcessTable(),
+    claudeDirectory: URL = ClaudeSessions.directory
   ) {
     self.runner = runner
     self.isExecutable = isExecutable
@@ -98,6 +108,8 @@ public struct EditorSystem: @unchecked Sendable {
     self.makeToken = makeToken
     self.log = log
     self.pause = pause
+    self.processTable = processTable
+    self.claudeDirectory = claudeDirectory
   }
 }
 
@@ -331,11 +343,17 @@ public final class EditorCoordinator {
     }
   }
 
-  /// Send a review pass to the agent pane `target` and press Enter, leaving focus in the preview. There is no opener
-  /// fallback: with no target the result is `.noAgent`. `prompt` writes the pass and returns its handoff; it runs only
-  /// once the pane is at an idle, empty prompt, so a refused pass writes nothing.
-  public func sendReview(prompt: @escaping () throws -> String, target: String?) rethrows -> ReviewSendResult {
-    try work.sendReview(prompt: prompt, target: target)
+  /// Send a review pass to `agent`'s own pane and press Enter, leaving focus in the preview. The pane is found again
+  /// now, from the agent's process, never taken from the `REX_BLOCK` it inherited. There is no opener fallback: with no
+  /// agent the result is `.noAgent`. `prompt` writes the pass and returns its handoff; it runs only once the pane is
+  /// at an idle, empty prompt, so a refused pass writes nothing.
+  public func sendReview(prompt: @escaping () throws -> String, agent: ConnectedAgent?) rethrows -> ReviewSendResult {
+    try work.sendReview(prompt: prompt, agent: agent)
+  }
+
+  /// Finds the live pane `agent` runs in, or shows it. It asks Rex, so call it off the main queue.
+  public nonisolated func locatePane(_ agent: ConnectedAgent) -> AgentPaneLookup {
+    work.locatePane(agent)
   }
 
   /// Opens `file` in a pane to the right of the viewer, which keeps focus. Returns the pane's block, or nil when Rex
@@ -555,7 +573,7 @@ public final class EditorCoordinator {
     do {
       return try work.registry.withLock { lock in
         if let entry = try work.registry.lookup(
-          file: job.file.path, session: rex.session, under: lock, blockState: work.blockState)
+          file: job.file.path, session: rex.session, under: lock, blockState: { work.blockState($0) })
         {
           return reuse(entry, job: job, lock: lock)
         }
@@ -793,16 +811,46 @@ final class EditorWork: @unchecked Sendable {
   static let pasteChecks = 6
   static let pasteCheckDelay: TimeInterval = 0.15
 
-  /// Captures `target` and sends only when it reads `ready`, then presses Enter only once the paste shows in the prompt
-  /// box: Enter must never answer a dialog, send text the user typed, or land before the paste. An unreadable pane is
-  /// busy. The pane is only ever `target`, the review agent's own: never the opener, which may be another session. A
-  /// dialog that opens between the ready capture and the paste receives the paste, which Claude Code ignores (seen
-  /// live, `permission-after-paste.vt`); Enter is still withheld, because the capture after the paste shows a dialog.
-  func sendReview(prompt: () throws -> String, target: String?) rethrows -> ReviewSendResult {
-    guard let block = target, let session = context.session, context.rexPath != nil else { return .noAgent }
-    guard let screen = capture(block, session: session),
-      AgentPaneState.classify(vt: screen) == .ready
-    else { return .busy }
+  /// The pane `agent` runs in, found from its process: see `AgentPaneLocator`. Its `REX_BLOCK` is only a hint.
+  func locatePane(_ agent: ConnectedAgent) -> AgentPaneLookup {
+    guard context.rexPath != nil else { return .notInRex }
+    let locator = AgentPaneLocator.rex(
+      run: { [self] in rexCommand($0) }, claudeDirectory: system.claudeDirectory, table: system.processTable)
+    return locator.locate(
+      pid: agent.pid, environmentBlock: agent.environmentBlock ?? agent.block, sessions: [agent.session, context.session])
+  }
+
+  /// Finds the agent's pane now, captures it and sends only when it reads `ready`, then presses Enter only once the
+  /// paste shows in the prompt box: Enter must never answer a dialog, send text the user typed, or land before the
+  /// paste. A pane that cannot be found or read is reported as such, never as busy. The pane is only ever the review
+  /// agent's own: never the opener, which may be another session. A pane found by the session it shows must still show
+  /// it in the capture that clears the send. A dialog that opens between the ready capture and the paste receives the
+  /// paste, which Claude Code ignores (seen live, `permission-after-paste.vt`); Enter is still withheld, because the
+  /// capture after the paste shows a dialog.
+  func sendReview(prompt: () throws -> String, agent: ConnectedAgent?) rethrows -> ReviewSendResult {
+    guard let agent, context.rexPath != nil else { return .noAgent }
+    var located: (pane: AgentPane, screen: String)?
+    var miss = AgentPaneMiss()
+    // Twice: a pane that closed, or moved to another session, between finding it and reading it is looked for again.
+    for _ in 0..<2 where located == nil {
+      switch locatePane(agent) {
+      case .notInRex: return .noAgent
+      case .notFound(let reason): return .notFound(reason)
+      case .found(let pane):
+        guard let screen = capture(pane.block, session: pane.session) else {
+          if blockState(pane.block, session: pane.session) == .notFound { continue }
+          return .unreadable
+        }
+        if case .sessionName(let name) = pane.evidence, AgentPaneState.sessionName(vt: screen) != name {
+          miss = AgentPaneMiss(backgroundSession: name)
+          continue
+        }
+        located = (pane, screen)
+      }
+    }
+    guard let (pane, screen) = located else { return .notFound(miss) }
+    guard AgentPaneState.classify(vt: screen) == .ready else { return .busy }
+    let (block, session) = (pane.block, pane.session)
     let text = try prompt()
     guard let sent = rexCommand(["send", "-b", block, "-s", session, AgentPrompt.paste(text)]), sent.status == 0 else {
       return .unreachable
@@ -903,8 +951,8 @@ final class EditorWork: @unchecked Sendable {
     rexCommand(RexEditorPane.focusArguments(block: block) + ["-s", session])
   }
 
-  func blockState(_ block: String) -> BlockState {
-    guard let session = context.session,
+  func blockState(_ block: String, session: String? = nil) -> BlockState {
+    guard let session = session ?? context.session,
       let result = rexCommand(RexEditorPane.inspectArguments(block: block, session: session))
     else { return .unknown }
     return RexEditorPane.classifyInspect(block: block, status: result.status, stderr: result.stderr)

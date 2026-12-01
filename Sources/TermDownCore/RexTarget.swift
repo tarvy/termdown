@@ -105,11 +105,13 @@ struct BlockList: Decodable {
     let blockID: String
     let label: String?
     let windowID: String?
+    let flavor: String?
 
     enum CodingKeys: String, CodingKey {
       case blockID = "block_id"
       case label
       case windowID = "window_id"
+      case flavor
     }
   }
 

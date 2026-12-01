@@ -269,6 +269,72 @@ final class IDEBridgeTests: XCTestCase {
     otherSocket.cancel(with: .goingAway, reason: nil)
   }
 
+  /// An agent whose `REX_BLOCK` names a pane that is gone: once it identifies itself, the bridge asks where it runs
+  /// now and uses that pane, so opener pairing, `a` and the review all reach it. The inherited block is kept apart.
+  func testAnAgentsStaleRexBlockIsReplacedByItsLivePane() async throws {
+    let config = FileManager.default.temporaryDirectory.appendingPathComponent("ide-\(UUID().uuidString)")
+    setenv("CLAUDE_CONFIG_DIR", config.path, 1)
+    defer { unsetenv("CLAUDE_CONFIG_DIR") }
+    // macOS hides the environment of Apple's platform binaries, so the stand-in agent is a re-signed copy of sleep.
+    let sleep = config.appendingPathComponent("agent")
+    try FileManager.default.createDirectory(at: config, withIntermediateDirectories: true)
+    try FileManager.default.copyItem(at: URL(fileURLWithPath: "/bin/sleep"), to: sleep)
+    let sign = Process()
+    sign.executableURL = URL(fileURLWithPath: "/usr/bin/codesign")
+    sign.arguments = ["-f", "-s", "-", sleep.path]
+    sign.standardError = FileHandle.nullDevice
+    try sign.run()
+    sign.waitUntilExit()
+    let agent = Process()
+    agent.executableURL = sleep
+    agent.arguments = ["30"]
+    agent.environment = ["REX_BLOCK": "block:gone", "REX_SESSION": "session:test"]
+    try agent.run()
+    defer { agent.terminate() }
+
+    let bridge = IDEBridge(
+      workspaceFolders: ["/tmp/vault"], file: URL(fileURLWithPath: "/tmp/vault/plan.md"), pairing: .opener,
+      rex: IDEBridge.RexPlacement(session: "session:test", block: "block:viewer", opener: "block:live"))
+    let asked = Recorder<ConnectedAgent>()
+    bridge.setPaneLocator { agent in
+      asked.add(agent)
+      return .found(AgentPane(block: "block:live", session: "session:test", evidence: .process))
+    }
+    bridge.start()
+    defer { bridge.stop() }
+
+    var locks: [ViewerLock] = []
+    for _ in 0..<50 {
+      locks = ViewerLocks.read(config.appendingPathComponent("ide"))
+      if !locks.isEmpty { break }
+      try await Task.sleep(nanoseconds: 50_000_000)
+    }
+    let lock = try XCTUnwrap(locks.first)
+    let body = try JSONSerialization.jsonObject(
+      with: Data(contentsOf: config.appendingPathComponent("ide/\(lock.port).lock"))) as? [String: Any]
+    var request = URLRequest(url: URL(string: "ws://127.0.0.1:\(lock.port)")!)
+    request.setValue(try XCTUnwrap(body?["authToken"] as? String), forHTTPHeaderField: "x-claude-code-ide-authorization")
+    let socket = URLSession.shared.webSocketTask(with: request)
+    socket.resume()
+    defer { socket.cancel(with: .goingAway, reason: nil) }
+    try await socket.send(.string(#"{"jsonrpc":"2.0","id":1,"method":"initialize","params":{}}"#))
+    _ = try await socket.receive()
+    try await socket.send(
+      .string(#"{"jsonrpc":"2.0","method":"ide_connected","params":{"pid":\#(agent.processIdentifier)}}"#))
+
+    for _ in 0..<100 where bridge.agentState().agents.first?.block != "block:live" {
+      try await Task.sleep(nanoseconds: 20_000_000)
+    }
+    let state = bridge.agentState()
+    XCTAssertEqual(state.agents.map(\.block), ["block:live"])
+    XCTAssertEqual(state.agents.map(\.environmentBlock), ["block:gone"])
+    XCTAssertEqual(state.agents.map(\.pid), [agent.processIdentifier])
+    XCTAssertEqual(state.recipients, [state.agents[0].id], "paired with the opener by its live pane")
+    XCTAssertEqual(bridge.askTarget, "block:live")
+    XCTAssertEqual(bridge.reviewTarget, "block:live")
+    XCTAssertEqual(asked.values.first?.environmentBlock, "block:gone", "asked with what the agent inherited")
+  }
+
   func testAPreviewOpenedWithoutAnOpenerStillOffersTheDirectoryItWasStartedIn() throws {
     let root = FileManager.default.temporaryDirectory.appendingPathComponent("launch-\(UUID().uuidString)")
     let project = root.appendingPathComponent("project"), scratch = root.appendingPathComponent("scratch")

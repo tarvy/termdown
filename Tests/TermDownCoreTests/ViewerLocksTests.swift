@@ -40,4 +40,22 @@ import Testing
     #expect(ViewerLocks.pick([shared], pane: "p", session: "s", file: "a.md")?.port == 4)
     #expect(ViewerLocks.pick([shared], pane: "p", session: "t", file: "a.md") == nil)
   }
+
+  @Test func aPaneBridgeIsReadButNeverPickedAsAViewer() throws {
+    let url = FileManager.default.temporaryDirectory.appendingPathComponent("locks-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: url, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: url) }
+    let body: [String: Any] = [
+      "pid": 1, "ideName": "termdown", "authToken": "0123456789abcdef", "rexOpenerBlock": "p", "rexPaneBridge": true,
+    ]
+    try JSONSerialization.data(withJSONObject: body).write(to: url.appendingPathComponent("7.lock"))
+    let bridge = try #require(ViewerLocks.read(url, isAlive: { _ in true }).first)
+    #expect(bridge.isPaneBridge)
+    #expect(bridge.authToken == "0123456789abcdef")
+    let viewer = ViewerLock(port: 8, pid: 2, ideName: "termdown: a.md", opener: "p", modified: .distantPast)
+    #expect(ViewerLocks.pick([bridge, viewer], pane: "p", session: nil, file: nil)?.port == 8)
+    #expect(ViewerLocks.pick([bridge], pane: "p", session: nil, file: nil) == nil)
+    #expect(ViewerLocks.viewers([bridge, viewer], openedBy: "p").map(\.port) == [8])
+    #expect(ViewerLocks.viewers([bridge, viewer], openedBy: "q").isEmpty)
+  }
 }
