@@ -44,6 +44,9 @@ final class RexFindBindingTests: XCTestCase {
     XCTAssertTrue(first.contains("name = \"termdown_copy_path\"") && first.contains("\\27[997~"), "Copy open file path writes CSI 997 ~")
     XCTAssertTrue(first.contains("name = \"termdown_select_agent\"") && first.contains("\\27[996~"), "Select agent writes CSI 996 ~")
     XCTAssertTrue(first.contains("\\27[102;9u"), "Cmd-F in the kitty encoding")
+    XCTAssertTrue(
+      first.contains("subtitle = termdown_near_folders(file.path)"),
+      "a picker row shows the folders nearest the file, since the picker cannot widen")
   }
 
   func testInstallKeepsTheUsersConfigAndReplacesAnOldBlock() throws {
