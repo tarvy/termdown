@@ -5,6 +5,7 @@ public enum RexFindBinding {
   public static let restartActionName = "termdown_restart"
   public static let copyPathActionName = "termdown_copy_path"
   public static let selectAgentActionName = "termdown_select_agent"
+  public static let reviewPaneActionName = "termdown_review_pane"
   public static let beginMarker = "-- >>> termdown: Cmd-F binding (managed by termdown setup; edits are replaced) >>>"
   public static let endMarker = "-- <<< termdown <<<"
 
@@ -100,6 +101,83 @@ public enum RexFindBinding {
       keywords = "termdown termdown markdown agent claude ide select pair highlights",
       run = function(ctx, args) return termdown_write(ctx, "\\27[996~") end,
     }
+    -- Cmd-Shift-R: review the Markdown file this pane is about. `termdown pane-files` names the candidates from the
+    -- pane's text and its Claude Code session's transcript, best guess first. One opens straight away; several ask
+    -- which, and the second row switches between reviewing the file and only opening it.
+    local function termdown_binary()
+      local file = io.open((os.getenv("HOME") or "") .. "/Library/Application Support/termdown/config.json", "r")
+      if file ~= nil then
+        local text = file:read("*a")
+        file:close()
+        local ok, config = pcall(rex.json.decode, text)
+        if ok and type(config) == "table" and type(config.termdownPath) == "string" then return config.termdownPath end
+      end
+      return "termdown"
+    end
+
+    rex.action{
+      name = "\(reviewPaneActionName)",
+      title = "Review Markdown in This Pane",
+      description = "Opens the Markdown file this pane is about in TermDown with review on, beside the pane.",
+      keywords = "termdown markdown md review mark up passes open preview file pane",
+      args = { open = "boolean?", first = "boolean?", list = "boolean?" },
+      run = function(ctx, args)
+        local block = ctx.block_id
+        if block == nil then error("focus a pane first", 0) end
+        local termdown = termdown_binary()
+        local argv = { termdown, "pane-files", "--block", block }
+        if ctx.session_id ~= nil then
+          argv[#argv + 1] = "--session"
+          argv[#argv + 1] = ctx.session_id
+        end
+        local found, failure = rex.exec(argv, { timeout = 15 })
+        if found == nil then error("termdown: " .. tostring(failure), 0) end
+        if not found.ok then error(found.stderr ~= "" and found.stderr or "termdown pane-files failed", 0) end
+        local decoded = rex.json.decode(found.stdout)
+        local files = (type(decoded) == "table" and decoded.files) or {}
+        if args.list then return { files = files } end
+        if #files == 0 then error("no Markdown file is named in this pane or its Claude Code session", 0) end
+
+        local review = not args.open
+        local path = files[1].path
+        local toggle = "termdown:toggle"
+        while #files > 1 and not args.first do
+          local items = {}
+          for index, file in ipairs(files) do
+            items[#items + 1] = {
+              id = file.path, title = file.path:match("[^/]+$"), subtitle = file.path:match("^(.*)/[^/]+$"),
+              detail = file.why, icon = "document",
+            }
+            if index == 1 then
+              items[#items + 1] = {
+                id = toggle, title = review and "Open without review instead" or "Review instead",
+                subtitle = "Switches what choosing a file does", icon = "gear",
+              }
+            end
+          end
+          local choice = rex.ui.pick{
+            title = review and "Review in TermDown" or "Open in TermDown",
+            placeholder = "Markdown files from this pane, most relevant first",
+            items = items,
+          }
+          if choice == nil then return { opened = nil } end
+          if choice ~= toggle then
+            path = choice
+            break
+          end
+          review = not review
+        end
+
+        local command = review and "review" or "open"
+        local result, problem = rex.exec(
+          { termdown, command, path }, { env = { REX_BLOCK = block, REX_SESSION = ctx.session_id }, timeout = 20 })
+        if result == nil then error("termdown: " .. tostring(problem), 0) end
+        if not result.ok then error(result.stderr ~= "" and result.stderr or result.stdout, 0) end
+        return { opened = path, command = command, candidates = #files }
+      end,
+    }
+
+    rex.bind("shift+cmd+r", "\(reviewPaneActionName)")
     \(endMarker)
     """
 

@@ -36,7 +36,7 @@ The formula lives in this repository, in `HomebrewFormula/`, so the tap is the p
 
 `termdown setup` installs the background handler app and makes it the default handler for Markdown files when you click them in Rex. Clicking a Markdown file in any other app will open it in your normal default Markdown app.
 
-`termdown setup` also adds a Cmd-F binding to your Rex config (`~/.config/rex/init.lua`, or the file `REX_CONFIG` names). It opens TermDown's find in a preview pane and keeps Rex's normal Find everywhere else.
+`termdown setup` also adds two bindings to your Rex config (`~/.config/rex/init.lua`, or the file `REX_CONFIG` names). Cmd-F opens TermDown's find in a preview pane and keeps Rex's normal Find everywhere else. Cmd-Shift-R reviews the Markdown file the focused pane is about (see [Review](#review)).
 
 `termdown setup` also saves `$VISUAL` or `$EDITOR` from its environment as the `editor` setting, without asking, when no `editor` setting exists yet and the value names an executable. It prints which editor it saved and how to change it (`termdown config set editor <command>`). If neither is set, the preview asks you to choose an editor the first time you press `e`.
 
@@ -173,6 +173,8 @@ Review turns a preview into a markup surface for a draft you are working on with
 
 **Starting.** Press `m` in a preview. Review needs a connected Claude Code session to send to: one that was started with `termdown claude`, or that you connected with `/ide`. When one is connected, the status bar shows a green plug; press `A` to see which session it is. With none connected, `m` says so and review stays off; run `/ide` in the session and pick the termdown preview, or press `A` to start one beside it. A session connected from outside Rex shows the plug, but review needs one in a Rex pane, and `m` says so. With several sessions connected and none chosen, `m` opens the picker (a review goes to exactly one session, so there is no All connected agents row). Press `m` again to end review.
 
+**From the agent's pane.** Press Cmd-Shift-R in any Rex pane (or run Review Markdown in This Pane from the command palette) to review the Markdown file that pane is about, without asking the agent to open it. TermDown reads the pane's text and its Claude Code session's transcript and lists the files it finds, best guess first: the ones named on screen (the one printed last on top), then the ones the session edited, then the ones it read. A relative path is resolved from the folder the session works in now, and a partial path such as `day-1/thread.md` is matched to the file it ends. One candidate opens straight away. With several, Rex asks which; the second row switches between reviewing the file and only opening its preview. `rex do termdown_review_pane list=true` prints the candidates, `first=true` takes the top one without asking and `open=true` starts in open mode.
+
 **Marking.** While review is on, an `IR` badge leads the status bar, followed by the file's folder and name, and the right side shows a legend of the numbered marks, how many you have made and the review keys. As the pane narrows, the labels shorten (`Del`, `Awk`, `Trim`, `Halve`, `Src?`, ...), then fewer keys show, then only the digits; the folder and file name give way first. Select text, then press `1` to `9`, or click a number in the legend. `9` is a note: a dialog opens over the page, quoting the passage, and you type the instruction for it. The note wraps across lines as you type; Enter adds it and Esc cancels. Clicks do nothing while the dialog is open, and the wheel still scrolls. The mark colors the passage. `U` removes the last mark, and `x` clears the marks inside the selection.
 
 **Typing edits.** Press `i` to edit the draft in place while review is on: what you type is underlined faintly until you send the pass, and `Cmd-B`, `Cmd-I` and `Cmd-K` make the selection, or the word at the caret, bold, italic or a link (`Cmd-K` asks for the URL, adds `https://` when you leave the scheme off, and `Esc` cancels).
@@ -251,7 +253,7 @@ Opens the file's preview, or reuses the one that is already open, then turns rev
 ```
 termdown uninstall && brew uninstall termdown
 ```
-`termdown uninstall` removes the handler app, restores the previous Markdown handler and removes the Cmd-F binding from your Rex config. It also deletes TermDown's support folder, which holds the Neovim plugin, its sockets and sidecars, the editor files and your settings. macOS may ask you to confirm the change of default app for Markdown files.
+`termdown uninstall` removes the handler app, restores the previous Markdown handler and removes its bindings from your Rex config. It also deletes TermDown's support folder, which holds the Neovim plugin, its sockets and sidecars, the editor files and your settings. macOS may ask you to confirm the change of default app for Markdown files.
 
 ## Settings
 
