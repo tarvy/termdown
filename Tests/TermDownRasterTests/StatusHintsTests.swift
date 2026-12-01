@@ -453,7 +453,7 @@ final class StatusHintsTests: XCTestCase {
   func testReviewTiersGiveWayFromLabelsToKeysToDigits() throws {
     let bar = StatusBar(palette: palette, backingScale: 2)
     var short = try legend()
-    let abbreviations = ["Del", "Awk", "Cringe", "Trim", "Halve", "Detail", "Src?", "Over", "Note"]
+    let abbreviations = ["Del", "Awk", "Cringe", "Trim", "Manner", "Detail", "Src?", "Over", "Note"]
     for index in short.indices { short[index].short = abbreviations[index] }
     func layout(_ width: CGFloat) -> StatusBar.LegendLayout? {
       let rect = CGRect(x: 0, y: 0, width: width, height: 44)
