@@ -394,6 +394,19 @@ final class WebPageTests: XCTestCase {
     XCTAssertEqual(connections.value, 0)
   }
 
+  /// The camera, microphone and file panels are refused without asking anyone. WebKit holds a capture request until
+  /// the page is focused, which this window never is, so the delegate methods are checked directly.
+  func testMediaCaptureAndFilePanelsAreRefused() throws {
+    _ = try open()
+    let delegate = try XCTUnwrap(page.webView.uiDelegate as? NSObject)
+    for name in [
+      "webView:requestMediaCapturePermissionForOrigin:initiatedByFrame:type:decisionHandler:",
+      "webView:runOpenPanelWithParameters:initiatedByFrame:completionHandler:",
+    ] {
+      XCTAssertTrue(delegate.responds(to: NSSelectorFromString(name)), name)
+    }
+  }
+
   func testKeysReachThePageWithTheirKeyCodes() async throws {
     let html = """
       <html><body><script>

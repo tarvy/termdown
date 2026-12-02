@@ -398,6 +398,23 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     return nil
   }
 
+  /// The camera, the microphone and the screen are never the page's.
+  public func webView(
+    _ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
+    initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
+    decisionHandler: @escaping @MainActor (WKPermissionDecision) -> Void
+  ) {
+    decisionHandler(.deny)
+  }
+
+  /// Nor are files: a file input opens no panel.
+  public func webView(
+    _ webView: WKWebView, runOpenPanelWith parameters: WKOpenPanelParameters, initiatedByFrame frame: WKFrameInfo,
+    completionHandler: @escaping @MainActor ([URL]?) -> Void
+  ) {
+    completionHandler(nil)
+  }
+
   /// Nobody can answer a page's alert, confirm or prompt here: they return at once, as if dismissed.
   public func webView(
     _ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
