@@ -64,27 +64,77 @@ final class DisplayTransportTests: XCTestCase {
     XCTAssertFalse(frame[0].contains("a=d"))
     acknowledge(transport, at: 25 * ms)
     XCTAssertEqual(output.take(), [])
-    XCTAssertEqual(transport.ledger.lingering, [100: 270 * ms])
-    XCTAssertEqual(transport.nextWake(after: 25 * ms), 270 * ms)
-    transport.pump(at: 269 * ms)
+    XCTAssertEqual(transport.ledger.lingering, [100: 275 * ms])
+    XCTAssertEqual(transport.nextWake(after: 25 * ms), 275 * ms)
+    transport.pump(at: 274 * ms)
     XCTAssertEqual(output.take(), [])
-    transport.pump(at: 270 * ms)
+    transport.pump(at: 275 * ms)
     XCTAssertEqual(output.take(), ["\u{1b}_Ga=d,d=I,i=100,q=2\u{1b}\\"])
     XCTAssertEqual(transport.ledger.live, [101])
     XCTAssertEqual(events.last, .retired([100]))
-    XCTAssertNil(transport.nextWake(after: 270 * ms))
+    XCTAssertNil(transport.nextWake(after: 275 * ms))
   }
 
-  func testAFenceAnsweredAfterTheLingerDeletesTheReplacedImageAtOnce() {
+  func testALateFenceStillLetsTheReplacedImageLingerAfterIt() {
     let transport = makeTransport()
     transport.pump(at: 0)
     acknowledge(transport, at: 1 * ms)
     transport.scroll(to: 400)
     transport.pump(at: 20 * ms)
     output.writes = []
-    acknowledge(transport, at: 300 * ms)
+    acknowledge(transport, at: 400 * ms)
+    XCTAssertEqual(output.take(), [])
+    XCTAssertEqual(transport.ledger.lingering, [100: 650 * ms])
+    transport.pump(at: 649 * ms)
+    XCTAssertEqual(output.take(), [])
+    transport.pump(at: 650 * ms)
     XCTAssertEqual(output.take(), [Kitty.deleteImage(id: 100)])
-    XCTAssertTrue(transport.ledger.lingering.isEmpty)
+  }
+
+  func testOnlyTheLatestReplacedImageLingers() {
+    let transport = makeTransport()
+    transport.pump(at: 0)
+    acknowledge(transport, at: 1 * ms)
+    output.writes = []
+    for (step, offset) in [400, 0, 400].enumerated() {
+      let now = UInt64(20 + step * 20) * ms
+      transport.scroll(to: CGFloat(offset))
+      transport.pump(at: now)
+      acknowledge(transport, at: now + 1 * ms)
+    }
+    let deletes = output.take().joined().matches(of: /a=d,d=I,i=(\d+)/).map { UInt32($0.1)! }
+    XCTAssertEqual(deletes, [100, 101])
+    XCTAssertEqual(transport.ledger.lingering, [102: 311 * ms])
+    XCTAssertEqual(transport.ledger.live, [102, 103])
+  }
+
+  func testRebasedLayersArePlacedAgainUnderTheNewFrame() {
+    let transport = makeTransport()
+    transport.maximumLayer = 2
+    var now: UInt64 = 0
+    transport.pump(at: now)
+    acknowledge(transport, at: now + 1 * ms)
+    for offset in [400, 0] {
+      now += 20 * ms
+      transport.scroll(to: CGFloat(offset))
+      transport.pump(at: now)
+      acknowledge(transport, at: now + 1 * ms)
+    }
+    XCTAssertEqual(transport.ledger.layer(of: 101), 1)
+    XCTAssertEqual(transport.ledger.layer(of: 102), 2)
+    output.writes = []
+    now += 20 * ms
+    transport.scroll(to: 400)
+    transport.pump(at: now)
+    let frame = output.take().joined()
+    let positions = [
+      "a=p,i=101,p=1,c=10,r=5,C=1", "a=p,i=102,p=1,c=10,r=5,z=1,C=1", "a=p,i=103,p=1,c=10,r=5,z=2,C=1",
+    ].map { frame.range(of: $0)?.lowerBound }
+    XCTAssertFalse(positions.contains(nil), frame.debugDescription)
+    XCTAssertEqual(positions.compactMap { $0 }, positions.compactMap { $0 }.sorted())
+    acknowledge(transport, at: now + 1 * ms)
+    XCTAssertEqual(output.take(), [Kitty.deleteImage(id: 101)])
+    XCTAssertEqual(transport.ledger.lingering.keys.sorted(), [102])
   }
 
   func testPatchesAndScrollsWhileAnImageLingersEditTheNewestImage() {
@@ -106,7 +156,7 @@ final class DisplayTransportTests: XCTestCase {
     XCTAssertTrue(writes.contains("a=c,i=101,r=1,c=2"))
     XCTAssertFalse(writes.contains("i=100"))
     XCTAssertEqual(source.frames.count, 2)
-    transport.pump(at: 270 * ms)
+    transport.pump(at: 271 * ms)
     XCTAssertEqual(output.take(), [Kitty.deleteImage(id: 100)])
   }
 
@@ -291,8 +341,8 @@ final class DisplayTransportTests: XCTestCase {
     acknowledge(transport, at: timeout + 202 * ms)
     apply()
     XCTAssertEqual(transport.ledger.displayed, 102)
-    XCTAssertEqual(transport.ledger.lingering, [100: timeout + 450 * ms])
-    transport.pump(at: timeout + 450 * ms)
+    XCTAssertEqual(transport.ledger.lingering, [100: timeout + 452 * ms])
+    transport.pump(at: timeout + 452 * ms)
     apply()
     XCTAssertFalse(transport.ledger.live.contains(100))
     XCTAssertTrue(transport.ledger.lingering.isEmpty)
@@ -309,7 +359,8 @@ final class DisplayTransportTests: XCTestCase {
     output.writes = []
     XCTAssertEqual(transport.outstandingFrames, 1)
     transport.handle(GraphicsResponse(id: FenceIDs.base + 1, message: "OK"), at: timeout + 5 * ms)
-    XCTAssertEqual(output.take(), [Kitty.deleteImage(id: 100)])
+    XCTAssertEqual(output.take(), [])
+    XCTAssertEqual(transport.ledger.lingering, [100: timeout + 255 * ms])
     XCTAssertEqual(transport.ledger.displayed, 101)
     XCTAssertEqual(transport.outstandingFrames, 0)
     XCTAssertEqual(transport.consecutiveFailures, 0)
@@ -387,7 +438,7 @@ final class DisplayTransportTests: XCTestCase {
     XCTAssertFalse(swap[0].contains("a=d"))
     acknowledge(transport, at: 130 * ms)
     XCTAssertEqual(output.take(), [])
-    transport.pump(at: 370 * ms)
+    transport.pump(at: 380 * ms)
     XCTAssertEqual(output.take(), [Kitty.deleteImage(id: 100)])
     XCTAssertEqual(events.filter { if case .holding = $0 { true } else { false } }.count, 1)
     XCTAssertEqual(events.filter { if case .settled = $0 { true } else { false } }.count, 1)
@@ -464,6 +515,28 @@ final class DisplayTransportTests: XCTestCase {
     let patch = output.take().joined()
     XCTAssertTrue(patch.contains("a=f,r=1,i=102,x=0,y=60,s=100,v=40,f="), patch.debugDescription)
     XCTAssertTrue(patch.contains(",t=d,o=z,X=1,q=1;"))
+  }
+
+  func testFramesRejectedTogetherFromOneMediumStepTheChainOnce() {
+    let file = MemoryStager(name: "file")
+    let direct = MemoryStager(name: "direct")
+    let transport = makeTransport(fallbacks: [file, direct])
+    transport.pump(at: 0)
+    acknowledge(transport, at: 1 * ms)
+    transport.scroll(to: 400)
+    transport.pump(at: 20 * ms)
+    let timeout = 20 * ms + FramePacer.defaultFenceTimeout
+    transport.pump(at: timeout)
+    transport.scroll(to: 0)
+    transport.pump(at: timeout + 60 * ms)
+    XCTAssertEqual(transport.outstandingFrames, 2)
+    transport.handle(GraphicsResponse(id: 101, message: "EBADF: Failed to open shared memory"), at: timeout + 61 * ms)
+    transport.handle(GraphicsResponse(id: 102, message: "EBADF: Failed to open shared memory"), at: timeout + 62 * ms)
+    acknowledge(transport, at: timeout + 63 * ms)
+    XCTAssertEqual(transport.outstandingFrames, 0)
+    XCTAssertEqual(transport.stager.name, "file")
+    XCTAssertFalse(file.removed)
+    XCTAssertEqual(transport.ledger.displayed, 100)
   }
 
   func testPatchNotFoundForcesAFullFrameWithoutChangingMedium() {

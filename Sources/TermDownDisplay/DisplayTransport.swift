@@ -82,6 +82,8 @@ public final class DisplayTransport {
   private var patchBitmapOrder: [PixelRect] = []
   private var isShutDown = false
   private var scratchFrameImage: UInt32?
+  /// The cells each live image was placed over, to place it again when the layers are rebased.
+  private var placedCells: [UInt32: (columns: Int, rows: Int)] = [:]
 
   public init(
     viewport: DisplayViewport, output: TerminalOutput, source: FrameSource, stager: FrameStager,
@@ -100,6 +102,11 @@ public final class DisplayTransport {
     ledger = ImageLedger(firstID: firstImageID)
     debouncer = ResizeDebouncer(displayed: viewport.size, settleNanoseconds: settleNanoseconds)
     damage.invalidateAll()
+  }
+
+  var maximumLayer: Int32 {
+    get { ledger.maximumLayer }
+    set { ledger.maximumLayer = newValue }
   }
 
   public var isHolding: Bool { debouncer.isHolding }
@@ -290,12 +297,22 @@ public final class DisplayTransport {
     let stagedAt = clock()
     let id = ledger.allocate()
     let fence = fences.allocate()
+    let cells = (columns: viewport.size.columns, rows: viewport.size.rows)
+    placedCells = placedCells.filter { ledger.live.contains($0.key) }
+    placedCells[id] = cells
+    let replaced = ledger.takeRelayered().compactMap { old in
+      placedCells[old].map {
+        Kitty.place(
+          id: old, placement: Self.placement, columns: $0.columns, rows: $0.rows, layer: ledger.layer(of: old),
+          quiet: .errorsOnly)
+      }
+    }
     output.write(
       Kitty.beginSynchronizedUpdate
         + Kitty.transmitRGBA(id: id, width: width, height: height, medium: staged.frame.medium, quiet: .errorsOnly)
-        + "\u{1b}[1;1H"
+        + "\u{1b}[1;1H" + replaced.joined()
         + Kitty.place(
-          id: id, placement: Self.placement, columns: viewport.size.columns, rows: viewport.size.rows,
+          id: id, placement: Self.placement, columns: cells.columns, rows: cells.rows,
           layer: ledger.layer(of: id), quiet: .errorsOnly)
         + Kitty.endSynchronizedUpdate + Kitty.fence(id: fence))
     let written = clock()
@@ -412,16 +429,16 @@ public final class DisplayTransport {
     for entry in settled {
       if let sequence = entry.stagedThrough { entry.stager.acknowledge(through: sequence) }
       onEvent(.acknowledged(entry.record, latency: now - entry.record.sentAt))
-      settle(entry.record, failure: failures.removeValue(forKey: entry.record.imageID), at: now)
+      settle(entry.record, failure: failures.removeValue(forKey: entry.record.imageID), from: entry.stager, at: now)
     }
     failures = failures.filter { ledger.live.contains($0.key) }
     if outstanding.isEmpty { lastTimedOutSentAt = nil }
   }
 
-  private func settle(_ record: FrameRecord, failure: String?, at now: UInt64) {
+  private func settle(_ record: FrameRecord, failure: String?, from source: FrameStager, at now: UInt64) {
     switch (record.kind, failure) {
     case (.full, nil) where ledger.live.contains(record.imageID):
-      retire(ledger.confirm(record.imageID, lingerUntil: record.sentAt + ImageLedger.lingerNanoseconds))
+      retire(ledger.confirm(record.imageID, lingerUntil: max(record.sentAt, now) + ImageLedger.lingerNanoseconds))
       retire(ledger.expire(at: now))
       succeeded()
     case (.full, nil):
@@ -431,13 +448,13 @@ public final class DisplayTransport {
         ledger.discard(record.imageID)
         output.write(Kitty.deleteImage(id: record.imageID))
       }
-      rejected(message, at: now)
+      rejected(message, from: source, at: now)
     case (.patch, let message?):
       if !message.hasPrefix("ENOENT"), !Self.isLoadError(message) { patchesEnabled = false }
-      rejected(message, at: now)
+      rejected(message, from: source, at: now)
     case (.scroll, let message?):
       shiftScrolling = false
-      rejected(message, at: now)
+      rejected(message, from: source, at: now)
     case (.patch, nil), (.scroll, nil):
       succeeded()
     }
@@ -456,9 +473,10 @@ public final class DisplayTransport {
     ].contains { message.hasPrefix($0) }
   }
 
-  private func rejected(_ message: String, at now: UInt64) {
-    onEvent(.failed("terminal rejected a frame from \(stager.name): \(message)"))
-    if Self.isLoadError(message) { useFallback() }
+  private func rejected(_ message: String, from source: FrameStager, at now: UInt64) {
+    onEvent(.failed("terminal rejected a frame from \(source.name): \(message)"))
+    // Only a rejection of the current medium moves on: frames still out from an earlier one say nothing new.
+    if Self.isLoadError(message), source === stager { useFallback() }
     damage.invalidateAll()
     registerFailure(at: now)
   }

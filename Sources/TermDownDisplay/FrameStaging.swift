@@ -251,7 +251,7 @@ public final class DirectStager: FrameStager {
 
   public func stage(_ bytes: UnsafeRawBufferPointer, at now: UInt64) throws -> StagedFrame {
     let opaque = Self.isOpaque(bytes)
-    let compressed = Zlib.compress(bytes, dropAlpha: opaque)
+    let compressed = try Zlib.compress(bytes, dropAlpha: opaque)
     let sequence = nextSequence
     nextSequence += 1
     sequences.append(sequence)
@@ -290,12 +290,12 @@ public enum Zlib {
   /// Compresses `input`; with `dropAlpha`, compresses its RGBA pixels as RGB.
   public static func compress(
     _ input: UnsafeRawBufferPointer, dropAlpha: Bool = false, level: Int32 = 1, bandBytes: Int = Self.bandBytes
-  ) -> Data {
+  ) throws -> Data {
     let stride = dropAlpha ? 4 : 1
     let band = max(stride, bandBytes / stride * stride)
     let bands = max(1, (input.count + band - 1) / band)
     // Each band writes only its own slot, so the slots need no lock.
-    nonisolated(unsafe) let results = UnsafeMutableBufferPointer<Band>.allocate(capacity: bands)
+    nonisolated(unsafe) let results = UnsafeMutableBufferPointer<Result<Band, any Error>>.allocate(capacity: bands)
     defer {
       results.deinitialize()
       results.deallocate()
@@ -305,15 +305,25 @@ public enum Zlib {
       let lower = min(index * band, input.count)
       let slice = UnsafeRawBufferPointer(rebasing: input[lower..<min(lower + band, input.count)])
       let last = index == bands - 1
-      let encoded = dropAlpha ? Band(rgb: slice, level: level, last: last) : Band(slice, level: level, last: last)
+      let encoded = Result<Band, any Error> {
+        try dropAlpha ? Band(rgb: slice, level: level, last: last) : Band(slice, level: level, last: last)
+      }
       (results.baseAddress! + index).initialize(to: encoded)
     }
-    var sum = results[0].checksum
-    for band in results.dropFirst() { sum = adler32_combine(sum, band.checksum, Int(band.length)) }
+    let encoded = try results.map { try $0.get() }
+    var sum = encoded[0].checksum
+    for band in encoded.dropFirst() { sum = adler32_combine(sum, band.checksum, Int(band.length)) }
     var result = Data([0x78, 0x01])
-    for band in results { result.append(band.compressed) }
+    for band in encoded { result.append(band.compressed) }
     result.append(contentsOf: [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: UInt32(sum) >> $0) })
     return result
+  }
+
+  public struct ZlibError: Error, Equatable, LocalizedError {
+    public var step: String
+    public var status: Int32
+
+    public var errorDescription: String? { "could not compress a frame: \(step) returned \(status)" }
   }
 
   private struct Band {
@@ -321,13 +331,13 @@ public enum Zlib {
     var checksum: uLong
     var length: Int
 
-    init(_ bytes: UnsafeRawBufferPointer, level: Int32, last: Bool) {
-      compressed = deflateRaw(bytes, level: level, finish: last)
+    init(_ bytes: UnsafeRawBufferPointer, level: Int32, last: Bool) throws {
+      compressed = try deflateRaw(bytes, level: level, finish: last)
       checksum = adler(bytes)
       length = bytes.count
     }
 
-    init(rgb rgba: UnsafeRawBufferPointer, level: Int32, last: Bool) {
+    init(rgb rgba: UnsafeRawBufferPointer, level: Int32, last: Bool) throws {
       let pixels = rgba.count / 4
       let rgb = [UInt8](unsafeUninitializedCapacity: pixels * 3) { rgb, count in
         let source = rgba.assumingMemoryBound(to: UInt8.self)
@@ -338,7 +348,7 @@ public enum Zlib {
         }
         count = pixels * 3
       }
-      self = rgb.withUnsafeBytes { Band($0, level: level, last: last) }
+      self = try rgb.withUnsafeBytes { try Band($0, level: level, last: last) }
     }
   }
 
@@ -349,23 +359,24 @@ public enum Zlib {
 
   /// Raw deflate of `bytes`: the final block when `finish`, otherwise flushed to a byte boundary so the next band's
   /// blocks can follow it.
-  private static func deflateRaw(_ bytes: UnsafeRawBufferPointer, level: Int32, finish: Bool) -> Data {
+  private static func deflateRaw(
+    _ bytes: UnsafeRawBufferPointer, level: Int32, finish: Bool
+  ) throws -> Data {
     var stream = z_stream()
     let status = deflateInit2_(
       &stream, level, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
-    precondition(status == Z_OK, "deflateInit2 failed: \(status)")
+    guard status == Z_OK else { throw ZlibError(step: "deflateInit2", status: status) }
     defer { deflateEnd(&stream) }
     var output = Data(count: Int(deflateBound(&stream, uLong(bytes.count))) + 16)
-    let produced = output.withUnsafeMutableBytes { output -> Int in
+    let (result, produced) = output.withUnsafeMutableBytes { output -> (Int32, Int) in
       stream.next_in = UnsafeMutablePointer(mutating: bytes.baseAddress?.assumingMemoryBound(to: Bytef.self))
       stream.avail_in = uInt(bytes.count)
       stream.next_out = output.baseAddress!.assumingMemoryBound(to: Bytef.self)
       stream.avail_out = uInt(output.count)
-      let result = deflate(&stream, finish ? Z_FINISH : Z_SYNC_FLUSH)
-      let done = finish ? result == Z_STREAM_END : result == Z_OK && stream.avail_in == 0
-      precondition(done, "deflate failed: \(result)")
-      return Int(stream.total_out)
+      return (deflate(&stream, finish ? Z_FINISH : Z_SYNC_FLUSH), Int(stream.total_out))
     }
+    let done = finish ? result == Z_STREAM_END : result == Z_OK && stream.avail_in == 0
+    guard done else { throw ZlibError(step: "deflate", status: result) }
     output.count = produced
     return output
   }
@@ -389,6 +400,14 @@ public enum FrameStaging {
     }
     let remote = ["SSH_CONNECTION", "SSH_TTY"].contains { !(environment[$0] ?? "").isEmpty }
     return remote ? .direct : nil
+  }
+
+  /// A note for the log when the override is set to something termdown does not know, which it then ignores.
+  public static func overrideProblem(environment: [String: String]) -> String? {
+    guard let value = environment[transportVariable], !value.isEmpty,
+      Transport(rawValue: value.lowercased()) == nil
+    else { return nil }
+    return "\(transportVariable)=\(value) is not shm, file or direct; ignoring it"
   }
 
   public static func preferred(

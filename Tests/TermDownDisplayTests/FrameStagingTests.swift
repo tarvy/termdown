@@ -224,7 +224,7 @@ final class PreferredStagingTests: XCTestCase {
 
   func testZlibStreamHasAHeaderAndRoundTripsThroughZlib() throws {
     let input = (0..<10_000).map { UInt8(truncatingIfNeeded: $0 * 7 / 3) }
-    let compressed = input.withUnsafeBytes { Zlib.compress($0) }
+    let compressed = try input.withUnsafeBytes { try Zlib.compress($0) }
     XCTAssertEqual(Array(compressed.prefix(2)), [0x78, 0x01])
     XCTAssertEqual((UInt16(compressed[0]) << 8 | UInt16(compressed[1])) % 31, 0)
     XCTAssertEqual(try inflate(compressed, expected: input.count), input)
@@ -234,21 +234,36 @@ final class PreferredStagingTests: XCTestCase {
     var generator = SystemRandomNumberGenerator()
     let noise = (0..<50_001).map { _ in UInt8.random(in: 0...255, using: &generator) }
     let input = noise + [UInt8](repeating: 9, count: 70_000)
-    let banded = input.withUnsafeBytes { Zlib.compress($0, bandBytes: 4096) }
+    let banded = try input.withUnsafeBytes { try Zlib.compress($0, bandBytes: 4096) }
     XCTAssertEqual(try inflate(banded, expected: input.count), input)
     let rgba = (0..<40_000).map { UInt8(truncatingIfNeeded: $0 % 4 == 3 ? 255 : $0 / 5) }
     let rgb = rgba.enumerated().filter { $0.offset % 4 != 3 }.map(\.element)
-    let dropped = rgba.withUnsafeBytes { Zlib.compress($0, dropAlpha: true, bandBytes: 1_001) }
+    let dropped = try rgba.withUnsafeBytes { try Zlib.compress($0, dropAlpha: true, bandBytes: 1_001) }
     XCTAssertEqual(try inflate(dropped, expected: rgb.count), rgb)
-    let empty = [UInt8]().withUnsafeBytes { Zlib.compress($0) }
+    let empty = try [UInt8]().withUnsafeBytes { try Zlib.compress($0) }
     XCTAssertEqual(try inflate(empty, expected: 0), [])
   }
 
-  func testZlibDetectsACorruptChecksum() {
+  func testZlibDetectsACorruptChecksum() throws {
     let input = [UInt8](repeating: 42, count: 1_000)
-    var compressed = input.withUnsafeBytes { Zlib.compress($0) }
+    var compressed = try input.withUnsafeBytes { try Zlib.compress($0) }
     compressed[compressed.count - 1] ^= 0xff
     XCTAssertThrowsError(try inflate(compressed, expected: input.count))
+  }
+
+  func testZlibFailureIsThrownNotFatal() {
+    let input = [UInt8](repeating: 1, count: 100)
+    XCTAssertThrowsError(try input.withUnsafeBytes { try Zlib.compress($0, level: 42) }) { error in
+      XCTAssertEqual((error as? Zlib.ZlibError)?.step, "deflateInit2")
+    }
+  }
+
+  func testUnknownTransportOverrideIsReported() {
+    XCTAssertNil(FrameStaging.overrideProblem(environment: [:]))
+    XCTAssertNil(FrameStaging.overrideProblem(environment: ["TERMDOWN_TRANSPORT": "Direct"]))
+    XCTAssertEqual(
+      FrameStaging.overrideProblem(environment: ["TERMDOWN_TRANSPORT": "pigeon"]),
+      "TERMDOWN_TRANSPORT=pigeon is not shm, file or direct; ignoring it")
   }
 
   /// Decompresses with zlib's own `uncompress`, which checks the header and the Adler-32 trailer.

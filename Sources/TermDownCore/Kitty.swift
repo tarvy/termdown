@@ -78,25 +78,29 @@ public enum Kitty {
     command(
       "a=f,r=1,i=\(id),x=\(x),y=\(y),s=\(width),v=\(height),f=\(medium.format),\(medium.transmission),X=1,"
         + "q=\(quiet.rawValue)",
-      medium: medium, quiet: quiet)
+      continuation: "a=f,", medium: medium, quiet: quiet)
   }
 
   /// One command with its payload. A direct payload longer than `chunkSize` is split: the first chunk carries every
-  /// key plus `m=1`, the rest carry only `m` and `q`, and the last one has `m=0`.
-  static func command(_ keys: String, medium: Medium, quiet: Quiet) -> String {
-    let payload = medium.payload
-    guard case .direct = medium, payload.utf8.count > chunkSize else { return "\(start)\(keys);\(payload)\(end)" }
-    let bytes = Array(payload.utf8)
-    var result = ""
-    result.reserveCapacity(bytes.count + (bytes.count / chunkSize + 1) * 16 + keys.utf8.count)
-    var offset = 0
-    while offset < bytes.count {
-      let next = min(offset + chunkSize, bytes.count)
-      let head = offset == 0 ? "\(keys),m=1" : "m=\(next < bytes.count ? 1 : 0),q=\(quiet.rawValue)"
-      result += "\(start)\(head);" + String(decoding: bytes[offset..<next], as: UTF8.self) + end
+  /// key plus `m=1`, the rest carry only `continuation` (`a=f,` for frame data, as the protocol requires), `m` and
+  /// `q`, and the last one has `m=0`.
+  static func command(_ keys: String, continuation: String = "", medium: Medium, quiet: Quiet) -> String {
+    guard case .direct(let pixels) = medium else { return "\(start)\(keys);\(medium.payload)\(end)" }
+    let payload = pixels.compressed.base64EncodedData()
+    guard payload.count > chunkSize else { return "\(start)\(keys);" + String(decoding: payload, as: UTF8.self) + end }
+    var result = Data()
+    result.reserveCapacity(payload.count + (payload.count / chunkSize + 1) * 24 + keys.utf8.count)
+    var offset = payload.startIndex
+    while offset < payload.endIndex {
+      let next = min(offset + chunkSize, payload.endIndex)
+      let more = next < payload.endIndex ? 1 : 0
+      let head = offset == payload.startIndex ? "\(keys),m=1" : "\(continuation)m=\(more),q=\(quiet.rawValue)"
+      result.append(contentsOf: "\(start)\(head);".utf8)
+      result.append(payload[offset..<next])
+      result.append(contentsOf: end.utf8)
       offset = next
     }
-    return result
+    return String(decoding: result, as: UTF8.self)
   }
 
   public static func createScratchFrame(id: UInt32, quiet: Quiet) -> String {
