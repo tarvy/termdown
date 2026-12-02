@@ -103,6 +103,7 @@ final class WebPageTests: XCTestCase {
     XCTAssertTrue(near(frame.bitmap.pixel(x: 300, y: 94), 20, 120, 200))
     XCTAssertTrue(near(frame.bitmap.pixel(x: 300, y: 106), 255, 255, 255))
     XCTAssertTrue(page.surface.keepsPainting)
+    XCTAssertEqual(frames.last?.capture, .windowServer, "the fast capture works")
     // The page keeps painting while offscreen: a change made now reaches the next frames.
     _ = await evaluate("document.getElementById('band').style.background = 'rgb(200, 40, 40)'")
     try await waitUntil("the repainted band") {

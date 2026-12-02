@@ -52,6 +52,8 @@ public final class WebSurface {
     window.isOpaque = false
     window.backgroundColor = .clear
     window.hasShadow = false
+    // Not `sharingType = .none`: that would hide the window from screen recording, but the window server then keeps
+    // no picture of it for termdown either, and every frame would come from WebKit's much slower snapshot.
     // On every space, so switching spaces never takes its picture away.
     window.collectionBehavior = [.canJoinAllSpaces, .stationary, .ignoresCycle, .fullScreenAuxiliary]
     container = NSView(frame: NSRect(x: 0, y: 0, width: 100, height: 100))
@@ -91,13 +93,7 @@ public final class WebSurface {
   /// lands on decides its scale, so a scale other than the one assumed sizes it again.
   func place() {
     for _ in 0..<2 {
-      let size = geometry.pointSize
-      if let edge = NSScreen.screens.map(\.frame).min(by: { $0.minX < $1.minX }) {
-        window.setFrame(
-          NSRect(x: edge.minX - size.width, y: edge.minY, width: size.width + 1, height: size.height), display: false)
-      } else {
-        window.setFrame(NSRect(x: -32000, y: -32000, width: size.width + 1, height: size.height), display: false)
-      }
+      window.setFrame(Self.frame(for: geometry.pointSize, screens: NSScreen.screens.map(\.frame)), display: false)
       let scale = window.backingScaleFactor
       guard scale > 0, scale != geometry.screenScale else { break }
       geometry.screenScale = scale
@@ -107,6 +103,22 @@ public final class WebSurface {
     webView.frame = NSRect(origin: .zero, size: size)
     // One CSS pixel covers `paneScale` captured pixels.
     webView.pageZoom = geometry.pageZoom
+  }
+
+  /// The window's frame: just past the left edge of the leftmost display, with its last, clear column of one point
+  /// inside that display. A taller window is moved up or down so the column does not reach a display above or below.
+  nonisolated static func frame(for size: CGSize, screens: [CGRect]) -> CGRect {
+    guard let edge = screens.min(by: { $0.minX < $1.minX }) else {
+      return CGRect(x: -32000, y: -32000, width: size.width + 1, height: size.height)
+    }
+    let others = screens.filter { $0 != edge }
+    let candidates = [edge.minY, edge.maxY - size.height, edge.midY - size.height / 2]
+    let y =
+      candidates.first { y in
+        let column = CGRect(x: edge.minX, y: y, width: 1, height: size.height)
+        return !others.contains { $0.intersects(column) }
+      } ?? edge.minY
+    return CGRect(x: edge.minX - size.width, y: y, width: size.width + 1, height: size.height)
   }
 
   /// Orders the window in and starts capturing.

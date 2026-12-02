@@ -345,3 +345,26 @@ final class FrameReuseTests: XCTestCase {
     return context?.makeImage()
   }
 }
+
+final class WindowPlacementTests: XCTestCase {
+  let size = CGSize(width: 800, height: 1200)
+
+  func testTheWindowSitsJustLeftOfTheLeftmostDisplay() {
+    let main = CGRect(x: 0, y: 0, width: 1512, height: 982)
+    let left = CGRect(x: -1920, y: 0, width: 1920, height: 1080)
+    let frame = WebSurface.frame(for: size, screens: [main, left])
+    XCTAssertEqual(frame.maxX, left.minX + 1, "one point inside")
+    XCTAssertEqual(frame.width, size.width + 1)
+    XCTAssertFalse(main.intersects(frame))
+  }
+
+  /// A display stacked above the leftmost one, sharing its left edge: the clear column must not reach it.
+  func testTheColumnStaysOffADisplayAboveOrBelow() {
+    let bottom = CGRect(x: 0, y: 0, width: 1512, height: 982)
+    let top = CGRect(x: 0, y: 982, width: 1920, height: 1080)
+    let frame = WebSurface.frame(for: size, screens: [bottom, top])
+    let column = CGRect(x: frame.maxX - 1, y: frame.minY, width: 1, height: frame.height)
+    XCTAssertFalse(top.intersects(column), "\(frame)")
+    XCTAssertTrue(bottom.intersects(column))
+  }
+}
