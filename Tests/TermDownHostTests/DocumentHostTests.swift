@@ -91,6 +91,18 @@ final class DocumentHostTests: XCTestCase {
     XCTAssertEqual(host.source.status?.fileName, "main.md")
   }
 
+  func testALeftSessionIsFreed() throws {
+    let fixture = try HostFixture(Self.markdown)
+    let host = fixture.host
+    host.perform(.loadDocument(pdf(in: fixture.directory)))
+    weak var session = host.document
+    XCTAssertNotNil(session)
+    host.receive(Array("h".utf8))
+    XCTAssertNil(host.document)
+    spin(until: { session == nil }, timeout: 2)
+    XCTAssertNil(session, "nothing keeps a closed session alive")
+  }
+
   func testOpeningTheSamePDFReloadsAndAMarkdownFileLeavesIt() throws {
     let fixture = try HostFixture(Self.markdown, files: ["other.md": "# Other\n"])
     let host = fixture.host

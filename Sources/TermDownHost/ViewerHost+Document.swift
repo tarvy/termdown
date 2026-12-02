@@ -35,8 +35,9 @@ extension ViewerHost {
     }
     leaveDocument(redraw: false)
     trace("document \(session.kind.rawValue) \(url.lastPathComponent)")
+    let shown = ObjectIdentifier(session)
     session.onRedraw = { [weak self] rect in
-      guard let self, self.document === session else { return }
+      guard let self, let document = self.document, ObjectIdentifier(document) == shown else { return }
       if !self.inRelayout, !rect.isEmpty { self.transport.invalidate(page: rect) }
       self.settle()
     }
