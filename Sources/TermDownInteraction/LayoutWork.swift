@@ -27,17 +27,24 @@ public struct LayoutRequest: Equatable, @unchecked Sendable {
   }
 
   public func perform(_ providers: LayoutProviders = LayoutProviders()) -> PageLayout {
-    let prepared: PreparedDocument
+    layout(prepare(), providers)
+  }
+
+  /// The prepared document this request lays out: the editor's parse, the new source, or the one reused.
+  public func prepare() -> PreparedDocument {
     if let inputs = editInputs, let editing, inputs.source == source {
-      prepared = PreparedDocument(inputs: inputs, typography: typography, editing: editing)
+      return PreparedDocument(inputs: inputs, typography: typography, editing: editing)
     } else if let source {
-      prepared = PreparedDocument(markdown: source, typography: typography, editing: editing)
+      return PreparedDocument(markdown: source, typography: typography, editing: editing)
     } else if let reuse {
-      prepared = reuse
-    } else {
-      prepared = PreparedDocument(markdown: "", typography: typography)
+      return reuse
     }
-    return prepared.layout(
+    return PreparedDocument(markdown: "", typography: typography)
+  }
+
+  /// Lays out a document `prepare()` returned at this request's width and state.
+  public func layout(_ prepared: PreparedDocument, _ providers: LayoutProviders = LayoutProviders()) -> PageLayout {
+    prepared.layout(
       LayoutInput(
         width: width,
         expandedDetails: carriedDetails?.resolve(prepared) ?? expandedDetails ?? prepared.initiallyExpandedDetails,
