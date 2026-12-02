@@ -73,6 +73,21 @@ Both skills are personal skills in your home folder, so they work in every proje
 
 When you ask an agent to change how TermDown edits, it runs `termdown config set editor <command>` or `termdown config set edit-mode split|here` instead of editing `config.json`. Agents do not open editor panes or run `termdown edit` unless you ask. If you save a file an agent is also writing, the agent's next write is refused because the file changed, and it re-reads the file rather than overwriting your saved changes.
 
+### Reviewing Claude Code plans
+
+```
+termdown hook install
+```
+adds a `PreToolUse` hook on `ExitPlanMode` to Claude Code's `settings.json` (`$CLAUDE_CONFIG_DIR/settings.json` when that is set; `--settings FILE` names another). From then on, when Claude Code in a Rex pane is ready to leave plan mode, the plan opens in a TermDown pane beside it with review already on, and Claude waits for your verdict. Mark the plan up as you would a draft, then press `s` (or `v`) and pick one:
+
+- `c`, request changes: Claude stays in plan mode and gets the pass as the reason, so it revises the plan and submits it again.
+- `a`, approve: Claude leaves plan mode and starts on the plan. Approving with marks or typed edits counts as approved with notes.
+- `w`, approve with notes: Claude leaves plan mode and gets the notes alongside the approval.
+
+Leaving without a verdict is safe: `q` asks first, `Esc` never ends the review, and if the pane closes, or nothing is decided within two hours, Claude Code shows its own plan approval prompt and you decide there. Your marks are kept for the next round. Nothing is pasted into Claude's pane: the hook's answer is the only channel. The plan is copied into TermDown's support folder, never into your project, and a plan that already got a verdict in a session is not shown again unchanged. Outside Rex, or when the hook input is not a plan, the hook does nothing and Claude Code behaves as usual.
+
+Installing again changes nothing, and other hooks in the file are left as they are. `termdown hook status` says whether it is installed, `termdown hook remove` takes it out, and `termdown uninstall` removes it too. `termdown setup` mentions the hook but does not install it.
+
 ### Pairing agents with a preview
 
 Each preview is an IDE that Claude Code can connect to with `/ide`: text you highlight in the preview shows up in the session, and the session can read the open file. Several Claude Code sessions can be connected to one preview, so the preview decides which of them get your highlights.
@@ -280,7 +295,7 @@ Opens the file's preview, or reuses the one that is already open, then turns rev
 ```
 termdown uninstall && brew uninstall termdown
 ```
-`termdown uninstall` removes the handler app, restores the previous Markdown handler and removes its bindings from your Rex config. It also deletes TermDown's support folder, which holds the Neovim plugin, its sockets and sidecars, the editor files and your settings. macOS may ask you to confirm the change of default app for Markdown files.
+`termdown uninstall` removes the handler app, restores the previous Markdown handler and removes its bindings from your Rex config, and the plan review hook from Claude Code's settings. It also deletes TermDown's support folder, which holds the Neovim plugin, its sockets and sidecars, the editor files and your settings. macOS may ask you to confirm the change of default app for Markdown files.
 
 ## Settings
 
