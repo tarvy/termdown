@@ -198,11 +198,11 @@ public struct ReviewStore: Sendable {
   @discardableResult
   public func submit(
     action: ReviewAction, annotations: [ReviewAnnotation], launchText: String, finalText: String,
-    about: ReviewAbout?, verdict: PassVerdict? = nil, now: Date = Date()
+    about: ReviewAbout?, now: Date = Date()
   ) throws -> Int {
     try submit(
       action: action, annotations: annotations, document: nil, launchText: launchText, finalText: finalText,
-      about: about, verdict: verdict, now: now)
+      about: about, now: now)
   }
 
   /// The quoted page text in an HTML pass is the reviewer's selection, so the agent reads it as data.
@@ -214,23 +214,23 @@ public struct ReviewStore: Sendable {
   @discardableResult
   public func submitHTML(
     action: ReviewAction, annotations: [HTMLReviewAnnotation], launchText: String, finalText: String,
-    about: ReviewAbout?, verdict: PassVerdict? = nil, now: Date = Date()
+    about: ReviewAbout?, now: Date = Date()
   ) throws -> Int {
     try submit(
       action: action, annotations: annotations, document: .html, launchText: launchText, finalText: finalText,
-      about: about, verdict: verdict, now: now)
+      about: about, now: now)
   }
 
   private func submit<Annotation: Encodable>(
     action: ReviewAction, annotations: [Annotation], document: DocumentKind?, launchText: String, finalText: String,
-    about: ReviewAbout?, verdict: PassVerdict?, now: Date
+    about: ReviewAbout?, now: Date
   ) throws -> Int {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let diff = Self.manualEditDiff(from: launchText, to: finalText)
     let manual = diff.flatMap { $0.isEmpty ? nil : ManualEdits(note: Self.manualEditsNote, diff: $0) }
     let edits = EditsFile(
-      draft: draft.path, action: action, verdict: verdict, annotations: annotations, manualEdits: manual,
-      document: document?.rawValue, quotesNote: document == .html ? Self.quotesNote : nil)
+      draft: draft.path, action: action, annotations: annotations, manualEdits: manual, document: document?.rawValue,
+      quotesNote: document == .html ? Self.quotesNote : nil)
     let encoder = JSONEncoder()
     encoder.outputFormatting = [.prettyPrinted, .withoutEscapingSlashes]
     let data = try encoder.encode(edits)
@@ -239,8 +239,8 @@ public struct ReviewStore: Sendable {
     try data.write(to: editsFile, options: .atomic)
     try append(
       SubmitRecord(
-        pass: pass, ts: Self.timestamp(now), about: about, action: action, verdict: verdict, snapshot: finalText,
-        diff: diff, annotations: annotations))
+        pass: pass, ts: Self.timestamp(now), about: about, action: action, snapshot: finalText, diff: diff,
+        annotations: annotations))
     return pass
   }
 
@@ -377,18 +377,16 @@ public struct ReviewStore: Sendable {
     let diff: String
   }
 
-  /// A pass without a verdict has no `verdict` key, so its files read exactly as before verdicts existed.
   struct EditsFile<Annotation: Encodable>: Encodable {
     let draft: String
     let action: ReviewAction
-    let verdict: PassVerdict?
     let annotations: [Annotation]
     let manualEdits: ManualEdits?
     var document: String? = nil
     var quotesNote: String? = nil
 
     enum CodingKeys: String, CodingKey {
-      case draft, action, verdict, annotations
+      case draft, action, annotations
       case document = "kind"
       case manualEdits = "manual_edits"
       case quotesNote = "quotes_note"
@@ -398,7 +396,6 @@ public struct ReviewStore: Sendable {
       var c = encoder.container(keyedBy: CodingKeys.self)
       try c.encode(draft, forKey: .draft)
       try c.encode(action, forKey: .action)
-      try c.encodeIfPresent(verdict, forKey: .verdict)
       try c.encode(annotations, forKey: .annotations)
       try c.encode(manualEdits, forKey: .manualEdits)
       try c.encodeIfPresent(document, forKey: .document)
@@ -441,13 +438,12 @@ public struct ReviewStore: Sendable {
     let ts: String
     let about: ReviewAbout?
     let action: ReviewAction
-    let verdict: PassVerdict?
     let snapshot: String
     let diff: String?
     let annotations: [Annotation]
 
     enum CodingKeys: String, CodingKey {
-      case pass, ts, format, about, action, verdict, annotations
+      case pass, ts, format, about, action, annotations
       case snapshot = "draft_snapshot"
       case diff = "manual_edit_diff"
     }
@@ -459,7 +455,6 @@ public struct ReviewStore: Sendable {
       try c.encode(ReviewStore.format, forKey: .format)
       try c.encode(about, forKey: .about)
       try c.encode(action, forKey: .action)
-      try c.encodeIfPresent(verdict, forKey: .verdict)
       try c.encode(snapshot, forKey: .snapshot)
       try c.encode(diff, forKey: .diff)
       try c.encode(annotations, forKey: .annotations)

@@ -34,14 +34,6 @@ final class AgentPromptTests: XCTestCase {
         + " This pass is complete on its own: do not start another one, and carry on with the conversation.\n\n")
   }
 
-  func testAVerdictIsALineOfItsOwnAfterTheHandoff() {
-    let plain = AgentPrompt.review(draft: "/a/d.md", edits: "/s/e.json", pass: 1)
-    let judged = AgentPrompt.review(draft: "/a/d.md", edits: "/s/e.json", pass: 1, verdict: .requestChanges)
-    XCTAssertEqual(judged, String(plain.dropLast()) + "Verdict: changes requested.\n\n")
-    XCTAssertFalse(plain.contains("Verdict"))
-    XCTAssertTrue(reviewGuide(hotkeys: []).contains("`Verdict:` line"))
-  }
-
   func testTheReviewPromptNamesNothingOutsideTermdown() {
     let prompt = AgentPrompt.review(draft: "/a/d.md", edits: "/s/e.json", pass: 1)
     XCTAssertFalse(prompt.contains("skill"))

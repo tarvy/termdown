@@ -124,9 +124,7 @@ extension ViewerInteraction {
     case .char("+"), .char("="), .command("="), .command("+"): return setZoom(ZoomSteps.next(after: zoom), at: now)
     case .char("-"), .command("-"): return setZoom(ZoomSteps.previous(before: zoom), at: now)
     case .char("0"), .command("0"): return setZoom(1, at: now)
-    case .char("q"):
-      if planReview { return confirmLeavingPlanReview() }
-      return hasUnsentMarks ? confirmDiscard(.discardAndQuit) : [.quit]
+    case .char("q"): return hasUnsentMarks ? confirmDiscard(.discardAndQuit) : [.quit]
     case .ctrl("q"), .ctrl("c"): return [.quit]
     case .char("e"): return file == nil ? [] : [.edit(EditRequest(mode: .configured, line: editLine))]
     case .char("E"): return file == nil ? [] : [.edit(EditRequest(mode: .alternate, line: editLine))]
@@ -142,7 +140,6 @@ extension ViewerInteraction {
     case .char("U"): return removeLastMark(at: now)
     case .char("x"): return removeSelectedMarks(at: now)
     case .char("s"): return submitReview(at: now)
-    case .char("v"): return chooseVerdict(at: now)
     case .char("D"): return showChanges(at: now)
     default: return []
     }
