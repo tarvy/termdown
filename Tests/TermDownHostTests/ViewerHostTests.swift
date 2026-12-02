@@ -405,16 +405,30 @@ final class ViewerHostTests: XCTestCase {
 
   func testFollowingTheTerminalAsksAgainAndAppliesTheThemeOnceItAnswers() throws {
     let light = ResolvedTheme(colors: RenderPalette.fallbackColors(dark: false), source: .terminalQuery)
+    let defaults = ResolvedTheme(
+      colors: TerminalColorSet(foreground: RGB(hex: 0xff0000), background: RGB(hex: 0x00ff00)), source: .terminalQuery)
     let fixture = try HostFixture(document) { colors in
-      colors.background?.description == "#ffffff"
-        ? light : ResolvedTheme(colors: RenderPalette.fallbackColors(dark: true), source: .terminalQuery)
+      colors.background?.description == "#ffffff" ? light : defaults
     }
+    let before = fixture.host.palette
     fixture.acknowledgeFrames()
     _ = fixture.output.take()
     fixture.host.followTerminalTheme(every: 0.3)
-    // Before the showing app claims the pane, the background goes unanswered and the query times out.
-    spin(until: { fixture.themeCalls.colors.count >= 1 }, timeout: 2)
-    XCTAssertNil(fixture.themeCalls.colors.first?.background)
+
+    // Before the showing app claims the pane, the background goes unanswered: a timeout changes nothing.
+    spin(until: { fixture.output.joined.contains("\u{1b}]11;?") }, timeout: 2)
+    spin(0.35)
+    XCTAssertTrue(fixture.themeCalls.colors.isEmpty, "a timed-out answer is not resolved")
+    XCTAssertEqual(fixture.host.palette, before)
+
+    // Nor does a finished answer that leaves the background out.
+    _ = fixture.output.take()
+    spin(until: { fixture.output.joined.contains("\u{1b}]11;?") }, timeout: 2)
+    fixture.host.receive(Array("\u{1b}]4;0;rgb:0000/0000/0000\u{1b}\\\u{1b}[?62;22c".utf8))
+    spin(0.2)
+    XCTAssertTrue(fixture.themeCalls.colors.isEmpty, "an answer without the background is not resolved")
+    XCTAssertEqual(fixture.host.palette, before)
+
     _ = fixture.output.take()
     spin(until: { fixture.output.joined.contains("\u{1b}]11;?") }, timeout: 2)
     XCTAssertTrue(fixture.output.joined.contains("\u{1b}]11;?"), "asked again on the timer")

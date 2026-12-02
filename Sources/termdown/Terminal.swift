@@ -162,11 +162,12 @@ enum Terminal {
     var resolver = ThemeResolver(
       runner: ProcessRunner(), preferences: SystemPreferenceReader(), files: SystemThemeFileAccess(),
       rexPath: config?.rexPath ?? locateExecutable("rex"), environment: ProcessInfo.processInfo.environment)
-    resolver.paneDisplay = { paneDisplay.display() }
+    // Never waits for rex: until the background probe answers, the pane counts as shown here.
+    resolver.paneDisplay = { paneDisplay.known ?? .local }
     return resolver
   }
 
-  /// Which Rex app shows this pane, asked of `rex` once per process.
+  /// Which Rex app shows this pane, asked of `rex` once per process, off the main thread.
   static let paneDisplay = RexPaneDisplayProbe(
     runner: ProcessRunner(),
     rexPath: (try? ConfigStore.load(currentPaths()))?.rexPath ?? locateExecutable("rex"),
