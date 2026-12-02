@@ -231,8 +231,10 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     call("return __termdown.clickTarget(x, y)", arguments) { [weak self] href in
       guard let self else { return }
       clickedLink = (href as? String).flatMap(URL.init(string:)).map { ($0, Date()) }
-      call("return __termdown.up(x, y)", arguments) { value in
-        completion(((value as? [String: Any])?["clicked"] as? Bool) == true)
+      call("return __termdown.up(x, y)", arguments) { [weak self] value in
+        let body = value as? [String: Any]
+        self?.reportSelection(body?["selection"])
+        completion((body?["clicked"] as? Bool) == true)
       }
     }
   }
@@ -279,7 +281,15 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
   public func selectAll() {
     surface.busy()
-    call("__termdown.selectAll()")
+    call("return __termdown.selectAll()") { [weak self] in self?.reportSelection($0) }
+  }
+
+  /// The reviewer's selection after their own action: a release or select-all. The page's own selection changes are
+  /// never reported.
+  private func reportSelection(_ value: Any?) {
+    let body = value as? [String: Any]
+    let selector = (body?["selector"] as? [String: Any]).flatMap(QuoteSelector.init(message:))
+    onSelection(selector, body?["text"] as? String ?? "")
   }
 
   public func clearSelection() {
@@ -294,9 +304,6 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     switch kind {
     case "metrics":
       reportMetrics(message["metrics"])
-    case "selection":
-      let selector = (message["selector"] as? [String: Any]).flatMap(QuoteSelector.init(message:))
-      onSelection(selector, message["text"] as? String ?? "")
     default:
       break
     }

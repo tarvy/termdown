@@ -89,10 +89,20 @@ public enum PageScript {
         let lastSpace = true;
         let lastBlock = null;
         if (!root) return { text, pieces };
+        // Text the page hides (display: none, visibility: hidden) is left out: a quote holds only what shows.
+        const shown = new Map();
+        const visible = (element) => {
+          if (!shown.has(element)) {
+            shown.set(element, element.getClientRects().length > 0
+              && getComputedStyle(element).visibility !== 'hidden');
+          }
+          return shown.get(element);
+        };
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
           acceptNode(node) {
             const parent = node.parentElement;
-            return parent && parent.closest(SKIP) ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
+            return !parent || parent.closest(SKIP) || !visible(parent)
+              ? NodeFilter.FILTER_REJECT : NodeFilter.FILTER_ACCEPT;
           }
         });
         for (let node = walker.nextNode(); node; node = walker.nextNode()) {
@@ -222,10 +232,9 @@ public enum PageScript {
         return offsets(model, range);
       }
 
-      function selector() {
-        const selection = getSelection();
-        if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return null;
-        const range = selection.getRangeAt(0);
+      // The quote for a range: the reviewer's selection.
+      function selector(range) {
+        if (!range || range.collapsed) return null;
         const model = collect();
         const span = offsets(model, range);
         if (!span) return null;
@@ -291,11 +300,10 @@ public enum PageScript {
         return { unmatched, supported };
       }
 
-      // The marks whose passages overlap the selection.
+      // The marks whose passages overlap the reviewer's selection.
       function marksInSelection() {
-        const selection = getSelection();
-        if (!selection || selection.rangeCount === 0 || selection.isCollapsed) return [];
-        const range = selection.getRangeAt(0);
+        const range = own;
+        if (!range || range.collapsed) return [];
         const hits = [];
         for (const [seq, mark] of markRanges) {
           if (range.compareBoundaryPoints(Range.END_TO_START, mark) < 0
@@ -388,6 +396,23 @@ public enum PageScript {
       // MARK: Pointer
 
       let drag = null;
+      // The reviewer's selection, as termdown's own pointer handling made it. The page can change the document's
+      // selection whenever it likes, so only this range is quoted, copied and marked.
+      let own = null;
+
+      function keep() {
+        const selection = getSelection();
+        own = selection.rangeCount > 0 && !selection.isCollapsed ? selection.getRangeAt(0).cloneRange() : null;
+      }
+
+      // The reviewer's selection, shown again if the page changed it, with its quote and its text as rendered.
+      function ownSelection() {
+        if (!own || own.collapsed) return { selector: null, text: '' };
+        const selection = getSelection();
+        selection.removeAllRanges();
+        selection.addRange(own.cloneRange());
+        return { selector: selector(own), text: String(selection) };
+      }
 
       function caret(x, y) {
         const range = document.caretRangeFromPoint(x, y);
@@ -427,6 +452,7 @@ public enum PageScript {
         const selection = getSelection();
         const at = caret(x, y);
         drag = { x, y, moved: false, clicks, anchor: at };
+        if (!shift) own = null;
         fire('pointerdown', x, y, window.PointerEvent);
         fire('mousedown', x, y);
         if (!at) return;
@@ -439,6 +465,7 @@ public enum PageScript {
           selection.addRange(range);
           drag.anchor = { node: range.startContainer, offset: range.startOffset };
           drag.moved = true;
+          keep();
         } else if (clicks === 2) {
           const word = wordAt(at);
           if (word) {
@@ -446,10 +473,14 @@ public enum PageScript {
             drag.anchor = { node: at.node, offset: word[0] };
           }
           drag.moved = true;
-        } else if (shift && selection.rangeCount > 0) {
+          keep();
+        } else if (shift && own) {
+          selection.removeAllRanges();
+          selection.addRange(own.cloneRange());
           selection.extend(at.node, at.offset);
           drag.anchor = { node: selection.anchorNode, offset: selection.anchorOffset };
           drag.moved = true;
+          keep();
         }
       }
 
@@ -463,7 +494,10 @@ public enum PageScript {
         const cy = Math.min(Math.max(y, 0), innerHeight - 1);
         const at = caret(cx, cy);
         if (!at || !drag.anchor) return;
-        try { getSelection().setBaseAndExtent(drag.anchor.node, drag.anchor.offset, at.node, at.offset); } catch (e) {}
+        try {
+          getSelection().setBaseAndExtent(drag.anchor.node, drag.anchor.offset, at.node, at.offset);
+          keep();
+        } catch (e) {}
       }
 
       // The link a release at (x, y) would click: only for a press that has not moved, so a drag is never a click.
@@ -475,22 +509,23 @@ public enum PageScript {
       }
 
       // Ends a press: a press that did not move is a click, which clears the selection and goes to the page.
+      // The selection is read before the page hears of the release, so its handlers cannot swap it.
       function up(x, y) {
         const pressed = drag;
         drag = null;
+        const click = pressed && !pressed.moved && Math.abs(x - pressed.x) < 3 && Math.abs(y - pressed.y) < 3;
+        if (click) own = null;
+        const selected = ownSelection();
         fire('pointerup', x, y, window.PointerEvent);
         fire('mouseup', x, y);
-        reportSelection();
-        if (!pressed || pressed.moved || Math.abs(x - pressed.x) >= 3 || Math.abs(y - pressed.y) >= 3) {
-          return { clicked: false };
-        }
+        if (!click) return { clicked: false, selection: selected };
         getSelection().removeAllRanges();
         const target = fire('click', x, y);
         const link = target && target.closest && target.closest('a[href]');
         if (target && target.closest && target.closest('input,textarea,select,button,[contenteditable]')) {
           try { target.focus(); } catch (e) {}
         }
-        return { clicked: true, href: link ? link.href : null };
+        return { clicked: true, href: link ? link.href : null, selection: selected };
       }
 
       function wheel(x, y, dx, dy) {
@@ -510,19 +545,11 @@ public enum PageScript {
         const range = document.createRange();
         range.selectNodeContents(document.body || document.documentElement);
         selection.addRange(range);
+        keep();
+        return ownSelection();
       }
 
-      // MARK: Reporting
-
-      let selectionQueued = null;
-      function reportSelection() {
-        clearTimeout(selectionQueued);
-        selectionQueued = setTimeout(() => {
-          if (drag) return;
-          post({ kind: 'selection', selector: selector(), text: String(getSelection() || '') });
-        }, 40);
-      }
-      document.addEventListener('selectionchange', reportSelection);
+      // MARK: Styles
 
       // The window is never key, so WebKit would paint the selection in its faint inactive grey. A selection colour
       // goes first in the head, where any `::selection` rule of the page's own still wins.
@@ -546,8 +573,8 @@ public enum PageScript {
       window.__termdown = {
         collect, quote, anchor, offsets, toRange, cssPath, selector, setMarks, marksInSelection, scrollBy, scrollAt,
         scrollToEdge, scrollTo, metrics, down, move, clickTarget, up, wheel, selectAll,
-        selectionText: () => String(getSelection() || ''),
-        clearSelection: () => getSelection().removeAllRanges()
+        selectionText: () => ownSelection().text,
+        clearSelection: () => { own = null; getSelection().removeAllRanges(); }
       };
     })();
     """#
