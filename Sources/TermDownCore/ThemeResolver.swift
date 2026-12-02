@@ -62,7 +62,13 @@ public struct RexTheme: Equatable, Sendable {
     let source = entry["source"] as? [String: Any] ?? entry
     guard let background = (source["background"] as? String).flatMap(parseHexColor),
       let foreground = (source["foreground"] as? String).flatMap(parseHexColor)
-    else { return nil }
+    else {
+      guard let stored = RexTheme(id: id, appearance: entry["appearance"], palette: entry["palette"]) else {
+        return nil
+      }
+      self = stored
+      return
+    }
     let ansiStrings: [String?]
     if let list = source["ansi"] as? [Any] {
       ansiStrings = list.map { $0 as? String }
@@ -86,6 +92,61 @@ public struct RexTheme: Equatable, Sendable {
     selectionBackground = (source["selectionBackground"] as? String).flatMap(parseHexColor)
     self.ansi = ansi
   }
+
+  /// A theme made or imported in Rex, saved with `{red, green, blue, colorSpace}` colors under `palette` and hand-picked
+  /// ANSI colors under `paletteOverrides`.
+  private init?(id: String, appearance: Any?, palette: Any?) {
+    guard let palette = palette as? [String: Any],
+      let background = parseStoredColor(palette["background"]),
+      let foreground = parseStoredColor(palette["foreground"]),
+      let list = palette["ansi"] as? [Any], list.count >= TerminalColorSet.paletteSize
+    else { return nil }
+    let overrides = palette["paletteOverrides"] as? [String: Any] ?? [:]
+    let ansi = (0..<TerminalColorSet.paletteSize).compactMap { parseStoredColor(overrides[String($0)] ?? list[$0]) }
+    guard ansi.count == TerminalColorSet.paletteSize else { return nil }
+    self.id = id
+    self.appearance =
+      switch appearance as? String {
+      case "dark": .dark
+      case "light": .light
+      default: nil
+      }
+    self.background = background
+    self.foreground = foreground
+    cursor = parseStoredColor(palette["cursor"])
+    selectionBackground = parseStoredColor(palette["selectionBackground"])
+    self.ansi = ansi
+  }
+}
+
+/// A color Rex stored as 0–1 channels in sRGB or Display P3, or as hex text. Display P3 is converted to sRGB.
+public func parseStoredColor(_ value: Any?) -> RGB? {
+  if let text = value as? String { return parseHexColor(text) }
+  guard let color = value as? [String: Any],
+    let red = (color["red"] as? NSNumber)?.doubleValue,
+    let green = (color["green"] as? NSNumber)?.doubleValue,
+    let blue = (color["blue"] as? NSNumber)?.doubleValue
+  else { return nil }
+  let space = (color["colorSpace"] as? String)?.lowercased() ?? ""
+  let rgb = space.contains("p3") ? displayP3ToSRGB(red, green, blue) : (red, green, blue)
+  func byte(_ channel: Double) -> UInt32 { UInt32((min(max(channel, 0), 1) * 255).rounded()) }
+  return RGB(hex: byte(rgb.0) << 16 | byte(rgb.1) << 8 | byte(rgb.2))
+}
+
+/// Display P3 to sRGB. Both use the sRGB transfer curve, so this decodes, converts the primaries and encodes again.
+/// Colors outside sRGB are clipped.
+func displayP3ToSRGB(_ red: Double, _ green: Double, _ blue: Double) -> (Double, Double, Double) {
+  func decode(_ c: Double) -> Double { c <= 0.04045 ? c / 12.92 : pow((c + 0.055) / 1.055, 2.4) }
+  func encode(_ c: Double) -> Double {
+    let c = min(max(c, 0), 1)
+    return c <= 0.003_130_8 ? c * 12.92 : 1.055 * pow(c, 1 / 2.4) - 0.055
+  }
+  let (r, g, b) = (decode(red), decode(green), decode(blue))
+  return (
+    encode(1.224_940_2 * r - 0.224_940_4 * g),
+    encode(-0.042_056_9 * r + 1.042_057_1 * g),
+    encode(-0.019_637_6 * r - 0.078_636_1 * g + 1.098_273_5 * b)
+  )
 }
 
 public func parseHexColor(_ text: String) -> RGB? {
@@ -140,7 +201,12 @@ public struct ResolvedTheme: Equatable, Sendable {
 
 public struct ThemeResolver {
   public static let rexBundleIDs = ["com.superlogical.rex"]
-  static let preferencesDomain = "com.superlogical.rex"
+  public static let preferencesDomain = "com.superlogical.rex"
+  /// The Rex settings the theme is resolved from, which are watched for changes.
+  public static let themePreferenceKeys = [
+    "Workspace.appearance", "Workspace.lightThemeID", "Workspace.darkThemeID", "Workspace.customThemes",
+    "Workspace.terminalUseThemePalette", "Workspace.terminalSelectionBackground",
+  ]
   static let themesPath = "Contents/Resources/SuperUI_SuperDesignTokens.bundle/Contents/Resources/themes.json"
   static let shellNames: Set<String> = ["zsh", "bash", "fish", "sh", "dash", "ksh", "tcsh", "csh", "nu", "xonsh"]
   static let maximumShellProbes = 8
@@ -152,6 +218,9 @@ public struct ThemeResolver {
   public var environment: [String: String]
   public var budget: TimeInterval = 0.3
   public var crossCheckBudget: TimeInterval = 2
+  /// Which Rex app shows the pane. On this Mac, its settings choose light or dark, since until the app shows the pane
+  /// the terminal answers with Rex's built-in defaults. Elsewhere, the terminal's answers are followed instead.
+  public var paneDisplay: @Sendable () -> RexPaneDisplay = { .local }
 
   public init(
     runner: ProcessRunning, preferences: PreferenceReading, files: ThemeFileAccessing, rexPath: String?,
@@ -168,10 +237,19 @@ public struct ThemeResolver {
     guard let session = environment["REX_SESSION"] else {
       return ResolvedTheme(colors: inBand, source: .terminalQuery)
     }
+    guard paneDisplay() == .local else { return ResolvedTheme(colors: inBand, source: .terminalQuery) }
     let deadline = Date().addingTimeInterval(budget)
-    let scheme = colorScheme(inBand: inBand)
     let themes = availableThemes(deadline: deadline)
-    let themeID = preference(scheme == .dark ? "Workspace.darkThemeID" : "Workspace.lightThemeID") as? String
+    let preferred = preferredColorScheme()
+    let preferredID = preference(Self.themeIDKey(preferred)) as? String
+    let scheme: ColorScheme
+    let themeID: String?
+    if themes.contains(where: { $0.id == preferredID }) {
+      (scheme, themeID) = (preferred, preferredID)
+    } else {
+      scheme = colorScheme(inBand: inBand)
+      themeID = preference(Self.themeIDKey(scheme)) as? String
+    }
 
     if let theme = themes.first(where: { $0.id == themeID }) {
       var resolved = ResolvedTheme(
@@ -212,8 +290,16 @@ public struct ThemeResolver {
     return matches(expected, pane) ? .confirmed(block: block) : .mismatch(block: block)
   }
 
+  static func themeIDKey(_ scheme: ColorScheme) -> String {
+    scheme == .dark ? "Workspace.darkThemeID" : "Workspace.lightThemeID"
+  }
+
   func colorScheme(inBand: TerminalColorSet) -> ColorScheme {
-    if let scheme = inBand.colorScheme { return scheme }
+    inBand.colorScheme ?? preferredColorScheme()
+  }
+
+  /// Light or dark as Rex's settings say: its own appearance setting, else the system's.
+  func preferredColorScheme() -> ColorScheme {
     switch preference("Workspace.appearance") as? String {
     case "dark": return .dark
     case "light": return .light

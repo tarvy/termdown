@@ -101,6 +101,10 @@ enum ViewCommand {
     control.onEditorMessage = { host.receiveEditor($0) }
     control.onLiveFollow = { editor.liveFollow(token: $0, file: $1) }
     host.start(file: url, windowSize: size)
+    if Terminal.paneDisplay.display() == .elsewhere {
+      log.write("theme: another machine's Rex app shows this pane; following the terminal's colors")
+      host.followTerminalTheme(every: 1)
+    }
     control.attach(host)
     let input = startInput(host)
     retained.append(input)
