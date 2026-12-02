@@ -422,8 +422,14 @@ public final class HTMLViewerHost {
     }
   }
 
+  /// Page text as it goes to the clipboard: without control characters (tabs and newlines stay), so pasting it into
+  /// a terminal cannot send escapes or end a bracketed paste.
+  nonisolated static func clipboardText(_ text: String) -> String {
+    AgentPrompt.plain(text)
+  }
+
   func copy(_ text: String, what: String) {
-    if services.pasteboard.write(text, markdown: false) {
+    if services.pasteboard.write(Self.clipboardText(text), markdown: false) {
       show("Copied \(what)", kind: .success)
     } else {
       show("Could not copy to the clipboard", kind: .error)

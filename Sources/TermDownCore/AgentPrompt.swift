@@ -58,7 +58,7 @@ public enum AgentPrompt {
 
   /// `text` without control characters, keeping newlines (a lone CR and the Unicode line and paragraph separators
   /// become one) and tabs.
-  static func plain(_ text: String) -> String {
+  public static func plain(_ text: String) -> String {
     let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
       .replacingOccurrences(of: "\u{2028}", with: "\n").replacingOccurrences(of: "\u{2029}", with: "\n")
     return String(
