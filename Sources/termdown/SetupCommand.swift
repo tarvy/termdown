@@ -45,11 +45,13 @@ enum SetupCommand {
         paths: currentPaths(), ownEnvironment: ProcessInfo.processInfo.environment,
         isExecutable: { FileManager.default.isExecutableFile(atPath: $0) }))
     AgentsCommand.offerInstall()
+    HookCommand.offerInstall()
     exit(0)
   }
 
   static func uninstall() async -> Never {
     AgentsCommand.removeQuietly()
+    HookCommand.removeQuietly()
     let rex = (try? ConfigStore.load(currentPaths()))?.rexPath ?? locateExecutable("rex")
     do {
       let failures = try await uninstallThenRemoveFindBinding(
