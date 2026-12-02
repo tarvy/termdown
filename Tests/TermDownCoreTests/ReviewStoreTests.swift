@@ -133,6 +133,21 @@ final class ReviewStoreTests: XCTestCase {
       ["type", "label", "text", "note", "context", "line", "col_from", "end_line", "col_to", "occurrence", "seq"])
   }
 
+  func testAVerdictIsWrittenOnlyWhenThePassHasOne() throws {
+    let draft = try write("# Title\n", "draft.md")
+    let store = makeStore(draft)
+    try store.submit(action: .finish, annotations: [], launchText: "# Title\n", finalText: "# Title\n", about: nil)
+    var edits = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: store.editsFile)) as? [String: Any])
+    XCTAssertNil(edits["verdict"], "a pass without a verdict reads as it always has")
+    XCTAssertNil(try logRecords(store).last?["verdict"])
+    try store.submit(
+      action: .finish, annotations: [], launchText: "# Title\n", finalText: "# Title\n", about: nil,
+      verdict: .requestChanges)
+    edits = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: store.editsFile)) as? [String: Any])
+    XCTAssertEqual(edits["verdict"] as? String, "request_changes")
+    XCTAssertEqual(try logRecords(store).last?["verdict"] as? String, "request_changes")
+  }
+
   func testLaunchAndSubmitRecordsCarryTheContractFields() throws {
     let draft = try write("one\n", "draft.md")
     let store = makeStore(draft)
