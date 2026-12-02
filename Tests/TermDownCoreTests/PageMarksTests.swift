@@ -143,6 +143,17 @@ final class PageMarksTests: XCTestCase {
     XCTAssertEqual(compound.marks.first?.quote, "well-\nknown")
   }
 
+  func testThePagesLooseTextIsBuiltOncePerReanchor() {
+    var marks = PageMarks()
+    for word in ["Intro", "report", "covers"] {
+      marks.add(page: 0, range: range(of: word, in: pages[0]), in: pages[0], type: word, label: "T")
+    }
+    let index = PageAnchor.LooseIndex(["Nothing.", "Nothing else here."])
+    marks.reanchor(in: index)
+    XCTAssertEqual(marks.unmatched.count, 3)
+    XCTAssertEqual(index.built, 4, "two pages, each with and without line-end hyphens, once for all three marks")
+  }
+
   func testUnmatchedMarksSurviveSavingAndAreFlaggedForTheAgent() throws {
     var marks = PageMarks()
     marks.add(page: 0, range: range(of: "Intro", in: pages[0]), in: pages[0], type: "delete", label: "Delete")
