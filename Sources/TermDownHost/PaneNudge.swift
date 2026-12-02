@@ -111,6 +111,33 @@ public enum PaneNudge {
       cellHeight: best.cellHeight)
   }
 
+  /// Decides when a viewer nudges its pane: on the first size with pixels it sees, and only when that is Rex's
+  /// placeholder, which a pane Rex never sized keeps.
+  public struct Gate: Sendable {
+    public private(set) var seen = false
+
+    public init() {}
+
+    /// Whether this size calls for a nudge.
+    public mutating func observe(_ size: PaneSize) -> Bool {
+      guard !seen, size.pixelWidth > 0, size.pixelHeight > 0 else { return false }
+      seen = true
+      return size == placeholder
+    }
+  }
+
+  /// Asks Rex, off the main thread, to size the viewer's pane as its window would.
+  public static func nudgeInBackground(context: EditorContext?, log: @escaping @Sendable (String) -> Void) {
+    guard let context, let rexPath = context.rexPath, let session = context.session, let block = context.block else {
+      return
+    }
+    DispatchQueue.global(qos: .utility).async {
+      run(
+        rexPath: rexPath, session: session, block: block,
+        runner: ProcessRunner(timeout: EditorCoordinator.rexTimeout), log: log)
+    }
+  }
+
   /// Runs the rex calls and asks for the derived size. Blocking; call it off the main thread.
   public static func run(
     rexPath: String, session: String, block: String, runner: ProcessRunning, log: @Sendable (String) -> Void

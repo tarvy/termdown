@@ -30,6 +30,9 @@ public final class HTMLViewerHost {
   public var onDocumentShown: (URL) -> Void = { _ in }
   public var ide: IDEBridge?
   public var editor: EditorCoordinator?
+  /// Asks Rex to size a pane it left at the placeholder size, as the Markdown and PDF viewer does.
+  public var nudgePane: () -> Void = {}
+  var paneNudge = PaneNudge.Gate()
 
   let services: HostServices
   let source: WebFrameSource
@@ -95,6 +98,7 @@ public final class HTMLViewerHost {
     page.onNavigation = { [unowned self] decision, url in navigation(decision, url) }
     page.canLeave = { [unowned self] in !reviewIsOn }
     source.status = status
+    nudgePane = { [unowned self] in PaneNudge.nudgeInBackground(context: editor?.context, log: services.log) }
   }
 
   static func geometry(_ viewport: DisplayViewport, scale: CGFloat) -> PageGeometry {
@@ -166,7 +170,9 @@ public final class HTMLViewerHost {
   func apply(_ actions: [PaneSizeTracker.Action]) {
     for action in actions {
       switch action {
-      case .observe(let size): driver.observe(size)
+      case .observe(let size):
+        if paneNudge.observe(size) { nudgePane() }
+        driver.observe(size)
       case .queryCellSize: services.output.write(TerminalSequences.queryCellSize)
       }
     }
