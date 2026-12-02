@@ -134,12 +134,12 @@ final class ReviewKeysTests: XCTestCase {
     h.key(.char("1"))
     XCTAssertEqual(h.key(.char("F")), [], "there is no separate finish")
     XCTAssertTrue(h.model.review.isOn)
-    XCTAssertTrue(h.key(.char("s")).contains(.submitReview(nil)))
+    XCTAssertTrue(h.key(.char("s")).contains(.submitReview))
   }
 
   func testSubmitNeedsReviewMode() {
     var h = Harness("Some text here.\n")
-    XCTAssertFalse(h.key(.char("s")).contains(.submitReview(nil)))
+    XCTAssertFalse(h.key(.char("s")).contains(.submitReview))
     XCTAssertEqual(h.model.status.message?.text, "Review is off: m starts it")
   }
 
@@ -217,7 +217,7 @@ final class ReviewKeysTests: XCTestCase {
   func testGoWithNothingIsRefused() {
     var h = reviewing("Some text here.\n")
     let effects = h.key(.char("s"))
-    XCTAssertFalse(effects.contains(.submitReview(nil)))
+    XCTAssertFalse(effects.contains(.submitReview))
     XCTAssertEqual(h.model.status.message?.text, "Nothing to send: mark text or edit the draft first")
   }
 
@@ -225,13 +225,13 @@ final class ReviewKeysTests: XCTestCase {
     var marked = reviewing("Some text here.\n")
     select("text", in: &marked)
     marked.key(.char("1"))
-    XCTAssertTrue(marked.key(.char("s")).contains(.submitReview(nil)))
+    XCTAssertTrue(marked.key(.char("s")).contains(.submitReview))
     var edited = reviewing("Some text here.\n")
     edited.key(.char("i"))
     edited.key(.char("x"))
     edited.key(.escape)
     XCTAssertNotEqual(edited.model.source, edited.model.review.snapshot)
-    XCTAssertTrue(edited.key(.char("s")).contains(.submitReview(nil)))
+    XCTAssertTrue(edited.key(.char("s")).contains(.submitReview))
   }
 
   /// The pane pixel at the center of a legend key, found with a status bar built like the host's.

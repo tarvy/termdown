@@ -87,10 +87,6 @@ extension ViewerInteraction {
   /// `m`: off asks before discarding marks. On needs one connected agent in a Rex pane to send to, and asks which
   /// when there are several and none is chosen.
   mutating func toggleReview(at now: UInt64) -> [InteractionEffect] {
-    if planReview {
-      if review.isOn { return show(Self.planReviewStaysOnMessage, kind: .info, at: now) }
-      return startReview(at: now)
-    }
     if review.isOn {
       guard !review.marks.isEmpty else { return stopReview(at: now) }
       return confirmDiscard(.discardAndStop)
@@ -147,25 +143,7 @@ extension ViewerInteraction {
     if let file, reviewClient?.file != file {
       reviewClient = (file, ReviewStore(draft: file).about(pass: nil).client)
     }
-    let started = planReview ? Self.planReviewMessage : "Review on: select text, then 1-9 to mark, s to send"
-    return [.reviewLaunched] + show(started, kind: .info, at: now)
-  }
-
-  static let planReviewMessage = "Plan review: select text, then 1-9 to mark, s for a verdict"
-  static let planReviewStaysOnMessage = "Plan review stays on: s gives a verdict, q leaves without one"
-  static let leavePlanPrompt = "Leave without a verdict? Claude Code will ask you instead. y / n"
-
-  /// `termdown hook plan`: review the plan at once, with no agent to send to. The pass goes to the hook that is waiting
-  /// for a verdict.
-  public mutating func startPlanReview(at now: UInt64) -> [InteractionEffect] {
-    planReview = true
-    return review.isOn ? [] : startReview(at: now)
-  }
-
-  /// `q` in a plan review always asks: closing without a verdict hands the decision back to Claude Code.
-  mutating func confirmLeavingPlanReview() -> [InteractionEffect] {
-    confirm = ReviewConfirm(prompt: Self.leavePlanPrompt, action: .leaveWithoutVerdict)
-    return [.redrawStatusBar]
+    return [.reviewLaunched] + show("Review on: select text, then 1-9 to mark, s to send", kind: .info, at: now)
   }
 
   /// Marks kept from an earlier viewer run, already moved onto the text now shown. Only a review with no marks of its
@@ -223,7 +201,6 @@ extension ViewerInteraction {
 
   mutating func handleConfirm(_ key: Key, at now: UInt64) -> [InteractionEffect] {
     guard let pending = confirm else { return [] }
-    if pending.action == .send { return handleSendDialog(key, at: now) }
     switch key {
     case .char("y"):
       confirm = nil
@@ -234,8 +211,6 @@ extension ViewerInteraction {
         pendingNavigation = deferredNavigation
         deferredNavigation = nil
         return endReview() + [.loadDocument(url)]
-      case .leaveWithoutVerdict: return [.quit]
-      case .send: return []
       }
     case .char("n"), .escape:
       confirm = nil
@@ -319,79 +294,19 @@ extension ViewerInteraction {
     return redraws + show("Cleared \(removed.count): \(marksCount)", kind: .info, at: now)
   }
 
-  /// `s`: send this pass, which ends review. Each pass stands alone; `m` starts the next one. In a plan review `s` asks
-  /// for the verdict, since a plan's pass needs one.
+  /// `s`: send this pass, which ends review. Each pass stands alone; `m` starts the next one.
   mutating func submitReview(at now: UInt64) -> [InteractionEffect] {
     guard review.isOn else { return show("Review is off: m starts it", kind: .info, at: now) }
-    if planReview { return openSendDialog() }
     // A pass with no marks and no typed edits would send the agent nothing.
-    if !passHasNotes { return show(Self.nothingToSendMessage, kind: .info, at: now) }
-    if let refused = agentRefusal(at: now) { return refused }
-    let leaving = edit == nil ? [] : endEditing(at: now)
-    return leaving + [.submitReview(nil)]
-  }
-
-  /// `v`: the send dialog, to send this pass with a verdict. A plan review has no agent to check: its pass goes to the
-  /// hook waiting for a verdict.
-  mutating func chooseVerdict(at now: UInt64) -> [InteractionEffect] {
-    guard review.isOn else { return show("Review is off: m starts it", kind: .info, at: now) }
-    if !planReview, let refused = agentRefusal(at: now) { return refused }
-    return openSendDialog()
-  }
-
-  /// Why a pass cannot go to an agent now, or nil when it can. A pass goes to exactly one agent and never to the
-  /// clipboard; the marks wait for one.
-  mutating func agentRefusal(at now: UInt64) -> [InteractionEffect]? {
+    if review.marks.isEmpty, (edit?.source ?? source) == review.snapshot {
+      return show("Nothing to send: mark text or edit the draft first", kind: .info, at: now)
+    }
+    // A pass goes to exactly one agent and never to the clipboard; the marks wait for one.
     if reviewAgent.connected == 0 { return show(Self.noAgentMessage, kind: .info, at: now) }
     if reviewAgent.outsideRex { return show(Self.outsideRexMessage, kind: .info, at: now) }
     if !reviewAgent.chosen { return show(Self.chooseAgentMessage, kind: .info, at: now) }
-    return nil
-  }
-
-  mutating func openSendDialog() -> [InteractionEffect] {
-    confirm = ReviewConfirm(prompt: sendPrompt, action: .send)
-    return [.redrawStatusBar]
-  }
-
-  static let nothingToSendMessage = "Nothing to send: mark text or edit the draft first"
-
-  /// The send dialog in the status bar. Its letters only mean this while it is open, so they take nothing from the
-  /// keys the page uses. A plan review must end with a verdict, so it has no plain send.
-  var sendPrompt: String {
-    let verdicts = "a approve · w approve with notes · c request changes"
-    if planReview { return "Verdict on the plan: \(verdicts) · Esc back" }
-    return "Send pass \(review.pass + 1) with: \(verdicts) · s no verdict · Esc cancel"
-  }
-
-  /// Marks or typed edits: what a pass carries besides its verdict.
-  var passHasNotes: Bool { !review.marks.isEmpty || (edit?.source ?? source) != review.snapshot }
-
-  mutating func handleSendDialog(_ key: Key, at now: UInt64) -> [InteractionEffect] {
-    switch key {
-    case .char("a"): return send(.approve, at: now)
-    case .char("w"): return send(.approveWithNotes, at: now)
-    case .char("c"): return send(.requestChanges, at: now)
-    case .char("s"): return planReview ? [] : send(nil, at: now)
-    case .escape, .char("q"):
-      confirm = nil
-      return [.redrawStatusBar]
-    case .ctrl("c"), .ctrl("q"):
-      return [.quit]
-    default:
-      return []
-    }
-  }
-
-  /// Sends the pass with `verdict`. A plain pass needs marks or typed edits, or it would send the agent nothing; a
-  /// verdict is something to send on its own. An approval is "with notes" exactly when the pass carries some.
-  mutating func send(_ verdict: PassVerdict?, at now: UInt64) -> [InteractionEffect] {
-    confirm = nil
-    let hasNotes = passHasNotes
-    guard verdict != nil || hasNotes else {
-      return [.redrawStatusBar] + show(Self.nothingToSendMessage, kind: .info, at: now)
-    }
     let leaving = edit == nil ? [] : endEditing(at: now)
-    return [.redrawStatusBar] + leaving + [.submitReview(verdict?.resolved(hasNotes: hasNotes))]
+    return leaving + [.submitReview]
   }
 
   /// `D`: the host shows what changed since the last pass sent for this file, with review on or off.

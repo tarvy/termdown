@@ -128,8 +128,7 @@ extension ViewerHost {
   /// fallback to the opener: nothing is written or sent. Focus stays here. A refused pass writes nothing and keeps the
   /// marks with review on, and nothing goes to the clipboard while reviewing. A pass that was written but left
   /// unsubmitted in the agent's prompt still counts; one Rex could not deliver keeps the marks for a resend.
-  func submitReview(verdict: PassVerdict?) {
-    if let plan = planVerdict { return submitPlanVerdict(verdict, plan: plan) }
+  func submitReview() {
     let action = ReviewAction.finish
     guard let file = interaction.file else { return }
     flushEdits()
@@ -151,10 +150,10 @@ extension ViewerHost {
         prompt: { [self] in
           pass = try store.submit(
             action: action, annotations: annotations, launchText: launchText, finalText: text,
-            about: store.about(pass: store.nextPass()), verdict: verdict)
+            about: store.about(pass: store.nextPass()))
           let edits = store.passEditsFile(pass)
-          trace("review pass \(pass) \(action.rawValue) \(verdict?.rawValue ?? "no verdict") \(edits.path)")
-          return AgentPrompt.review(draft: store.draft.path, edits: edits.path, pass: pass, verdict: verdict)
+          trace("review pass \(pass) \(action.rawValue) \(edits.path)")
+          return AgentPrompt.review(draft: store.draft.path, edits: edits.path, pass: pass)
         }, agent: ide?.reviewAgent)
     } catch {
       perform(interaction.show("Could not write the review files", kind: .error, at: Self.now()))
@@ -192,41 +191,6 @@ extension ViewerHost {
       reportProgramStatus(.clear)
     }
   }
-
-  /// A plan review's verdict: write the pass like any other, then the verdict file the hook is waiting for, and quit, so
-  /// the pane closes and the hook answers Claude Code. Nothing is pasted anywhere. A pass that could not be written
-  /// keeps the marks and review on, and the person can try again or leave.
-  func submitPlanVerdict(_ verdict: PassVerdict?, plan: (file: URL, result: URL)) {
-    guard let verdict else { return }
-    guard let file = interaction.file, ReviewStore(draft: file).draft == ReviewStore(draft: plan.file).draft else {
-      return perform(interaction.show(Self.notThePlanMessage, kind: .error, at: Self.now()))
-    }
-    flushEdits()
-    if interaction.edit?.isDirty == true {
-      return perform(interaction.show("Save the plan before giving a verdict", kind: .error, at: Self.now()))
-    }
-    let store = ReviewStore(draft: file)
-    let text = interaction.source
-    let annotations = interaction.review.marks.annotations(in: Array(text.utf8))
-    let launchText = interaction.review.snapshot ?? text
-    let pass: Int
-    do {
-      pass = try store.submit(
-        action: .finish, annotations: annotations, launchText: launchText, finalText: text,
-        about: store.about(pass: store.nextPass()), verdict: verdict)
-      try PlanVerdict(
-        verdict: verdict, pass: pass, draft: store.draft.path, edits: store.passEditsFile(pass).path,
-        marks: annotations.count, handEdited: launchText != text
-      ).write(to: plan.result)
-    } catch {
-      return perform(interaction.show("Could not write the verdict", kind: .error, at: Self.now()))
-    }
-    trace("plan verdict \(verdict.rawValue) pass \(pass) \(plan.result.path)")
-    perform(interaction.reviewSubmitted(pass: pass))
-    perform(.quit)
-  }
-
-  static let notThePlanMessage = "This is not the plan under review: go back to it to give a verdict"
 
   /// Tells Rex, through OSC 7501, how the last pass went: its tab shows the state and message. Only inside Rex, and
   /// only when the report differs from the last one written, so a pass reports once. A report the closed gate drops

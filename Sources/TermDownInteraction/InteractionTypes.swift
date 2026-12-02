@@ -36,9 +36,8 @@ public enum InteractionEffect: Equatable {
   case chooseReviewAgent
   /// Review mode turned on: write the launch record.
   case reviewLaunched
-  /// A choice in the send dialog: write the edits file and the log record, with the verdict when one was given, then
-  /// hand the pass to the agent (or, in a plan review, to the waiting hook).
-  case submitReview(PassVerdict?)
+  /// `s`: write the edits file and the log record, then hand the pass to the agent.
+  case submitReview
   /// `D` while reviewing: the host works out what changed since the last pass and shows it in a pane beside the preview.
   case showChanges
 }
@@ -79,10 +78,6 @@ public enum ConfirmAction: Equatable, Sendable {
   case discardAndStop
   case discardAndQuit
   case discardAndOpen(URL)
-  /// The send dialog `s` opens: a plain pass, or one with a verdict.
-  case send
-  /// A plan review closing without a verdict. The marks stay saved for the next round.
-  case leaveWithoutVerdict
 }
 
 /// A yes/no question shown in the status bar that takes the next key before anything else.
