@@ -96,6 +96,9 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
   public private(set) var root: URL?
 
   let world = WKContentWorld.world(name: PageScript.world)
+  /// A load asked for before the network block is in place; it starts once it is.
+  private var pendingLoad: URL?
+  private var offline = false
   /// The link the reviewer just clicked, the only address a navigation may take as the reviewer's own.
   private var clickedLink: (url: URL, at: Date)?
   private var restoreScroll: CGPoint?
@@ -116,6 +119,19 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     proxy.page = self
     webView.navigationDelegate = self
     webView.uiDelegate = self
+    OfflineRules.load { [weak self] rules in
+      guard let self else { return }
+      guard let rules else {
+        pendingLoad = nil
+        return onFailed("the page's network access could not be blocked, so it is not shown")
+      }
+      webView.configuration.userContentController.add(rules)
+      offline = true
+      if let url = pendingLoad {
+        pendingLoad = nil
+        load(url)
+      }
+    }
   }
 
   public func setDark(_ dark: Bool) {
@@ -127,6 +143,10 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     if root == nil { root = url.deletingLastPathComponent() }
     file = url
     isLoaded = false
+    guard offline else {
+      pendingLoad = url
+      return
+    }
     webView.loadFileURL(url, allowingReadAccessTo: root ?? url.deletingLastPathComponent())
     surface.busy()
   }
@@ -135,6 +155,7 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
   public func reload() {
     restoreScroll = CGPoint(x: metrics.windowX, y: metrics.windowY)
     isLoaded = false
+    guard offline else { return }
     if webView.url?.isFileURL == true {
       webView.reloadFromOrigin()
     } else if let file {
@@ -392,6 +413,49 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
   ) {
     completionHandler(nil)
   }
+}
+
+/// The content rule list that keeps pages off the network: every request to a web, socket or FTP address is blocked,
+/// whatever loads it (an image, a fetch, a frame, a WebSocket). Compiled once per process into a temporary store.
+@MainActor
+enum OfflineRules {
+  static let source = """
+    [
+      {"trigger": {"url-filter": "^https?://"}, "action": {"type": "block"}},
+      {"trigger": {"url-filter": "^wss?://"}, "action": {"type": "block"}},
+      {"trigger": {"url-filter": "^ftp://"}, "action": {"type": "block"}}
+    ]
+    """
+  private static var compiled: WKContentRuleList?
+  private static var waiting: [@MainActor (WKContentRuleList?) -> Void] = []
+
+  static func load(_ completion: @escaping @MainActor (WKContentRuleList?) -> Void) {
+    if let compiled { return completion(compiled) }
+    waiting.append(completion)
+    guard waiting.count == 1 else { return }
+    let folder = FileManager.default.temporaryDirectory.appendingPathComponent(
+      "termdown-rules-\(getpid())", isDirectory: true)
+    try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+    let store: WKContentRuleListStore? = WKContentRuleListStore(url: folder)
+    guard let store else { return finish(nil, folder: folder) }
+    store.compileContentRuleList(forIdentifier: "termdown-offline", encodedContentRuleList: source) { list, _ in
+      let box = RulesResult(list: list)
+      MainActor.assumeIsolated { finish(box.list, folder: folder) }
+    }
+  }
+
+  /// Hands the list to everyone waiting. The compiled file is mapped into memory by now, so its folder can go.
+  private static func finish(_ list: WKContentRuleList?, folder: URL) {
+    compiled = list
+    let callbacks = waiting
+    waiting = []
+    try? FileManager.default.removeItem(at: folder)
+    for callback in callbacks { callback(list) }
+  }
+}
+
+private struct RulesResult: @unchecked Sendable {
+  var list: WKContentRuleList?
 }
 
 struct ScriptResult: @unchecked Sendable {

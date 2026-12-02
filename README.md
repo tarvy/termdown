@@ -220,12 +220,12 @@ Not yet for PDFs: zoom, links and annotations inside the PDF, typing edits (`i`)
 
 - `j`, `k`, the arrows, `d`, `u`, Space, `b`, Page Up, Page Down, `g`, `G`, Home and End scroll; the wheel scrolls whatever is under the pointer. Arrows, Space, Page Up, Page Down, Home, End and Enter go to the page first, so a deck can use them, and scroll only when it does not.
 - Drag selects text, double-click a word and triple-click a paragraph; `y` copies, Cmd-A selects all, Esc clears.
-- A click goes to the page. Web and mail links open in your browser or mail app, links to other HTML files in the same folder open in the pane, and other local files open only when they are safe to open (images, PDFs, plain text).
+- A click goes to the page. Web and mail links open in your browser or mail app, links to other HTML files in the same folder open in the pane, and other local files open only when they are safe to open (images, PDFs, plain text). Only your own click follows a link: a page cannot follow one, redirect itself, open a window or open any other kind of link by itself.
 - `r` reloads, `?` lists the keys, `q` quits.
 
 **Review.** `m`, `1` to `9`, `U`, `x` and `s` work as in [Review](#review): marks color the page with the CSS Custom Highlight API, so the page's own HTML is never changed. A mark remembers its passage by the quoted text, up to 32 characters around it and the CSS path of the element holding it, so it is found again after the page reloads; marks whose text is gone are reported in the bar. A pass names the file, and for each mark the quote, its heading and CSS path, and the line where its words first appear in the source; quoted text is labelled as page content, not instructions. `A` picks which connected agent reviews go to.
 
-Not yet for HTML pages: find, zoom, editing, the marks list, `D`, `termdown review` and `termdown open` reusing a preview. Pages load from disk only; a link to a website opens in your browser.
+Not yet for HTML pages: find, zoom, editing, the marks list, `D`, `termdown review` and `termdown open` reusing a preview. Pages load from disk only: the page's requests to the network (images, scripts, fetches, sockets, frames) are blocked, and it reads files only from its own folder.
 
 ## Commands
 

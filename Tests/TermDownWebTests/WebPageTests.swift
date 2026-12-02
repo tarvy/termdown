@@ -1,5 +1,6 @@
 import AppKit
 import CoreGraphics
+import Network
 import TermDownCore
 import TermDownDisplay
 import TermDownRender
@@ -298,6 +299,37 @@ final class WebPageTests: XCTestCase {
     XCTAssertEqual(loads, 1)
   }
 
+  /// Pages load from disk only: images, fetches, sockets and frames from the network never connect.
+  func testThePageNeverReachesTheNetwork() async throws {
+    let listener = try NWListener(using: .tcp, on: .any)
+    let connections = Counter()
+    listener.newConnectionHandler = { connection in
+      connections.increment()
+      connection.cancel()
+    }
+    let ready = Counter()
+    listener.stateUpdateHandler = { if case .ready = $0 { ready.increment() } }
+    listener.start(queue: .global())
+    defer { listener.cancel() }
+    try await waitUntil("the listener") { ready.value > 0 }
+    let port = try XCTUnwrap(listener.port?.rawValue)
+    let base = "http://127.0.0.1:\(port)"
+    let html = """
+      <html><body>
+      <img src='\(base)/a.png'><iframe src='\(base)/frame'></iframe>
+      <link rel='stylesheet' href='\(base)/s.css'>
+      <script>
+      fetch('\(base)/fetch').catch(() => {});
+      try { new WebSocket('ws://127.0.0.1:\(port)/socket'); } catch (e) {}
+      new Image().src = '\(base)/b.png';
+      </script></body></html>
+      """
+    _ = try open(html)
+    try await waitUntil("load") { loads > 0 }
+    try await Task.sleep(nanoseconds: 800_000_000)
+    XCTAssertEqual(connections.value, 0)
+  }
+
   func testKeysReachThePageWithTheirKeyCodes() async throws {
     let html = """
       <html><body><script>
@@ -320,4 +352,14 @@ final class WebPageTests: XCTestCase {
     let seen = result.value as? String
     XCTAssertEqual(seen, "ArrowRight:39, :32")
   }
+}
+
+/// A count shared with a network callback queue.
+final class Counter: @unchecked Sendable {
+  private let lock = NSLock()
+  private var count = 0
+
+  var value: Int { lock.withLock { count } }
+
+  func increment() { lock.withLock { count += 1 } }
 }
