@@ -10,6 +10,8 @@ final class ViewerSocketTests: XCTestCase {
     XCTAssertEqual(validateOpenMessage("/tmp/a b.md\n", fileExists: ok)?.path, "/tmp/a b.md")
     XCTAssertNil(validateOpenMessage("relative.md", fileExists: ok))
     XCTAssertNil(validateOpenMessage("/tmp/a.txt", fileExists: ok))
+    XCTAssertNil(validateOpenMessage("/tmp/page.html", fileExists: ok), "a Markdown or PDF viewer cannot show HTML")
+    XCTAssertNil(parseViewerMessage("review /tmp/page.html", fileExists: ok))
     XCTAssertNil(validateOpenMessage("/tmp/a\u{0}.md", fileExists: ok))
     XCTAssertNil(validateOpenMessage("/tmp/a.md\u{0}", fileExists: ok))
     XCTAssertNil(validateOpenMessage("/tmp/missing.md", fileExists: { _ in false }))

@@ -95,7 +95,9 @@ private func localAction(
   switch DocumentKind(url: url) {
   case .markdown: return .openMarkdown(url, fragment: fragment)
   case .pdf: return .openMarkdown(url, fragment: nil)
-  case nil: break
+  // An HTML page is shown by a viewer of its own, not inside a Markdown preview: it goes where any other local file
+  // goes, as before HTML pages were shown.
+  case .html, nil: break
   }
   return .openExternal(url)
 }

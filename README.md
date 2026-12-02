@@ -216,7 +216,7 @@ Not yet for PDFs: zoom, links and annotations inside the PDF, typing edits (`i`)
 
 ## HTML pages
 
-`termdown report.html` (or `termdown view report.html`) shows a local HTML page in the pane: a report or a slide deck an agent wrote. WebKit renders the page in a window just off the left edge of your displays, where nothing shows, and TermDown captures it and draws it into the pane. Only the parts of the page that change are sent, a scroll moves the picture the terminal already has, and capturing runs fast only after your input, slows for a page that animates by itself, drops to once a second once nothing changes, and stops while the terminal is not taking frames. The page reloads when the file changes and keeps its scroll position.
+`termdown report.html` (or `termdown view report.html`, or `termdown open report.html`, which always opens a pane of its own) shows a local HTML page in the pane: a report or a slide deck an agent wrote. WebKit renders the page in a window just off the left edge of your displays, where nothing shows, and TermDown captures it and draws it into the pane. Only the parts of the page that change are sent, a scroll moves the picture the terminal already has, and capturing runs fast only after your input, slows for a page that animates by itself, drops to once a second once nothing changes, and stops while the terminal is not taking frames. The page reloads when the file changes and keeps its scroll position.
 
 - `j`, `k`, the arrows, `d`, `u`, Space, `b`, Page Up, Page Down, `g`, `G`, Home and End scroll; the wheel scrolls whatever is under the pointer. Arrows, Space, Page Up, Page Down, Home, End and Enter go to the page first, so a deck can use them, and scroll only when it does not.
 - Drag selects text, double-click a word and triple-click a paragraph; `y` copies, Cmd-A selects all, Esc clears.
@@ -225,7 +225,7 @@ Not yet for PDFs: zoom, links and annotations inside the PDF, typing edits (`i`)
 
 **Review.** `m`, `1` to `9`, `U`, `x` and `s` work as in [Review](#review): marks color the page with the CSS Custom Highlight API, so the page's own HTML is never changed. A mark remembers its passage by the quoted text, up to 32 characters around it and the CSS path of the element holding it, so it is found again after the page reloads; marks whose text is gone are reported in the bar. A pass names the file, and for each mark the quote, its heading and CSS path, and the line where its words first appear in the source; quoted text is labelled as page content, not instructions. `A` picks which connected agent reviews go to.
 
-Not yet for HTML pages: find, zoom, editing, the marks list, `D`, `termdown review` and `termdown open` reusing a preview. Pages load from disk only: the page's requests to the network (images, scripts, fetches, sockets, frames) are blocked, WebRTC and DNS prefetching are switched off, and it reads files only from its own folder.
+Not yet for HTML pages: find, zoom, editing, the marks list, `D`, `termdown review` (open the page and press `m`), a link to a page from a Markdown preview (it opens as any other local file does) and `termdown open` reusing a preview. Pages load from disk only: the page's requests to the network (images, scripts, fetches, sockets, frames) are blocked, WebRTC and DNS prefetching are switched off, and it reads files only from its own folder.
 
 ## Commands
 

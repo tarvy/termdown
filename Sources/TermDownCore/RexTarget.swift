@@ -341,7 +341,8 @@ public func resolveOpen(
   target: PaneTarget, file: URL, previews: [PreviewPane], policy: OpenPolicy,
   deliver: (_ block: String, _ message: String) -> Bool
 ) -> OpenOutcome {
-  var previews = previews
+  // An HTML page has a viewer of its own, which a Markdown or PDF preview cannot become: it always gets a new pane.
+  var previews = DocumentKind(url: file) == .html ? [] : previews
   var undeliverable: Set<String> = []
   while true {
     let outcome = planOpen(

@@ -171,6 +171,24 @@ final class OpenPlanTests: XCTestCase {
     XCTAssertEqual(mixed, .reused(block: "block:old", message: a.path))
   }
 
+  /// An HTML page is shown by a viewer of its own: it never replaces the file of a Markdown or PDF preview, which
+  /// could not show it, and always gets a pane of its own.
+  func testAnHTMLPageNeverReusesAPreview() throws {
+    let page = try file("page.html")
+    let b = try file("b.md")
+    var delivered: [String] = []
+    for policy in [OpenPolicy.replace, .perFile] {
+      let outcome = resolveOpen(
+        target: caller, file: page, previews: [preview("block:old", showing: b, openedAt: 1)], policy: policy
+      ) { block, _ in
+        delivered.append(block)
+        return true
+      }
+      if case .reused = outcome { XCTFail("reused a preview for \(policy)") }
+    }
+    XCTAssertEqual(delivered, [])
+  }
+
   func testReachablePreviewsAreProbedOnceWithoutWaiting() throws {
     let state = ViewerState(file: "/a.md", openedAt: 1, opener: nil)
     let clock = FakeClock()

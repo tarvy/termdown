@@ -71,7 +71,7 @@ public func reviewGuide(hotkeys: [ReviewHotkey] = ReviewHotkeys.load()) -> Strin
     know how. If you cannot find a source, say so and list the annotations in your summary instead. An annotation with
     `"unmatched": true` quotes text no longer in the PDF: apply it if the source still has that text, otherwise skip it.
 
-    HTML pages. A pass on an `.html` file says so, and its edits file has `"document": "html"`. Its annotations have
+    HTML pages. A pass on an `.html` file says so, and its edits file has `"kind": "html"`. Its annotations have
     no columns: each has `text` (the quoted passage, whitespace collapsed), `context` (up to 32 characters either side
     plus the passage), `css_path` (the element holding it, from `body`), `heading` (the nearest heading above it, or
     null) and `line` (where its words first appear in the source, or null; a hint only). Find the passage by `text`

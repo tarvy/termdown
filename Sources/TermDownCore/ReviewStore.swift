@@ -386,7 +386,8 @@ public struct ReviewStore: Sendable {
     var quotesNote: String? = nil
 
     enum CodingKeys: String, CodingKey {
-      case draft, action, annotations, document
+      case draft, action, annotations
+      case document = "kind"
       case manualEdits = "manual_edits"
       case quotesNote = "quotes_note"
     }
@@ -489,8 +490,8 @@ public struct ReviewAbout: Equatable, Sendable, Encodable {
     home: URL = FileManager.default.homeDirectoryForCurrentUser
   ) {
     let md = ReviewStore.resolved(draft)
-    // A paged kind (a PDF) is binary: it has no frontmatter to read.
-    let fm = DocumentKind(url: md)?.isPaged == true ? [:] : Self.readFrontmatter(md)
+    // Only Markdown has frontmatter: a PDF is binary, and an HTML page keeps its metadata elsewhere.
+    let fm = [.pdf, .html].contains(DocumentKind(url: md)) ? [:] : Self.readFrontmatter(md)
     var client = client
     var about = about
     var kind = "client"
