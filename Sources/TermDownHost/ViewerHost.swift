@@ -705,6 +705,12 @@ public final class ViewerHost {
 
   func reloadFile() {
     if let document { return performDocument(document.reload(at: Self.now())) }
+    reloadMarkdown()
+  }
+
+  /// Reads the Markdown file again, also while a document is shown over it (an editor's save), when what it draws
+  /// waits until the Markdown is shown again.
+  func reloadMarkdown() {
     if retryDocument() { return }
     guard let url = interaction.file else { return }
     services.images.forgetFailures()
@@ -833,10 +839,8 @@ public final class ViewerHost {
       case .edit:
         showStatus(Self.pdfEditRefusal, kind: .info)
         return settle()
-      case .cursor, .buffer, .clean:
-        trace("editor message held while a document is shown \(message)")
-        return
-      case .follow, .unlinked, .exit:
+      case .cursor, .buffer, .clean, .follow, .unlinked, .exit:
+        // They go to the Markdown underneath as usual; what they would draw waits until it is shown.
         break
       }
     }
@@ -855,7 +859,7 @@ public final class ViewerHost {
       showLiveBuffer(text, buffers: editor.buffersDirectory)
     case .clean:
       leaveLiveBuffer()
-      reloadFile()
+      reloadMarkdown()
     case .follow(let envelope):
       followEditor(to: URL(fileURLWithPath: envelope.file))
     case .unlinked(let envelope):
@@ -888,7 +892,7 @@ public final class ViewerHost {
     leaveLiveBuffer()
     perform(interaction.clearEditorCursor())
     if let file = interaction.file, canonicalPath(file.path) == canonicalPath(url.path) {
-      if wasLive { reloadFile() }
+      if wasLive { reloadMarkdown() }
     } else {
       perform(interaction.open(url))
     }
@@ -897,16 +901,16 @@ public final class ViewerHost {
   func dropLiveBuffer() {
     guard interaction.liveBuffer else { return }
     leaveLiveBuffer()
-    reloadFile()
+    reloadMarkdown()
     settle()
   }
 
   func editorEnded(status: String) {
     perform(interaction.clearEditorCursor())
     leaveLiveBuffer()
-    reloadFile()
+    reloadMarkdown()
     refreshEditorLink()
-    perform(interaction.show(status, kind: .info, at: Self.now()))
+    showStatus(status, kind: .info)
     settle()
   }
 
@@ -1013,8 +1017,8 @@ public final class ViewerHost {
     if !linked {
       perform(interaction.clearEditorCursor())
       leaveLiveBuffer()
-      // A document shown meanwhile reloads when its own file changes; the Markdown is read again on going back.
-      if document == nil { reloadFile() }
+      // The Markdown, also under a document shown meanwhile; the document reloads when its own file changes.
+      reloadMarkdown()
     }
     requestTheme(.reload)
     settle()

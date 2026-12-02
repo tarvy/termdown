@@ -104,8 +104,9 @@ extension ViewerHost {
     guard document != nil else { return false }
     if let file = interaction.file, canonicalPath(file.path) == canonicalPath(url.path) {
       leaveDocument()
-      // It was not watched while the document was shown: read it again, keeping the place.
-      reloadFile()
+      // It was not watched while the document was shown: read it again, keeping the place, unless it shows the
+      // editor's unsaved text, which stayed up to date meanwhile.
+      if !interaction.liveBuffer { reloadMarkdown() }
       onDocumentShown(file)
       return true
     }
