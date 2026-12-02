@@ -14,15 +14,14 @@ public struct PlanHookInput: Equatable, Sendable {
   /// `ExitPlanMode`).
   public var toolInput: OrderedJSON
 
-  /// The plan in a `PreToolUse` or `PermissionRequest` call for `ExitPlanMode`, or nil for anything else: another
-  /// tool, another event, no plan, or input that is not JSON. Nil means termdown stays out of the way.
+  /// The plan in a `PreToolUse` call for `ExitPlanMode`, or nil for anything else: another tool, another event (the
+  /// answer only has the `PreToolUse` shape), no plan, or input that is not JSON. Nil means termdown stays out of the
+  /// way.
   public static func parse(_ data: Data) -> PlanHookInput? {
     guard let input = try? OrderedJSON.parse(data), input.objectMembers != nil,
       input["tool_name"]?.stringValue == ClaudePlanHook.matcher
     else { return nil }
-    if let event = input["hook_event_name"]?.stringValue, !["PreToolUse", "PermissionRequest"].contains(event) {
-      return nil
-    }
+    if let event = input["hook_event_name"]?.stringValue, event != ClaudePlanHook.event { return nil }
     guard let tool = input["tool_input"], tool.objectMembers != nil, let plan = tool["plan"]?.stringValue,
       !plan.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
     else { return nil }
@@ -223,13 +222,64 @@ public let planReviewPaneLabel = "termdown-plan"
 /// The Rex pane a plan review runs in: a termdown viewer to the right of the agent's pane, focused, since the agent is
 /// waiting on the person. Its label keeps `termdown open` from reusing it as an ordinary preview.
 public enum PlanReviewPane {
-  public static func runArguments(session: String, block: String, termdown: String, plan: URL, result: URL) -> [String]
-  {
+  /// `hook` is the waiting hook's pid: the viewer quits when that process ends, however it ends, so no review pane is
+  /// left behind.
+  public static func runArguments(
+    session: String, block: String, termdown: String, plan: URL, result: URL, hook: Int32
+  ) -> [String] {
     [
       "run", "--json", "--session", session, "--block", block, "--split", "right", "--ratio", "50", "--focus=true",
       "--shell=none", "--label", planReviewPaneLabel, "--cwd", plan.deletingLastPathComponent().path, "--", termdown,
-      "view", themeSourceBlockOption, block, verdictFileOption, result.path, plan.path,
+      "view", themeSourceBlockOption, block, verdictFileOption, result.path, hookPIDOption, String(hook), plan.path,
     ]
+  }
+
+  /// The plan review panes in a `rex block ls --json` listing.
+  public static func panes(blockListJSON: Data) -> Set<String> {
+    guard let list = try? JSONDecoder().decode(BlockList.self, from: blockListJSON) else { return [] }
+    return Set(list.blocks.filter { $0.label == planReviewPaneLabel }.map(\.blockID))
+  }
+
+  /// The plan review panes that appeared beside `caller` (in its window, when the listing says which) since `known`
+  /// was listed: what a `rex run` that failed after making its pane may have left.
+  public static func strays(blockListJSON: Data, caller: String, known: Set<String>) -> [String] {
+    guard let list = try? JSONDecoder().decode(BlockList.self, from: blockListJSON) else { return [] }
+    let window = list.blocks.first { $0.blockID == caller }?.windowID
+    return list.blocks.filter {
+      $0.label == planReviewPaneLabel && !known.contains($0.blockID) && (window == nil || $0.windowID == window)
+    }.map(\.blockID)
+  }
+}
+
+/// Calls `onExit` on `queue` once process `pid` has ended, or at once when it is already gone. Keep the returned source
+/// for as long as the watch should last.
+public func watchProcessExit(_ pid: Int32, queue: DispatchQueue, onExit: @escaping @Sendable () -> Void)
+  -> DispatchSourceProcess
+{
+  let once = Once()
+  let source = DispatchSource.makeProcessSource(identifier: pid, eventMask: .exit, queue: queue)
+  source.setEventHandler {
+    source.cancel()
+    if once.claim() { onExit() }
+  }
+  source.resume()
+  // A process that ended before the watch began never reports its exit.
+  if kill(pid, 0) != 0, errno == ESRCH {
+    queue.async { if once.claim() { onExit() } }
+  }
+  return source
+}
+
+private final class Once: @unchecked Sendable {
+  private let lock = NSLock()
+  private var done = false
+
+  func claim() -> Bool {
+    lock.lock()
+    defer { lock.unlock() }
+    if done { return false }
+    done = true
+    return true
   }
 }
 
@@ -256,5 +306,12 @@ public enum PlanReviewWaiter {
       }
       sleep(poll)
     }
+  }
+
+  /// After the wait ran out: closes the pane, then looks for a verdict once more, since one given just as the wait ran
+  /// out, or while the pane was closing, still counts.
+  public static func afterTimeout(_ result: URL, closePane: () -> Void) -> PlanReviewOutcome {
+    closePane()
+    return PlanVerdict.read(result).map(PlanReviewOutcome.verdict) ?? .timedOut
   }
 }

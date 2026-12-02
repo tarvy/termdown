@@ -60,15 +60,16 @@ enum HookCommand {
     return 0
   }
 
-  /// `termdown setup`: refresh a hook that runs another termdown, and otherwise only say how to install it, since it
-  /// changes what happens every time Claude Code leaves plan mode.
+  /// `termdown setup`: point a hook that runs another termdown at this one, and otherwise only say how to install it,
+  /// since it changes what happens every time Claude Code leaves plan mode. Anything else about an installed hook, its
+  /// timeout or where it sits, is the user's.
   static func offerInstall() {
     let settings = ClaudePlanHook.settingsFile(
       environment: ProcessInfo.processInfo.environment, home: FileManager.default.homeDirectoryForCurrentUser)
-    switch ClaudePlanHook.state(of: try? ClaudePlanHook.read(settings), termdown: termdown) {
-    case .current: break
-    case .outdated: _ = manage("install", settings: settings)
-    case .missing:
+    let text = try? ClaudePlanHook.read(settings)
+    if ClaudePlanHook.runsAnotherTermdown(text, termdown: termdown) {
+      _ = manage("install", settings: settings)
+    } else if ClaudePlanHook.state(of: text, termdown: termdown) == .missing {
       print("To review Claude Code plans in termdown before they run, run: termdown hook install")
     }
   }
@@ -116,45 +117,50 @@ enum HookCommand {
     }
     let result = store.resultFile()
     let runner = ProcessRunner(timeout: 10)
+    // Rex can be slow to make a pane while the app is busy; a run that gives up too soon may still leave one behind.
+    let listing = RexEditorPane.blockListArguments(session: session)
+    let known = (try? runner.run(rex, listing)).map { PlanReviewPane.panes(blockListJSON: $0.stdout) } ?? []
     let arguments = PlanReviewPane.runArguments(
-      session: session, block: block, termdown: ownExecutable().path, plan: plan, result: result)
-    guard let run = try? runner.run(rex, arguments), run.status == 0,
-      let pane = RexEditorPane.blockID(runJSON: run.stdout)
-    else { standAside("could not open the plan review pane") }
-
-    let close = {
-      _ = try? runner.run(rex, RexEditorPane.closeArguments(block: pane, session: session))
+      session: session, block: block, termdown: ownExecutable().path, plan: plan, result: result, hook: getpid())
+    let run = try? runner.run(rex, arguments, timeout: 60)
+    guard let run, run.status == 0, let pane = RexEditorPane.blockID(runJSON: run.stdout) else {
+      // The pane may exist even though rex did not say so. Its viewer also quits once this hook exits.
+      if let after = try? runner.run(rex, listing) {
+        for stray in PlanReviewPane.strays(blockListJSON: after.stdout, caller: block, known: known) {
+          _ = try? runner.run(rex, RexEditorPane.closeArguments(block: stray, session: session))
+        }
+      }
       try? FileManager.default.removeItem(at: result)
+      standAside("could not open the plan review pane")
     }
+
+    let closePane = { _ = try? runner.run(rex, RexEditorPane.closeArguments(block: pane, session: session)) }
     // Claude Code stops a hook it gives up on, or one the person interrupts: the review pane goes with it.
     var signals: [DispatchSourceSignal] = []
     for number in [SIGTERM, SIGINT, SIGHUP] {
       signal(number, SIG_IGN)
       let source = DispatchSource.makeSignalSource(signal: number, queue: .global())
       source.setEventHandler {
-        close()
+        closePane()
+        try? FileManager.default.removeItem(at: result)
         exit(0)
       }
       source.resume()
       signals.append(source)
     }
 
-    let outcome = PlanReviewWaiter.wait(for: result) {
+    var outcome = PlanReviewWaiter.wait(for: result) {
       let inspect = try? runner.run(rex, RexEditorPane.inspectArguments(block: pane, session: session))
       guard let inspect else { return false }
       return RexEditorPane.classifyInspect(block: pane, status: inspect.status, stderr: inspect.stderr) == .notFound
     }
+    if outcome == .timedOut { outcome = PlanReviewWaiter.afterTimeout(result, closePane: closePane) }
     var reviewed: String?
-    switch outcome {
-    case .verdict:
+    if case .verdict = outcome {
       store.remember(input)
       reviewed = try? String(contentsOf: plan, encoding: .utf8)
-      try? FileManager.default.removeItem(at: result)
-    case .timedOut:
-      close()
-    case .closed:
-      break
     }
+    try? FileManager.default.removeItem(at: result)
     withExtendedLifetime(signals) {}
     print(PlanHookResponse.json(outcome, input: input, reviewedPlan: reviewed))
     exit(0)

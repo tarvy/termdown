@@ -240,6 +240,7 @@ public func reachablePreviews(
 public let themeSourceBlockOption = "--theme-source-block"
 public let openerBlockOption = "--opener-block"
 public let verdictFileOption = "--verdict-file"
+public let hookPIDOption = "--hook-pid"
 
 public struct ViewerOrigin: Equatable, Sendable {
   public var themeSourceBlock: String?
@@ -291,6 +292,8 @@ public struct ViewArguments: Equatable, Sendable {
   /// Set by `termdown hook plan`: the viewer reviews the plan at once, asks for a verdict instead of sending a pass to
   /// an agent, and writes the verdict here.
   public var verdictFile: String?
+  /// Set by `termdown hook plan`: the waiting hook's pid. The viewer quits when that process ends.
+  public var hookPID: Int32?
 
   public init?(_ arguments: [String]) {
     guard let last = arguments.last, arguments.count % 2 == 1 else { return nil }
@@ -302,6 +305,9 @@ public struct ViewArguments: Equatable, Sendable {
       case themeSourceBlockOption where origin.themeSourceBlock == nil: origin.themeSourceBlock = value
       case openerBlockOption where origin.opener == nil: origin.opener = value
       case verdictFileOption where verdictFile == nil: verdictFile = value
+      case hookPIDOption where hookPID == nil:
+        guard let pid = Int32(value), pid > 0 else { return nil }
+        hookPID = pid
       default: return nil
       }
     }
