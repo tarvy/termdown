@@ -971,6 +971,54 @@ final class ReviewHostTests: XCTestCase {
     XCTAssertTrue(again.host.interaction.review.isOn)
     XCTAssertTrue(again.host.interaction.review.marks.isEmpty)
     XCTAssertFalse(exists(review.marksFile))
+    XCTAssertEqual(again.status, "1 mark from your last review no longer matches the text")
+  }
+
+  func testReadingSavedMarksThatLostSomeWritesTheFileAgainSoTheyAreReportedOnce() throws {
+    let fixture = try EditorFixture(Self.draft, opener: "block:claude")
+    let review = ReviewStore(draft: fixture.file)
+    let snapshot = Self.draft.replacingOccurrences(of: "jumps", with: "leaps high")
+    let bytes = Array(snapshot.utf8)
+    var marks = ReviewMarks()
+    let brown = try XCTUnwrap(snapshot.range(of: "brown")).lowerBound.utf16Offset(in: snapshot)
+    let leaps = try XCTUnwrap(snapshot.range(of: "leaps high")).lowerBound.utf16Offset(in: snapshot)
+    marks.add(brown..<(brown + 5), type: "delete", label: "Delete")
+    marks.add(leaps..<(leaps + 10), type: "cringe", label: "Cringe")
+    try review.saveMarks(marks.saved(in: bytes), snapshot: snapshot)
+
+    let first = try XCTUnwrap(fixture.host.savedMarks(in: review))
+    XCTAssertEqual(first.unmatched, 1)
+    XCTAssertEqual(try XCTUnwrap(review.loadMarks()).snapshot, Self.draft, "written against the text now shown")
+    let second = try XCTUnwrap(fixture.host.savedMarks(in: review))
+    XCTAssertEqual(second.unmatched, 0, "not reported again")
+    XCTAssertEqual(second.marks.marks.count, 1)
+  }
+
+  func testRestoredMarksSurviveEditsAtBothEndsAndOnesThatNoLongerMatchAreReportedOnce() throws {
+    var first: EditorFixture? = try EditorFixture(Self.draft, opener: "block:claude")
+    let file = try XCTUnwrap(first?.file)
+    let directory = try XCTUnwrap(first?.hostFixture.directory)  // outlives the first viewer, as the file does
+    defer { withExtendedLifetime(directory) {} }
+    let review = ReviewStore(draft: file)
+    let host = try XCTUnwrap(first?.host)
+    connectAgent(host)
+    type("m", into: host)
+    try mark("brown fox", key: "1", in: host)
+    try mark("quick", key: "3", in: host)
+    first = nil
+
+    let edited =
+      "# Draft, revised\n\nThe slow brown fox jumps.\n\nA second line, now without a dash.\n"
+    try Data(edited.utf8).write(to: file)
+    let again = try restarted(on: file, text: edited)
+    connectAgent(again.host)
+    type("m", into: again.host)
+    let annotations = again.host.interaction.review.marks.annotations(in: Array(edited.utf8))
+    XCTAssertEqual(annotations.map(\.text), ["brown fox"])
+    XCTAssertEqual(again.status, "Restored 1 mark from your last review, 1 no longer matches the text")
+    let saved = try XCTUnwrap(review.loadMarks())
+    XCTAssertEqual(saved.snapshot, edited, "written again against the text now shown")
+    XCTAssertEqual(saved.marks.map(\.quote), ["brown fox"])
   }
 
   func testASecondViewerCannotReviewTheSameFile() throws {

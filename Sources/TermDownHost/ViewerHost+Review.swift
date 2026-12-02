@@ -15,9 +15,9 @@ extension ViewerHost {
     reviewSession = (store, ReviewMarks())
     interaction.setReviewPass(store.nextPass() - 1)
     pinReviewAgent()
-    if let marks = savedMarks(in: store) {
+    if let (marks, unmatched) = savedMarks(in: store) {
       reviewSession?.saved = marks
-      perform(interaction.restoreMarks(marks, at: Self.now()))
+      perform(interaction.restoreMarks(marks, unmatched: unmatched, at: Self.now()))
     }
     do {
       try store.logLaunch(
@@ -30,18 +30,22 @@ extension ViewerHost {
 
   static let reviewLockedMessage = "Review is already running for this file in another preview"
 
-  /// The marks an earlier viewer left for this draft, moved from the text they were made on to the text now shown. A
-  /// file with nothing left that fits is removed.
-  func savedMarks(in store: ReviewStore) -> ReviewMarks? {
+  /// The marks an earlier viewer left for this draft, moved from the text they were made on to the text now shown, and
+  /// how many could not be found in it. A file with nothing left that fits is removed, and one that lost marks is
+  /// written again against the text now shown, so the lost ones are reported only once.
+  func savedMarks(in store: ReviewStore) -> (marks: ReviewMarks, unmatched: Int)? {
     guard let saved = store.loadMarks() else { return nil }
-    let then = Array(saved.snapshot.utf8)
-    var marks = ReviewMarks(restoring: saved.marks, within: then.count)
-    marks.remap(from: then, to: Array(interaction.source.utf8))
-    guard !marks.isEmpty else {
+    let shown = Array(interaction.source.utf8)
+    let restored = ReviewMarks.restore(saved.marks, snapshot: Array(saved.snapshot.utf8), onto: shown)
+    if restored.marks.isEmpty {
       store.clearMarks()
-      return nil
+    } else if restored.orphaned > 0,
+      (try? store.saveMarks(restored.marks.saved(in: shown), snapshot: interaction.source)) == nil
+    {
+      trace("review marks not saved \(store.marksFile.path)")
     }
-    return marks
+    guard !restored.marks.isEmpty || restored.orphaned > 0 else { return nil }
+    return (restored.marks, restored.orphaned)
   }
 
   /// After any batch of effects: write the marks if they changed (and remove the file when none are left), and let go of
@@ -57,7 +61,9 @@ extension ViewerHost {
       if marks.isEmpty {
         session.store.clearMarks()
         session.saved = marks
-      } else if (try? session.store.saveMarks(marks.saved, snapshot: interaction.source)) != nil {
+      } else if (try? session.store.saveMarks(
+        marks.saved(in: Array(interaction.source.utf8)), snapshot: interaction.source)) != nil
+      {
         session.saved = marks
       } else {
         trace("review marks not saved \(session.store.marksFile.path)")
