@@ -19,6 +19,7 @@ extension ViewerHost {
         url: url, geometry: Self.geometry(viewport), backingScale: backingScale, palette: palette,
         environment: services.environment, hotkeys: interaction.reviewHotkeys, returnTo: returnTo)
       session?.log = services.log
+      session?.clock = { Self.now() }
       return session
     case .markdown, nil:
       return nil
@@ -39,6 +40,11 @@ extension ViewerHost {
     session.onRedraw = { [weak self] rect in
       guard let self, let document = self.document, ObjectIdentifier(document) == shown else { return }
       if !self.inRelayout, !rect.isEmpty { self.transport.invalidate(page: rect) }
+      self.settle()
+    }
+    session.onEffects = { [weak self] effects in
+      guard let self, let document = self.document, ObjectIdentifier(document) == shown else { return }
+      self.performDocument(effects)
       self.settle()
     }
     document = session

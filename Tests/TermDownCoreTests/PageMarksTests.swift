@@ -100,13 +100,67 @@ final class PageMarksTests: XCTestCase {
     XCTAssertEqual(moved.range, 23..<28)
   }
 
-  func testAMarkWhoseQuoteIsGoneIsReported() {
+  func testAMarkWhoseQuoteIsGoneIsKeptAsUnmatchedUntilItComesBack() throws {
     var marks = PageMarks()
     marks.add(page: 0, range: range(of: "Intro", in: pages[0]), in: pages[0], type: "delete", label: "Delete")
     marks.add(page: 1, range: range(of: "grew", in: pages[1]), in: pages[1], type: "delete", label: "Delete")
-    let lost = marks.reanchor(in: ["Summary. The report covers the quarter.", pages[1]])
-    XCTAssertEqual(lost.map(\.quote), ["Intro"])
-    XCTAssertEqual(marks.marks.map(\.quote), ["grew"])
+    let unmatched = marks.reanchor(in: ["Summary. The report covers the quarter.", pages[1]])
+    XCTAssertEqual(unmatched.map(\.quote), ["Intro"])
+    XCTAssertEqual(marks.marks.map(\.quote), ["Intro", "grew"], "an unmatched mark is kept, not deleted")
+    XCTAssertEqual(marks.marks.map(\.isUnmatched), [true, false])
+    XCTAssertEqual(marks.unmatched.map(\.quote), ["Intro"])
+    XCTAssertTrue(marks.reanchor(in: pages).isEmpty, "a later version with the text finds it again")
+    let back = try XCTUnwrap(marks.marks.first)
+    XCTAssertFalse(back.isUnmatched)
+    XCTAssertEqual(back.range, range(of: "Intro", in: pages[0]))
+    XCTAssertTrue(marks.remove(page: 0, overlapping: 0..<99).map(\.quote) == ["Intro"])
+  }
+
+  func testAnUnmatchedMarkIsNotClearedByASelectionOverItsOldPlace() {
+    var marks = PageMarks()
+    marks.add(page: 0, range: range(of: "Intro", in: pages[0]), in: pages[0], type: "delete", label: "Delete")
+    marks.reanchor(in: ["Something else entirely.", pages[1]])
+    XCTAssertTrue(marks.remove(page: 0, overlapping: 0..<99).isEmpty)
+    XCTAssertEqual(marks.count, 1)
+  }
+
+  func testARewrappedQuoteIsFoundIgnoringWhitespaceAndLineEndHyphens() throws {
+    var marks = PageMarks()
+    let text = "The quarterly information covers revenue growth."
+    marks.add(
+      page: 0, range: range(of: "information covers revenue", in: text), in: text, type: "delete", label: "Delete")
+    let rewrapped = "The quarterly infor-\nmation covers\n  revenue growth."
+    XCTAssertTrue(marks.reanchor(in: [rewrapped]).isEmpty)
+    let mark = try XCTUnwrap(marks.marks.first)
+    XCTAssertEqual(mark.quote, "infor-\nmation covers\n  revenue", "the quote is the text as it is now")
+    XCTAssertEqual(mark.range, range(of: "infor-\nmation covers\n  revenue", in: rewrapped))
+    XCTAssertFalse(mark.isUnmatched)
+    // A real hyphen in the quote still matches where the line now breaks after it.
+    var compound = PageMarks()
+    let source = "A well-known result."
+    compound.add(page: 0, range: range(of: "well-known", in: source), in: source, type: "t", label: "T")
+    XCTAssertTrue(compound.reanchor(in: ["A well-\nknown result."]).isEmpty)
+    XCTAssertEqual(compound.marks.first?.quote, "well-\nknown")
+  }
+
+  func testUnmatchedMarksSurviveSavingAndAreFlaggedForTheAgent() throws {
+    var marks = PageMarks()
+    marks.add(page: 0, range: range(of: "Intro", in: pages[0]), in: pages[0], type: "delete", label: "Delete")
+    marks.reanchor(in: ["Gone."])
+    let data = try JSONEncoder().encode(marks.marks)
+    XCTAssertEqual(try JSONDecoder().decode([PageMark].self, from: data), marks.marks)
+    let old = Data(
+      #"[{"page":0,"start":0,"end":5,"quote":"Intro","prefix":"","suffix":" page","type":"t","label":"T","seq":1}]"#
+        .utf8)
+    XCTAssertEqual(try JSONDecoder().decode([PageMark].self, from: old).first?.isUnmatched, false)
+    let json = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: JSONEncoder().encode(marks.annotations(file: "/r.pdf"))) as? [[String: Any]])
+    XCTAssertEqual(json.first?["unmatched"] as? Bool, true)
+    var fine = PageMarks()
+    fine.add(page: 0, range: 0..<5, in: pages[0], type: "t", label: "T")
+    let plain = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: JSONEncoder().encode(fine.annotations(file: "/r.pdf"))) as? [[String: Any]])
+    XCTAssertNil(plain.first?["unmatched"], "only said when true")
   }
 
   func testAMarkOnAPageThatIsGoneIsFoundElsewhere() throws {

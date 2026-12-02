@@ -201,6 +201,25 @@ final class DocumentHostTests: XCTestCase {
     XCTAssertTrue(session.reviewIsOn)
   }
 
+  func testAMarkWhoseTextGoesInAReloadStaysOnDisk() throws {
+    let fixture = try HostFixture(Self.markdown)
+    let host = fixture.host
+    let file = pdf(in: fixture.directory)
+    let review = ReviewStore(draft: file)
+    host.perform(.loadDocument(file))
+    let session = try pdfSession(host)
+    host.performDocument(session.setReviewAgent(ReviewAgentStatus(connected: 1, title: "claude", chosen: true), at: 0))
+    host.receive(Array("m".utf8))
+    let found = (session.text(of: 1) as NSString).range(of: "two")
+    host.performDocument(session.select(page: 1, range: found.location..<(found.location + found.length)))
+    host.receive(Array("1".utf8))
+    writeTestPDF([["Rewritten."], ["Nothing left here."]], to: file)
+    host.fileChanged()
+    spin(until: { !session.isReadingText && !session.marksAwaitText }, timeout: 3)
+    XCTAssertEqual(review.loadPageMarks(kind: .pdf)?.map(\.quote), ["two"])
+    XCTAssertEqual(review.loadPageMarks(kind: .pdf)?.first?.isUnmatched, true)
+  }
+
   func testMarksSavedByAnEarlierViewerComeBackWhenReviewStarts() throws {
     let fixture = try HostFixture(Self.markdown)
     let host = fixture.host
@@ -216,6 +235,7 @@ final class DocumentHostTests: XCTestCase {
     let session = try pdfSession(host)
     host.performDocument(session.setReviewAgent(ReviewAgentStatus(connected: 1, title: "claude", chosen: true), at: 0))
     host.receive(Array("m".utf8))
+    spin(until: { !session.isReadingText && !session.marksAwaitText }, timeout: 3)
     XCTAssertEqual(session.marks.marks.map(\.range), [4..<9], "moved to where the quote is")
     XCTAssertEqual(review.loadPageMarks(kind: .pdf)?.first?.start, 4, "and saved there")
     host.receive(Array("q".utf8))

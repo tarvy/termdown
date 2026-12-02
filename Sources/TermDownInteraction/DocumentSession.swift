@@ -45,6 +45,9 @@ public protocol DocumentSession: AnyObject {
   /// Called with a page-pixel rect whenever something the session drew later (a page rendered in the background)
   /// is ready to be shown.
   var onRedraw: ((CGRect) -> Void)? { get set }
+  /// Called with effects of work the session finished later, on the main thread (marks found again once the text of
+  /// a reloaded document has been read in the background).
+  var onEffects: (([InteractionEffect]) -> Void)? { get set }
 
   func handle(_ event: InputEvent, at now: UInt64) -> [InteractionEffect]
   func resize(_ geometry: ViewGeometry, backingScale: CGFloat) -> [InteractionEffect]
