@@ -348,11 +348,11 @@ public struct ViewerInteraction {
   }
 
   /// The file's text changed on disk, or (`ownEdit`) the reviewer's own editor sent its unsaved buffer.
-  public mutating func fileChanged(source: String, ownEdit: Bool = false) -> [InteractionEffect] {
+  public mutating func fileChanged(source: String, ownEdit: Bool = false, at now: UInt64 = 0) -> [InteractionEffect] {
     sourceFromDisk = !ownEdit
-    let effects = applyFileChange(source: source)
+    let effects = applyFileChange(source: source, at: now)
     sourceFromDisk = false
-    return effects + unmatchedMarksNotice(at: 0)
+    return effects + unmatchedMarksNotice(at: now)
   }
 
   /// Says how many marks a change from disk dropped, once.
@@ -366,7 +366,7 @@ public struct ViewerInteraction {
     return show(text, kind: .error, at: now)
   }
 
-  private mutating func applyFileChange(source: String) -> [InteractionEffect] {
+  private mutating func applyFileChange(source: String, at now: UInt64) -> [InteractionEffect] {
     guard file != nil else { return [] }
     if var session = edit {
       // Our own save coming back, or no real change.
@@ -383,7 +383,7 @@ public struct ViewerInteraction {
           outcome.keptMine > 0
           ? "Kept your text where the file also changed (\(outcome.keptMine) place\(outcome.keptMine == 1 ? "" : "s"))"
           : "Merged a change from disk"
-        return show(message, kind: outcome.keptMine > 0 ? .error : .info, at: 0) + editLayout(force: true)
+        return show(message, kind: outcome.keptMine > 0 ? .error : .info, at: now) + editLayout(force: true)
           + [.redrawStatusBar]
       }
       session.reload(source)
