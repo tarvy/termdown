@@ -220,6 +220,10 @@ final class WebPageTests: XCTestCase {
     page.pointerUp(at: CGPoint(x: box[0] + 4, y: box[1] + 10))
     try await waitUntil("a selection") { !selections.isEmpty }
     XCTAssertEqual(selections.last??.exact, "Build times fell after the cache moved.")
+    // The quote leaves the hidden words out, and the mark made from it still anchors and draws.
+    let mark = QuoteMark(selector: try XCTUnwrap(selections.last ?? nil), type: "delete", label: "Delete", seq: 1)
+    let result = try await apply([mark])
+    XCTAssertEqual(result.unmatched, [])
   }
 
   /// Marks anchor by quote, draw as highlights without touching the DOM, and are found again after the file changes.

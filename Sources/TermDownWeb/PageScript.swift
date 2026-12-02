@@ -304,9 +304,15 @@ public enum PageScript {
         const byType = new Map();
         const unmatched = [];
         markRanges = new Map();
+        // A quote of a selection that spanned hidden text left it out: such a mark is found in the visible text.
+        let visibleModel = null;
+        const find = (inModel, mark) => {
+          const found = anchor(inModel.text, mark, hintFor(inModel, mark.cssPath));
+          return found && toRange(inModel, found.start, found.end);
+        };
         for (const mark of marks || []) {
-          const found = anchor(model.text, mark, hintFor(model, mark.cssPath));
-          const range = found && toRange(model, found.start, found.end);
+          let range = find(model, mark);
+          if (!range) range = find(visibleModel || (visibleModel = collect(null, true)), mark);
           if (!range) { unmatched.push(mark.seq); continue; }
           markRanges.set(mark.seq, range);
           const type = String(mark.type || 'note').toLowerCase().replace(/[^a-z0-9-]/g, '-');
