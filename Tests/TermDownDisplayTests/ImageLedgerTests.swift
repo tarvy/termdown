@@ -122,37 +122,57 @@ final class ImageLedgerLingerTests: XCTestCase {
     XCTAssertNil(ledger.nextExpiry)
   }
 
-  func testALingeringImageKeepsItsFirstDeadline() {
+  func testANewLingererSendsTheOlderOneAway() {
     var ledger = ImageLedger(firstID: 1)
     let first = ledger.allocate()
     _ = ledger.confirm(first, lingerUntil: 0)
-    _ = ledger.confirm(ledger.allocate(), lingerUntil: 250)
+    let second = ledger.allocate()
+    _ = ledger.confirm(second, lingerUntil: 250)
     let third = ledger.allocate()
-    XCTAssertEqual(ledger.confirm(third, lingerUntil: 400), [])
-    XCTAssertEqual(ledger.lingering, [first: 250, 2: 400])
-    XCTAssertEqual(ledger.expire(at: 300), [first])
-    XCTAssertEqual(ledger.expireAll(), [2])
+    XCTAssertEqual(ledger.confirm(third, lingerUntil: 400), [first])
+    XCTAssertEqual(ledger.lingering, [second: 400])
+    XCTAssertEqual(ledger.expireAll(), [second])
     XCTAssertEqual(ledger.live, [third])
   }
 
-  func testLayersWrapAndTheWrappedImageRetiresWhatItReplacesAtOnce() {
+  func testOnlyTheTopmostReplacedImageLingers() {
+    var ledger = ImageLedger(firstID: 1)
+    let first = ledger.allocate()
+    _ = ledger.confirm(first, lingerUntil: 0)
+    let timedOut = ledger.allocate()
+    let shown = ledger.allocate()
+    XCTAssertEqual(ledger.confirm(shown, lingerUntil: 300), [first])
+    XCTAssertEqual(ledger.lingering, [timedOut: 300])
+  }
+
+  func testAFrameWithNothingNewToRetireKeepsTheCurrentLingerer() {
+    var ledger = ImageLedger(firstID: 1)
+    let first = ledger.allocate()
+    _ = ledger.confirm(first, lingerUntil: 0)
+    let second = ledger.allocate()
+    _ = ledger.confirm(second, lingerUntil: 250)
+    let rejected = ledger.allocate()
+    ledger.discard(rejected)
+    XCTAssertEqual(ledger.confirm(second, lingerUntil: 400), [])
+    XCTAssertEqual(ledger.lingering, [first: 250])
+  }
+
+  func testLayersRebaseKeepingTheOrderSoTheNewImageStaysOnTop() {
     var ledger = ImageLedger(firstID: 1)
     ledger.maximumLayer = 2
-    var previous: UInt32?
     for expected: Int32 in [0, 1, 2] {
       let id = ledger.allocate()
       XCTAssertEqual(ledger.layer(of: id), expected)
       _ = ledger.confirm(id, lingerUntil: 1_000)
-      if let previous { XCTAssertNotNil(ledger.lingering[previous]) }
-      previous = id
     }
-    let wrapped = ledger.allocate()
-    XCTAssertEqual(ledger.layer(of: wrapped), 0)
-    XCTAssertEqual(ledger.confirm(wrapped, lingerUntil: 2_000), [1, 2, 3])
-    XCTAssertTrue(ledger.lingering.isEmpty)
-    XCTAssertEqual(ledger.live, [wrapped])
-    let next = ledger.allocate()
-    XCTAssertEqual(ledger.layer(of: next), 1)
+    XCTAssertEqual(ledger.live, [2, 3])
+    let rebased = ledger.allocate()
+    XCTAssertEqual(ledger.takeRelayered(), [2, 3])
+    XCTAssertEqual(ledger.takeRelayered(), [])
+    XCTAssertEqual([2, 3, rebased].map { ledger.layer(of: $0) }, [0, 1, 2])
+    XCTAssertEqual(ledger.confirm(rebased, lingerUntil: 2_000), [2])
+    XCTAssertEqual(ledger.lingering, [3: 2_000])
+    XCTAssertEqual(ledger.live, [3, rebased])
   }
 
   func testLayersStayBoundedOverALongSession() {
@@ -165,7 +185,8 @@ final class ImageLedgerLingerTests: XCTestCase {
       XCTAssertLessThanOrEqual(ledger.layer(of: id), 50)
       _ = ledger.confirm(id, lingerUntil: now + 250)
       _ = ledger.expire(at: now)
-      XCTAssertLessThanOrEqual(ledger.live.count, 18)
+      XCTAssertLessThanOrEqual(ledger.live.count, 2)
+      XCTAssertLessThanOrEqual(ledger.lingering.count, 1)
     }
     XCTAssertEqual(ledger.layers.count, ledger.live.count)
   }

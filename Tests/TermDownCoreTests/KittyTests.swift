@@ -65,7 +65,7 @@ final class KittyTests: XCTestCase {
     XCTAssertEqual(third.count, 4)
   }
 
-  func testChunkedPayloadReassemblesExactly() {
+  func testChunkedFrameEditRepeatsTheFrameActionAndReassemblesExactly() {
     let bytes = Data((0..<20_000).map { UInt8(truncatingIfNeeded: $0 &* 31) })
     let text = Kitty.editRootFrame(
       id: 5, x: 0, y: 10, width: 100, height: 50, medium: .direct(Kitty.DirectPixels(format: 24, compressed: bytes)),
@@ -77,7 +77,7 @@ final class KittyTests: XCTestCase {
       let parts = command.split(separator: ";", maxSplits: 1)
       XCTAssertLessThanOrEqual(parts[1].count, Kitty.chunkSize)
       if index > 0 {
-        XCTAssertEqual(String(parts[0]), "\u{1b}_Gm=\(index == commands.count - 1 ? 0 : 1),q=1")
+        XCTAssertEqual(String(parts[0]), "\u{1b}_Ga=f,m=\(index == commands.count - 1 ? 0 : 1),q=1")
         XCTAssertEqual(parts[1].count % 4, 0)
       }
       payload += parts[1]
