@@ -22,6 +22,11 @@ enum ReviewCommand {
         previewHere: ownTab.here, connected: ownTab.connected, pane: caller?.block, staleBlock: caller?.staleBlock)
       print(check.text, terminator: "")
       exit(check.status)
+    case .success(let review) where DocumentKind(url: URL(fileURLWithPath: review.file)) == .html:
+      // The HTML viewer takes no messages, so review cannot be started in it from outside.
+      fail(
+        "termdown review does not take HTML pages yet: open the page with `termdown \(review.file)` and press m",
+        status: 64)
     case .success(let review):
       do {
         let paths = currentPaths()

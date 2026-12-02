@@ -13,6 +13,7 @@ enum ViewCommand {
 
   static func run(_ arguments: ViewArguments) async -> Never {
     let url = URL(fileURLWithPath: arguments.file).standardizedFileURL
+    if DocumentKind(url: url) == .html { await HTMLViewCommand.run(arguments, url: url) }
     guard isatty(STDIN_FILENO) == 1, isatty(STDOUT_FILENO) == 1 else {
       fail("termdown view must run in a terminal", status: 1)
     }
