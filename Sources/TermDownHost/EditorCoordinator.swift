@@ -321,18 +321,13 @@ public final class EditorCoordinator {
     work.ask(request, file: file, target: target)
   }
 
-  /// With no paired agent and no opener: find an agent pane by what runs in it, off the main thread, and paste the
-  /// question there. Calls back on the main queue with the agent's command when it was pasted, nil when no pane runs an
-  /// agent or Rex refused.
-  public func askAnyAgent(
-    _ request: AgentRequest, file: URL, completion: @escaping @MainActor @Sendable (String?) -> Void
-  ) {
+  /// With no paired agent and no opener: find an agent pane by what runs in it, off the main thread. Calls back on the
+  /// main queue with the pane, or nil when none runs an agent. The caller pastes, after checking that no agent paired
+  /// while the scan ran.
+  public func scanForAgentPane(completion: @escaping @MainActor @Sendable (ScannedAgentPane?) -> Void) {
     queue.async { [work] in
-      var pasted: String?
-      if let pane = work.scanAgentPane(), work.ask(request, file: file, target: pane.block) {
-        pasted = pane.command
-      }
-      DispatchQueue.main.async { [pasted] in MainActor.assumeIsolated { completion(pasted) } }
+      let pane = work.scanAgentPane()
+      DispatchQueue.main.async { MainActor.assumeIsolated { completion(pane) } }
     }
   }
 
@@ -808,9 +803,7 @@ final class EditorWork: @unchecked Sendable {
   /// gets a short timeout.
   func scanAgentPane() -> ScannedAgentPane? {
     guard context.rexPath != nil, let session = context.session else { return nil }
-    return AgentPaneScan.find(session: session, ownBlock: context.block) {
-      rexCommand($0, timeout: AgentPaneScan.callTimeout)
-    }
+    return AgentPaneScan.find(session: session, ownBlock: context.block) { rexCommand($0, timeout: $1) }
   }
 
   /// Paste a question about the selection into the agent's prompt (the opener unless `target` names another), without

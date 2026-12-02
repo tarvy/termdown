@@ -15,42 +15,75 @@ public struct ScannedAgentPane: Equatable, Sendable {
 }
 
 /// The fallback for finding an agent when none is paired with the viewer: look at what runs in each terminal pane of
-/// the session and take one that runs a known agent CLI, preferring the focused pane, then one in the viewer's own
-/// window. It never replaces pairing; it is only asked when there is no paired agent and no opener.
+/// the session and take one whose foreground process is a known agent CLI, preferring the focused pane, then one in
+/// the viewer's own window. It never replaces pairing; it is only asked when there is no paired agent and no opener.
 public enum AgentPaneScan {
-  /// Commands that are agent CLIs, matched against the last path component of a process's script, argv0, invoked path,
-  /// path or name, so one started through a runtime (`node …/codex.js`) still counts.
+  /// Commands that are agent CLIs by name alone, matched against the last path component of the foreground process's
+  /// script, argv0, invoked path, path or name, so one started through a runtime (`node …/codex.js`) still counts.
   public static let agents: [String] = [
-    "claude", "claude-code", "codex", "opencode", "open-code", "gemini", "aider", "cursor-agent", "amp", "goose",
-    "crush", "droid", "qwen", "kilo", "cline", "roo", "windsurf", "copilot", "auggie", "grok", "devin", "pi",
+    "claude", "claude-code", "codex", "opencode", "open-code", "gemini", "aider", "cursor-agent", "crush", "droid",
+    "qwen", "cline", "copilot", "auggie", "devin",
   ]
 
-  /// Each Rex call is given this long; a scan never waits on a slow pane for longer.
+  /// Agent CLIs whose names other programs also use (`amp` is also a modal editor): they count only when the process's
+  /// script or path lies inside the agent's own package.
+  public static let packagedAgents: [String: [String]] = [
+    "amp": ["/@sourcegraph/amp/", "/.amp/bin/"],
+    "pi": ["/@mariozechner/pi-coding-agent/"],
+    "grok": ["/@vibe-kit/grok-cli/"],
+    "kilo": ["/@kilocode/cli/"],
+  ]
+
+  /// Each Rex call is given at most this long.
   public static let callTimeout: TimeInterval = 1
+  /// A whole scan stops asking Rex after this long, so it never holds up the editor queue for long.
+  public static let scanBudget: TimeInterval = 3
   /// At most this many panes are asked what they run.
   public static let paneLimit = 24
 
-  /// The agent `word` names, or nil: `/opt/bin/Codex`, `codex.js` and `codex.exe` all name `codex`.
-  public static func agentName(_ word: String) -> String? {
-    var name = (word as NSString).lastPathComponent.lowercased()
+  /// The command `word` names, lowercased and without a runtime suffix: `/opt/bin/Codex`, `codex.js` and `codex.exe`
+  /// all name `codex`.
+  static func commandName(_ word: String) -> String {
+    let name = (word as NSString).lastPathComponent.lowercased()
     for suffix in [".js", ".mjs", ".cjs", ".exe"] where name.hasSuffix(suffix) {
-      name = String(name.dropLast(suffix.count))
-      break
+      return String(name.dropLast(suffix.count))
     }
+    return name
+  }
+
+  /// The agent `word` names by name alone, or nil.
+  public static func agentName(_ word: String) -> String? {
+    let name = commandName(word)
     return agents.first { $0 == name }
   }
 
-  /// The agent a pane runs, from `rex block call -b B process` JSON: the foreground process first, then the one Rex
-  /// started, then the foreground's ancestors.
-  public static func agent(processJSON: Data) -> String? {
-    guard let object = try? JSONSerialization.jsonObject(with: processJSON) as? [String: Any] else { return nil }
-    let processes = [object["foreground"], object["child"]].compactMap { $0 } + (object["ancestors"] as? [Any] ?? [])
-    for case let process as [String: Any] in processes {
-      for key in ["script", "argv0", "invoked_path", "path", "name"] {
-        if let word = process[key] as? String, let name = agentName(word) { return name }
-      }
+  /// A path with its symbolic links resolved: an npm `bin` link leads to the script inside its package.
+  public static func resolvedPath(_ path: String) -> String {
+    URL(fileURLWithPath: path).resolvingSymlinksInPath().path
+  }
+
+  /// The agent one process is, or nil. A name shared with other programs counts only by its package: the script or
+  /// path, as named or with links resolved by `resolve`, lies inside the agent's package.
+  static func agent(process: [String: Any], resolve: (String) -> String) -> String? {
+    let words = ["script", "argv0", "invoked_path", "path", "name"].compactMap { process[$0] as? String }
+    if let name = words.lazy.map(commandName).first(where: agents.contains) { return name }
+    let named = ["script", "path", "invoked_path"].compactMap { process[$0] as? String }.filter { $0.hasPrefix("/") }
+    let places = named + named.map(resolve)
+    for (name, markers) in packagedAgents.sorted(by: { $0.key < $1.key })
+    where places.contains(where: { place in markers.contains { place.contains($0) } }) {
+      return name
     }
     return nil
+  }
+
+  /// The agent a pane runs, from `rex block call -b B process` JSON. Only the foreground process counts: when an agent
+  /// has started a pager, an editor or a REPL, that program has the keyboard, and a paste would reach it instead.
+  /// Rex reports `script` only for interpreters (node, python, bun, deno), so a runtime counts by its script.
+  public static func agent(processJSON: Data, resolve: (String) -> String = resolvedPath) -> String? {
+    guard let object = try? JSONSerialization.jsonObject(with: processJSON) as? [String: Any],
+      let foreground = object["foreground"] as? [String: Any]
+    else { return nil }
+    return agent(process: foreground, resolve: resolve)
   }
 
   /// The session's terminal panes with their windows, from `rex block ls --json --short=false`.
@@ -89,24 +122,37 @@ public enum AgentPaneScan {
     ["block", "call", "-s", session, "-b", block, "process"]
   }
 
-  /// Scans `session` through `run` (one `rex` call, given `callTimeout`), skipping the viewer's own pane. Nil when Rex
-  /// cannot list the panes or none runs an agent.
+  public typealias Run = (_ arguments: [String], _ timeout: TimeInterval) -> (
+    status: Int32, stdout: Data, stderr: Data
+  )?
+
+  /// Scans `session` through `run`, which makes one `rex` call within the timeout it is given, skipping the viewer's
+  /// own pane. No call starts once `budget` has run out by `clock`, and none is given longer than what is left. Nil
+  /// when Rex cannot list the panes or none runs an agent.
   public static func find(
-    session: String, ownBlock: String?, run: ([String]) -> (status: Int32, stdout: Data, stderr: Data)?
+    session: String, ownBlock: String?, budget: TimeInterval = scanBudget,
+    clock: () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+    resolve: (String) -> String = resolvedPath, run: Run
   ) -> ScannedAgentPane? {
-    guard let listed = run(blockListArguments(session: session)), listed.status == 0,
+    let deadline = clock() + budget
+    func call(_ arguments: [String]) -> (status: Int32, stdout: Data, stderr: Data)? {
+      let left = deadline - clock()
+      guard left > 0.05 else { return nil }
+      return run(arguments, min(callTimeout, left))
+    }
+    guard let listed = call(blockListArguments(session: session)), listed.status == 0,
       let panes = terminalPanes(blockListJSON: listed.stdout)
     else { return nil }
     let window = panes.first { $0.block == ownBlock }?.window
     var agents: [ScannedAgentPane] = []
     for pane in panes.filter({ $0.block != ownBlock }).prefix(paneLimit) {
-      guard let result = run(processArguments(block: pane.block, session: session)), result.status == 0,
-        let command = agent(processJSON: result.stdout)
+      guard let result = call(processArguments(block: pane.block, session: session)), result.status == 0,
+        let command = agent(processJSON: result.stdout, resolve: resolve)
       else { continue }
       agents.append(ScannedAgentPane(block: pane.block, window: pane.window, command: command))
     }
     guard agents.count > 1 else { return agents.first }
-    let focused = run(sessionArguments(session: session)).flatMap {
+    let focused = call(sessionArguments(session: session)).flatMap {
       $0.status == 0 ? focusedPane(sessionJSON: $0.stdout) : nil
     }
     return best(agents, focused: focused, window: window)

@@ -124,6 +124,8 @@ public final class ViewerHost {
   var reviewSession: (store: ReviewStore, saved: ReviewMarks)?
   /// The OSC 7501 report last written to the pane, so the same one is never written twice.
   var programStatus: String?
+  /// A scan for an agent pane is running for `a`.
+  var agentScanInFlight = false
   /// The Rex pane showing the changes since the last pass, while one is open.
   /// The Rex pane `D` opened, and the store of the draft it shows changes for.
   var changesPane: (block: String, store: ReviewStore)?
@@ -455,23 +457,7 @@ public final class ViewerHost {
     case .askAgent(let request):
       guard let file = interaction.file else { return }
       trace("ask lines \(request.startLine)-\(request.endLine)")
-      let target = ide?.askTarget
-      // Nothing paired and no opener: look for any pane running an agent CLI instead of going to the clipboard.
-      if let editor, target == nil, editor.context.opener == nil, ide?.agentState().agents.isEmpty ?? true {
-        editor.askAnyAgent(request, file: file) { [weak self] command in
-          guard let self else { return }
-          if let command {
-            trace("ask scanned \(command)")
-            perform(interaction.show("Added to \(command)'s prompt", kind: .success, at: Self.now()))
-          } else {
-            copyAgentReference(request, file: file)
-          }
-        }
-      } else if editor?.ask(request, file: file, target: target) == true {
-        perform(interaction.show("Added to the agent's prompt", kind: .success, at: Self.now()))
-      } else {
-        copyAgentReference(request, file: file)
-      }
+      askAgent(request, file: file)
     case .reviewLaunched:
       launchReview()
     case .submitReview:
@@ -482,6 +468,42 @@ public final class ViewerHost {
   }
 
   // MARK: Agents
+
+  static let lookingForAgentMessage = "Looking for an agent pane…"
+
+  /// Nothing is paired and no pane opened the viewer, so `a` has nowhere to go but a pane found by what runs in it.
+  var needsAgentScan: Bool {
+    guard let editor, editor.context.opener == nil, ide?.askTarget == nil else { return false }
+    return ide?.agentState().agents.isEmpty ?? true
+  }
+
+  /// `a`: paste the question into the paired agent's pane or the opener. With neither, scan the session for a pane
+  /// running an agent CLI, off the main thread; another `a` while that scan runs is ignored. An agent that pairs while
+  /// the scan runs wins over the pane it finds.
+  func askAgent(_ request: AgentRequest, file: URL) {
+    guard needsAgentScan, let editor else { return askPairedAgent(request, file: file) }
+    guard !agentScanInFlight else { return }
+    agentScanInFlight = true
+    perform(interaction.show(Self.lookingForAgentMessage, kind: .info, at: Self.now()))
+    editor.scanForAgentPane { [weak self] pane in
+      guard let self else { return }
+      agentScanInFlight = false
+      guard needsAgentScan else { return askPairedAgent(request, file: file) }
+      guard let pane, editor.ask(request, file: file, target: pane.block) else {
+        return copyAgentReference(request, file: file)
+      }
+      trace("ask scanned \(pane.command) \(pane.block)")
+      perform(interaction.show("Added to \(pane.command)'s prompt", kind: .success, at: Self.now()))
+    }
+  }
+
+  func askPairedAgent(_ request: AgentRequest, file: URL) {
+    if editor?.ask(request, file: file, target: ide?.askTarget) == true {
+      perform(interaction.show("Added to the agent's prompt", kind: .success, at: Self.now()))
+    } else {
+      copyAgentReference(request, file: file)
+    }
+  }
 
   /// No agent pane took the question: the reference goes to the clipboard.
   func copyAgentReference(_ request: AgentRequest, file: URL) {
