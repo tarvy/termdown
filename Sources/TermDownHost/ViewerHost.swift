@@ -455,13 +455,22 @@ public final class ViewerHost {
     case .askAgent(let request):
       guard let file = interaction.file else { return }
       trace("ask lines \(request.startLine)-\(request.endLine)")
-      if editor?.ask(request, file: file, target: ide?.askTarget) == true {
+      let target = ide?.askTarget
+      // Nothing paired and no opener: look for any pane running an agent CLI instead of going to the clipboard.
+      if let editor, target == nil, editor.context.opener == nil, ide?.agentState().agents.isEmpty ?? true {
+        editor.askAnyAgent(request, file: file) { [weak self] command in
+          guard let self else { return }
+          if let command {
+            trace("ask scanned \(command)")
+            perform(interaction.show("Added to \(command)'s prompt", kind: .success, at: Self.now()))
+          } else {
+            copyAgentReference(request, file: file)
+          }
+        }
+      } else if editor?.ask(request, file: file, target: target) == true {
         perform(interaction.show("Added to the agent's prompt", kind: .success, at: Self.now()))
       } else {
-        let text = AgentPrompt.message(
-          file: file.path, startLine: request.startLine, endLine: request.endLine, quote: request.quote)
-        perform(.writeClipboard(text, markdown: false))
-        perform(interaction.show("No agent pane; copied the reference to the clipboard", kind: .info, at: Self.now()))
+        copyAgentReference(request, file: file)
       }
     case .reviewLaunched:
       launchReview()
@@ -473,6 +482,14 @@ public final class ViewerHost {
   }
 
   // MARK: Agents
+
+  /// No agent pane took the question: the reference goes to the clipboard.
+  func copyAgentReference(_ request: AgentRequest, file: URL) {
+    let text = AgentPrompt.message(
+      file: file.path, startLine: request.startLine, endLine: request.endLine, quote: request.quote)
+    perform(.writeClipboard(text, markdown: false))
+    perform(interaction.show("No agent pane; copied the reference to the clipboard", kind: .info, at: Self.now()))
+  }
 
   /// An agent connected, identified itself or left: route to a pane started from the picker, ask when
   /// `agent-pairing ask` needs a choice, and keep an open picker current.
