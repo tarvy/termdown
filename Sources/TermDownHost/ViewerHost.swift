@@ -1049,11 +1049,17 @@ public final class ViewerHost {
     if let mermaid = services.mermaid {
       diagram = mermaid.imageProvider(theme: context.theme, width: context.width, scale: context.scale)
     }
+    let retired = source.rasterizer
     source.rasterizer = Rasterizer(
       layout: layout, palette: palette,
       assets: RenderAssets(image: animatedImageProvider(), diagram: diagram),
       highlights: highlights)
+    // The old rasterizer usually holds the last reference to the previous page and its prepared document. Freeing
+    // that takes about a millisecond per few thousand lines, so it happens off the main queue while typing.
+    Self.retirement.async { withExtendedLifetime(retired) {} }
   }
+
+  nonisolated static let retirement = DispatchQueue(label: "termdown.retire", qos: .utility)
 
   func animatedImageProvider() -> @Sendable (String) -> CGImage? {
     let images = services.images
