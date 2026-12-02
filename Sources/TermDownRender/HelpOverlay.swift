@@ -47,6 +47,7 @@ public struct HelpOverlay {
       ("U", "Remove the last review mark"),
       ("x", "Remove the review marks in the selection"),
       ("s", "Send the marks and your edits to the agent as one pass; review ends, m starts the next"),
+      ("v", "Send the pass with a verdict: a approves, w approves with notes, c requests changes"),
       ("D", "Show what changed since the last pass sent, beside the preview"),
       ("r", "Refresh: reload the file and the theme"),
       ("Esc", "Close find, clear the selection or focus"),

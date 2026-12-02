@@ -194,6 +194,8 @@ Review turns a preview into a markup surface for a draft you are working on with
 
 **Sending.** `s` sends the marks, and anything you typed, as one pass and ends review. Each pass stands alone: the agent applies it and carries on with the conversation, so you can keep talking to it, or press `m` to mark the revision as the next pass. Pass numbers carry on for the same draft. TermDown pastes the pass into the agent's prompt and presses Enter, but only when that pane is at an idle, empty prompt. An agent that is still working with an empty prompt gets the pass queued, as Claude Code queues any message. A pass is refused only when the agent's pane shows a dialog or holds text you have started typing there (a link on screen, such as the `[Image #1]` Claude Code shows for a pasted screenshot, does not count): then nothing is written and the bar says `Agent is busy or has unsent text: finish there, then press s again`. Review stays on with your marks, and you press `s` again when the agent is ready. If the paste does not show in the prompt, or a dialog opens just as it arrives, Enter is not pressed and the bar says the pass was written but not submitted. Review never falls back to the clipboard.
 
+**Verdicts.** `v` sends the pass with your call on the draft as a whole. The bar asks `Send pass 2 with: a approve · w approve with notes · c request changes · s no verdict · Esc cancel`. The agent gets a `Verdict: changes requested.` line under the pass, and the edits file gets a `verdict` field. An approval with marks or typed edits goes out as approved with notes; one without them is a plain approval, which you can send with nothing marked. `s` on its own still sends a pass with no verdict, written exactly as before.
+
 **Changes since the last pass.** `D`, with review on or off, writes what changed in the draft since the last pass you sent, with the mark that asked for each change and the marks that got no change, and shows it in a pane to the right of the preview at 40% width. On a first pass it says `No earlier pass to compare against`. Press `D` again to refresh the pane in place; it closes, and its file is removed, when the preview quits or shows another file.
 
 **Marks you have not sent are kept.** They are saved as you make them. If the preview closes or restarts, they come back the next time review starts on that file. `m`, `q` and opening another file would drop them, so the bar asks `Discard 2 marks? y / n` first. Only one preview at a time can review a given file.
@@ -355,6 +357,7 @@ termdown config unset editor
 | x | Clear the marks inside the selection |
 | M | List the marks: Up and Down (or j and k), Enter, x, 1-9, n, Esc or M |
 | s | Send the marks to the agent as one pass and end review |
+| v | Send the pass with a verdict: a approve, w approve with notes, c request changes, s none |
 | D | Show what changed since the last pass sent, in a pane to the right |
 | r | Refresh: reload the file and re-read the theme |
 | ? | Show all keys and mouse actions |

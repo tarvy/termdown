@@ -161,8 +161,11 @@ public struct ViewerInteraction {
   public internal(set) var reviewPending = false
   /// The file `termdown review` is switching to; review is requested once it loads.
   var reviewAfterOpen: URL?
-  /// A pending discard question; it takes the next key.
+  /// A pending discard question or the send dialog; it takes the next key.
   public internal(set) var confirm: ReviewConfirm?
+  /// `termdown hook plan` opened this viewer on a plan: review is on from the start, a pass needs a verdict, and it goes
+  /// to the waiting hook rather than to an agent's pane.
+  public internal(set) var planReview = false
   /// The review hotkeys; the host replaces the bundled set with the installed skill's file.
   /// Who the draft is for, looked up once per file the first time review starts on it.
   var reviewClient: (file: URL, name: String?)?
