@@ -171,6 +171,7 @@ public final class HTMLViewerHost {
     for action in actions {
       switch action {
       case .observe(let size):
+        trace("observe \(size.columns)x\(size.rows) \(size.pixelWidth)x\(size.pixelHeight)")
         if paneNudge.observe(size) { nudgePane() }
         driver.observe(size)
       case .queryCellSize: services.output.write(TerminalSequences.queryCellSize)

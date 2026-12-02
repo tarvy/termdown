@@ -129,6 +129,9 @@ public enum PaneNudge {
   /// Asks Rex, off the main thread, to size the viewer's pane as its window would.
   public static func nudgeInBackground(context: EditorContext?, log: @escaping @Sendable (String) -> Void) {
     guard let context, let rexPath = context.rexPath, let session = context.session, let block = context.block else {
+      log(
+        "pane size: Rex left this pane at 80x24 but it cannot be asked: no "
+          + (context == nil ? "editor context" : context?.rexPath == nil ? "rex" : "Rex session or block"))
       return
     }
     DispatchQueue.global(qos: .utility).async {
