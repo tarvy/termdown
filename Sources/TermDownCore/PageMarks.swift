@@ -118,6 +118,12 @@ public enum PageAnchor {
   /// runs ignoring whitespace and hyphens at line ends, so rewrapped text is still found. Nil when the quote is
   /// nowhere in the document.
   public static func reanchor(_ mark: PageMark, in pages: [String]) -> PageMark? {
+    reanchor(mark, in: LooseIndex(pages))
+  }
+
+  /// `reanchor`, sharing the pages' whitespace-free text between marks.
+  public static func reanchor(_ mark: PageMark, in index: LooseIndex) -> PageMark? {
+    let pages = index.pages
     guard !mark.quote.isEmpty else { return nil }
     if pages.indices.contains(mark.page), let found = excerpt(pages[mark.page], range: mark.range),
       found.quote == mark.quote
@@ -128,9 +134,10 @@ public enum PageAnchor {
     }
     let loose = LooseText(mark.quote, joiningHyphens: true).units
     guard
-      let best = bestOccurrence(of: mark, in: pages, finding: { occurrences(of: mark.quote, in: $0) })
+      let best = bestOccurrence(of: mark, in: pages, finding: { occurrences(of: mark.quote, in: pages[$0]) })
         ?? (loose.isEmpty
-          ? nil : bestOccurrence(of: mark, in: pages, finding: { looseOccurrences(of: loose, in: $0) })),
+          ? nil
+          : bestOccurrence(of: mark, in: pages, finding: { looseOccurrences(of: loose, in: index.variants($0)) })),
       let found = excerpt(pages[best.page], range: best.range)
     else { return nil }
     var moved = mark
@@ -145,12 +152,12 @@ public enum PageAnchor {
   }
 
   static func bestOccurrence(
-    of mark: PageMark, in pages: [String], finding: (String) -> [Range<Int>]
+    of mark: PageMark, in pages: [String], finding: (Int) -> [Range<Int>]
   ) -> (page: Int, range: Range<Int>)? {
     var best: (page: Int, range: Range<Int>, score: Int, distance: Int)?
     let order = pages.indices.sorted { abs($0 - mark.page) < abs($1 - mark.page) }
     for page in order {
-      for range in finding(pages[page]) {
+      for range in finding(page) {
         let score = contextScore(mark, at: range, in: pages[page])
         let distance = abs(page - mark.page) * 1_000_000 + abs(range.lowerBound - mark.start)
         if best.map({ score > $0.score || (score == $0.score && distance < $0.distance) }) ?? true {
@@ -200,16 +207,36 @@ public enum PageAnchor {
     }
   }
 
-  /// Every place `quote` (already loose) appears in `text` once whitespace is ignored, with and without hyphens at
-  /// line ends, as UTF-16 ranges of `text`.
-  static func looseOccurrences(of quote: [UInt16], in text: String) -> [Range<Int>] {
+  /// A document's page texts, with each page's `LooseText` (with and without line-end hyphens joined) built the
+  /// first time a mark needs it and shared by every mark after.
+  public final class LooseIndex {
+    public let pages: [String]
+    private var cache: [Int: [LooseText]] = [:]
+    /// How many `LooseText`s were built (tests).
+    public private(set) var built = 0
+
+    public init(_ pages: [String]) {
+      self.pages = pages
+    }
+
+    func variants(_ page: Int) -> [LooseText] {
+      if let known = cache[page] { return known }
+      let made = [true, false].map { LooseText(pages[page], joiningHyphens: $0) }
+      built += made.count
+      cache[page] = made
+      return made
+    }
+  }
+
+  /// Every place `quote` (already loose) appears in a page once whitespace is ignored, with and without hyphens at
+  /// line ends, as UTF-16 ranges of the page's text.
+  static func looseOccurrences(of quote: [UInt16], in variants: [LooseText]) -> [Range<Int>] {
     var found: [Range<Int>] = []
-    for joining in [true, false] {
-      let page = LooseText(text, joiningHyphens: joining)
+    for page in variants {
       guard quote.count <= page.units.count else { continue }
       var start = 0
       while start + quote.count <= page.units.count {
-        if page.units[start] == quote[0], Array(page.units[start..<(start + quote.count)]) == quote {
+        if page.units[start] == quote[0], page.units[start..<(start + quote.count)].elementsEqual(quote) {
           let range = page.offsets[start]..<(page.offsets[start + quote.count - 1] + 1)
           if !found.contains(where: { $0.overlaps(range) }) { found.append(range) }
           start += quote.count
@@ -315,8 +342,14 @@ public struct PageMarks: Equatable, Sendable {
   /// its last place, and looked for again next time. Returns the unmatched marks.
   @discardableResult
   public mutating func reanchor(in pages: [String]) -> [PageMark] {
+    reanchor(in: PageAnchor.LooseIndex(pages))
+  }
+
+  /// `reanchor(in:)` over pages whose whitespace-free text is built once for all the marks.
+  @discardableResult
+  public mutating func reanchor(in index: PageAnchor.LooseIndex) -> [PageMark] {
     marks = marks.map { mark in
-      if let moved = PageAnchor.reanchor(mark, in: pages) { return moved }
+      if let moved = PageAnchor.reanchor(mark, in: index) { return moved }
       var kept = mark
       kept.unmatched = true
       return kept
