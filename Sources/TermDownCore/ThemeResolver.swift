@@ -3,6 +3,16 @@ import Foundation
 
 public protocol PreferenceReading {
   func value(forKey key: String, domain: String) -> Any?
+  /// Several values of one domain, read together. Keys without a value are left out.
+  func values(forKeys keys: [String], domain: String) -> [String: Any]
+}
+
+extension PreferenceReading {
+  public func values(forKeys keys: [String], domain: String) -> [String: Any] {
+    var values: [String: Any] = [:]
+    for key in keys { values[key] = value(forKey: key, domain: domain) }
+    return values
+  }
 }
 
 public struct RunningApplication: Equatable, Sendable {
@@ -27,6 +37,14 @@ public struct SystemPreferenceReader: PreferenceReading {
   public func value(forKey key: String, domain: String) -> Any? {
     CFPreferencesAppSynchronize(domain as CFString)
     return CFPreferencesCopyAppValue(key as CFString, domain as CFString)
+  }
+
+  /// Asks cfprefsd for the domain's current values once, then reads each key.
+  public func values(forKeys keys: [String], domain: String) -> [String: Any] {
+    CFPreferencesAppSynchronize(domain as CFString)
+    var values: [String: Any] = [:]
+    for key in keys { values[key] = CFPreferencesCopyAppValue(key as CFString, domain as CFString) }
+    return values
   }
 }
 
@@ -102,7 +120,9 @@ public struct RexTheme: Equatable, Sendable {
       let list = palette["ansi"] as? [Any], list.count >= TerminalColorSet.paletteSize
     else { return nil }
     let overrides = palette["paletteOverrides"] as? [String: Any] ?? [:]
-    let ansi = (0..<TerminalColorSet.paletteSize).compactMap { parseStoredColor(overrides[String($0)] ?? list[$0]) }
+    let ansi = (0..<TerminalColorSet.paletteSize).compactMap {
+      parseStoredColor(overrides[String($0)]) ?? parseStoredColor(list[$0])
+    }
     guard ansi.count == TerminalColorSet.paletteSize else { return nil }
     self.id = id
     self.appearance =
@@ -171,6 +191,8 @@ public struct ResolvedTheme: Equatable, Sendable {
   public enum Source: Equatable, Sendable {
     case rexTheme(String)
     case rexPaletteMatch(String)
+    /// The first theme with the appearance Rex is set to, when the setting names no theme that can be found.
+    case rexAppearanceDefault(String)
     case rexPalette
     case terminalQuery
   }
@@ -239,17 +261,11 @@ public struct ThemeResolver {
     }
     guard paneDisplay() == .local else { return ResolvedTheme(colors: inBand, source: .terminalQuery) }
     let deadline = Date().addingTimeInterval(budget)
-    let themes = availableThemes(deadline: deadline)
-    let preferred = preferredColorScheme()
-    let preferredID = preference(Self.themeIDKey(preferred)) as? String
-    let scheme: ColorScheme
-    let themeID: String?
-    if themes.contains(where: { $0.id == preferredID }) {
-      (scheme, themeID) = (preferred, preferredID)
-    } else {
-      scheme = colorScheme(inBand: inBand)
-      themeID = preference(Self.themeIDKey(scheme)) as? String
-    }
+    let custom = customThemes()
+    let builtIn = builtInThemes(deadline: deadline)
+    let themes = custom + builtIn
+    let scheme = preferredColorScheme()
+    let themeID = preference(Self.themeIDKey(scheme)) as? String
 
     if let theme = themes.first(where: { $0.id == themeID }) {
       var resolved = ResolvedTheme(
@@ -266,14 +282,17 @@ public struct ThemeResolver {
       return resolved
     }
 
+    // The pane's light or dark answer is Rex's default until an app shows the pane, so it never picks the theme here.
     let paneBlock = sourceBlock ?? shellBlock(session: session, deadline: deadline)
-    guard let pane = paneBlock.flatMap({ apiPalette(session: session, block: $0, deadline: deadline) }) else {
-      return ResolvedTheme(colors: inBand, source: .terminalQuery)
-    }
-    let candidates = themes.filter { matches($0.ansi, pane) }
-    if let theme = candidates.first(where: { $0.appearance == scheme }) ?? candidates.first {
+    let pane = paneBlock.flatMap { apiPalette(session: session, block: $0, deadline: deadline) }
+    let sameAppearance = { (theme: RexTheme) in theme.appearance == nil || theme.appearance == scheme }
+    if let pane, let theme = themes.first(where: { sameAppearance($0) && matches($0.ansi, pane) }) {
       return ResolvedTheme(colors: colors(theme, scheme), source: .rexPaletteMatch(theme.id))
     }
+    if let theme = (builtIn + custom).first(where: { $0.appearance == scheme }) {
+      return ResolvedTheme(colors: colors(theme, scheme), source: .rexAppearanceDefault(theme.id))
+    }
+    guard let pane else { return ResolvedTheme(colors: inBand, source: .terminalQuery) }
     var colors = inBand
     colors.palette = pane
     return ResolvedTheme(colors: colors, source: .rexPalette)
@@ -294,10 +313,6 @@ public struct ThemeResolver {
     scheme == .dark ? "Workspace.darkThemeID" : "Workspace.lightThemeID"
   }
 
-  func colorScheme(inBand: TerminalColorSet) -> ColorScheme {
-    inBand.colorScheme ?? preferredColorScheme()
-  }
-
   /// Light or dark as Rex's settings say: its own appearance setting, else the system's.
   func preferredColorScheme() -> ColorScheme {
     switch preference("Workspace.appearance") as? String {
@@ -309,12 +324,15 @@ public struct ThemeResolver {
     }
   }
 
-  func availableThemes(deadline: Date) -> [RexTheme] {
-    let custom = parseRexThemes(preference("Workspace.customThemes"))
+  func customThemes() -> [RexTheme] {
+    parseRexThemes(preference("Workspace.customThemes"))
+  }
+
+  func builtInThemes(deadline: Date) -> [RexTheme] {
     guard let app = rexApplicationURL(deadline: deadline),
       let data = files.contents(of: app.appendingPathComponent(Self.themesPath))
-    else { return custom }
-    return custom + parseRexThemes(data)
+    else { return [] }
+    return parseRexThemes(data)
   }
 
   func rexApplicationURL(deadline: Date) -> URL? {

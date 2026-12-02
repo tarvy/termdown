@@ -155,9 +155,7 @@ public final class PreferencePoller: @unchecked Sendable {
   }
 
   static func snapshot(_ preferences: PreferenceReading, domain: String, keys: [String]) -> NSDictionary {
-    var values: [String: Any] = [:]
-    for key in keys { values[key] = preferences.value(forKey: key, domain: domain) }
-    return values as NSDictionary
+    preferences.values(forKeys: keys, domain: domain) as NSDictionary
   }
 }
 
