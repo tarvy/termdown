@@ -28,13 +28,17 @@ let package = Package(
       name: "TermDownInteraction",
       dependencies: ["TermDownCore", "TermDownDocument", "TermDownLayout", "TermDownRender", "TermDownSystem"]),
     .target(
+      name: "TermDownPDF",
+      dependencies: ["TermDownCore", "TermDownInteraction", "TermDownRender"]),
+    .target(
       name: "TermDownMermaid",
       dependencies: ["TermDownCore"],
       resources: [.copy("Resources/mermaid")]),
     .target(
       name: "TermDownHost",
       dependencies: [
-        "TermDownCore", "TermDownDisplay", "TermDownInteraction", "TermDownLayout", "TermDownMermaid", "TermDownRender",
+        "TermDownCore", "TermDownDisplay", "TermDownInteraction", "TermDownLayout", "TermDownMermaid", "TermDownPDF",
+        "TermDownRender",
       ]),
     .executableTarget(
       name: "termdown",
@@ -68,6 +72,9 @@ let package = Package(
     .testTarget(
       name: "TermDownInteractionTests",
       dependencies: ["TermDownInteraction", "TermDownLayout", "TermDownRender", "TermDownCore", "TermDownDocument"]),
+    .testTarget(
+      name: "TermDownPDFTests",
+      dependencies: ["TermDownPDF", "TermDownInteraction", "TermDownRender", "TermDownCore"]),
     .testTarget(
       name: "TermDownMermaidTests",
       dependencies: ["TermDownMermaid", "TermDownCore"],
