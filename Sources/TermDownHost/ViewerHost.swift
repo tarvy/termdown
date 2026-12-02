@@ -107,6 +107,8 @@ public final class ViewerHost {
   var inRelayout = false
   var synchronousLayout = false
   var watcher: FileWatcher?
+  /// The file last asked to be watched, even when the host does not watch files (tests).
+  private(set) var watchedFile: URL?
   var tickTimer: DispatchSourceTimer?
   var player = AnimationPlayer()
   let animationFrames = AnimationFrames()
@@ -707,6 +709,7 @@ public final class ViewerHost {
   func watch(_ url: URL) {
     watcher?.stop()
     watcher = nil
+    watchedFile = url
     guard services.watchesFiles else { return }
     watcher = FileWatcher(
       url: url, onChange: { [unowned self] in fileChanged() },
@@ -813,6 +816,19 @@ public final class ViewerHost {
 
   public func receiveEditor(_ message: EditorMessage) {
     guard let editor else { return }
+    if document != nil {
+      // The editor's file is the Markdown underneath, not the PDF shown: edits wait until the PDF is left.
+      switch message {
+      case .edit:
+        showStatus(Self.pdfEditRefusal, kind: .info)
+        return settle()
+      case .cursor, .buffer, .clean:
+        trace("editor message held while a document is shown \(message)")
+        return
+      case .follow, .unlinked, .exit:
+        break
+      }
+    }
     if case .edit(let mode, let line) = message {
       editor.edit(EditRequest(mode: mode, line: line), fromSocket: true)
       return
@@ -980,13 +996,14 @@ public final class ViewerHost {
 
   public func endHandoff(block: String?) {
     handoffActive = false
-    if let file = interaction.file { watch(file) }
+    if let file = document?.file ?? interaction.file { watch(file) }
     let linked = block.map { editor?.isLinked(to: $0) == true } ?? false
     if let block { editor?.blockEnded(block) }
     if !linked {
       perform(interaction.clearEditorCursor())
       leaveLiveBuffer()
-      reloadFile()
+      // A document shown meanwhile reloads when its own file changes; the Markdown is read again on going back.
+      if document == nil { reloadFile() }
     }
     requestTheme(.reload)
     settle()
