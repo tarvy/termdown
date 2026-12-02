@@ -147,11 +147,22 @@ extension ViewerInteraction {
   }
 
   /// Marks kept from an earlier viewer run, already moved onto the text now shown. Only a review with no marks of its
-  /// own takes them.
-  public mutating func restoreMarks(_ marks: ReviewMarks, at now: UInt64) -> [InteractionEffect] {
-    guard review.isOn, review.marks.isEmpty, !marks.isEmpty else { return [] }
+  /// own takes them. `unmatched` counts the saved marks whose text could not be found in the draft any more.
+  public mutating func restoreMarks(_ marks: ReviewMarks, unmatched: Int = 0, at now: UInt64) -> [InteractionEffect] {
+    guard review.isOn, review.marks.isEmpty else { return [] }
+    let lost = unmatched == 1 ? "1 no longer matches the text" : "\(unmatched) no longer match the text"
+    guard !marks.isEmpty else {
+      guard unmatched > 0 else { return [] }
+      let text =
+        unmatched == 1
+        ? "1 mark from your last review no longer matches the text"
+        : "\(unmatched) marks from your last review no longer match the text"
+      return show(text, kind: .error, at: now)
+    }
     review.marks = marks
-    return markRedraws(marks.marks.map(\.range)) + show("Restored \(marksCount) from your last review", kind: .info, at: now)
+    let restored = "Restored \(marksCount) from your last review"
+    return markRedraws(marks.marks.map(\.range))
+      + show(unmatched > 0 ? "\(restored), \(lost)" : restored, kind: unmatched > 0 ? .error : .info, at: now)
   }
 
   /// Turns review off without a "Review off" message and shows `message` instead: the host could not take the review

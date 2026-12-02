@@ -112,13 +112,17 @@ extension ViewerInteraction {
     return show(reason, kind: .error, at: now) + [.redrawStatusBar]
   }
 
-  /// The file's text replaces the edited text (after Cmd-R in a conflict).
-  public mutating func takeDiskVersion(_ text: String) -> [InteractionEffect] {
+  /// The file's text replaces the edited text (after Cmd-R in a conflict). Someone else wrote it, so marks must still
+  /// cover their own text in it.
+  public mutating func takeDiskVersion(_ text: String, at now: UInt64 = 0) -> [InteractionEffect] {
     guard var session = edit else { return [] }
     session.reload(text)
     edit = session
     editConflict = false
-    return editLayout(force: true) + [.redrawStatusBar]
+    sourceFromDisk = true
+    let effects = editLayout(force: true)
+    sourceFromDisk = false
+    return effects + [.redrawStatusBar] + unmatchedMarksNotice(at: now)
   }
 
   /// Why the shown file cannot be edited in place (not UTF-8, unreadable), or nil.
