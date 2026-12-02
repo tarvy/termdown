@@ -7,7 +7,8 @@ public func validateOpenMessage(_ line: String, fileExists: (String) -> Bool) ->
   let path = line.trimmingCharacters(in: .newlines)
   guard path.utf8.count < maxOpenMessageBytes, path.hasPrefix("/"),
     !path.unicodeScalars.contains("\u{0}"),
-    ["md", "markdown"].contains((path as NSString).pathExtension.lowercased()),
+    ["md", "markdown"].contains((path as NSString).pathExtension.lowercased())
+      || DocumentKind(url: URL(fileURLWithPath: path))?.isPaged == true,
     fileExists(path)
   else { return nil }
   return URL(fileURLWithPath: path)

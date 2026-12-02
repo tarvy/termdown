@@ -173,6 +173,22 @@ final class DocumentHostTests: XCTestCase {
     XCTAssertEqual(session.status.message?.text, "Pass 1 sent to claude")
   }
 
+  func testReviewOfAPDFFromTheCommandLineStartsReview() throws {
+    let fixture = try HostFixture(Self.markdown)
+    let host = fixture.host
+    let file = pdf(in: fixture.directory)
+    let ide = IDEBridge(workspaceFolders: [], file: fixture.file)
+    ide.standIns = [ConnectedAgent(id: 1, block: "block:claude", title: "claude")]
+    host.ide = ide
+    host.review(file)
+    let session = try pdfSession(host)
+    XCTAssertTrue(session.reviewIsOn)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: ReviewStore(draft: file).lockFile.path))
+    host.open(file)
+    XCTAssertTrue(host.document === session, "opening the same PDF again reloads it in place")
+    XCTAssertTrue(session.reviewIsOn)
+  }
+
   func testMarksSavedByAnEarlierViewerComeBackWhenReviewStarts() throws {
     let fixture = try HostFixture(Self.markdown)
     let host = fixture.host
