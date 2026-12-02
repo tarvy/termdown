@@ -27,10 +27,10 @@ final class QuoteMarksTests: XCTestCase {
   // MARK: Document kind
 
   func testDocumentKindComesFromTheExtension() {
-    XCTAssertEqual(DocumentKind.of(URL(fileURLWithPath: "/a/report.html")), .html)
-    XCTAssertEqual(DocumentKind.of(URL(fileURLWithPath: "/a/DECK.HTM")), .html)
-    XCTAssertEqual(DocumentKind.of(URL(fileURLWithPath: "/a/notes.md")), .markdown)
-    XCTAssertEqual(DocumentKind.of(URL(fileURLWithPath: "/a/README")), .markdown)
+    XCTAssertEqual(DocumentKind(url: URL(fileURLWithPath: "/a/report.html")), .html)
+    XCTAssertEqual(DocumentKind(url: URL(fileURLWithPath: "/a/DECK.HTM")), .html)
+    XCTAssertEqual(DocumentKind(url: URL(fileURLWithPath: "/a/notes.md")), .markdown)
+    XCTAssertEqual(DocumentKind(url: URL(fileURLWithPath: "/a/README")), .markdown)
   }
 
   // MARK: Marks

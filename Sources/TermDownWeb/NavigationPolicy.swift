@@ -31,7 +31,7 @@ public enum NavigationPolicy {
       if let current, current.isFileURL, current.standardizedFileURL.path == url.standardizedFileURL.path {
         return .allow
       }
-      if DocumentKind.of(url) == .html {
+      if DocumentKind(url: url) == .html {
         return canLeave ? .allow : (userInitiated ? .refuse(leaveReviewMessage) : .cancel)
       }
       guard userInitiated else { return .cancel }
