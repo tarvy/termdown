@@ -159,10 +159,18 @@ enum Terminal {
 
   static func themeResolver() -> ThemeResolver {
     let config = try? ConfigStore.load(currentPaths())
-    return ThemeResolver(
+    var resolver = ThemeResolver(
       runner: ProcessRunner(), preferences: SystemPreferenceReader(), files: SystemThemeFileAccess(),
       rexPath: config?.rexPath ?? locateExecutable("rex"), environment: ProcessInfo.processInfo.environment)
+    resolver.paneDisplay = { paneDisplay.display() }
+    return resolver
   }
+
+  /// Which Rex app shows this pane, asked of `rex` once per process.
+  static let paneDisplay = RexPaneDisplayProbe(
+    runner: ProcessRunner(),
+    rexPath: (try? ConfigStore.load(currentPaths()))?.rexPath ?? locateExecutable("rex"),
+    environment: ProcessInfo.processInfo.environment)
 
   static func resolveTheme(
     themeSourceBlock: String?, includeColorSchemeQuery: Bool = true, timeoutMilliseconds: Int = 200

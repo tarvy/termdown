@@ -115,105 +115,49 @@ public struct ThemeWatchState: Equatable, Sendable {
   }
 }
 
-@MainActor
-public final class FileChangeWatcher {
-  public static let debounce: TimeInterval = 0.15
+/// Reads a few preferences from cfprefsd on a timer and reports when any of them changes. An app's change reaches
+/// cfprefsd at once but its plist on disk only seconds later, so this follows Rex faster than watching the file.
+public final class PreferencePoller: @unchecked Sendable {
+  public static let interval: TimeInterval = 0.25
 
-  struct Stamp: Equatable {
-    var inode: UInt64
-    var modified: timespec
-    var size: Int64
+  private let preferences: PreferenceReading
+  private let domain: String
+  private let keys: [String]
+  private let onChange: @Sendable () -> Void
+  private let queue = DispatchQueue(label: "termdown.preference-poll", qos: .utility)
+  private let timer: DispatchSourceTimer
+  private var last: NSDictionary
 
-    init?(_ path: String) {
-      var info = stat()
-      guard stat(path, &info) == 0 else { return nil }
-      inode = info.st_ino
-      modified = info.st_mtimespec
-      size = info.st_size
-    }
-
-    static func == (lhs: Stamp, rhs: Stamp) -> Bool {
-      lhs.inode == rhs.inode && lhs.size == rhs.size && lhs.modified.tv_sec == rhs.modified.tv_sec
-        && lhs.modified.tv_nsec == rhs.modified.tv_nsec
-    }
-  }
-
-  private let file: URL
-  private let onChange: () -> Void
-  private var fileSource: DispatchSourceFileSystemObject?
-  private var directorySource: DispatchSourceFileSystemObject?
-  private var watchedInode: UInt64?
-  private var lastStamp: Stamp?
-  private var pending = false
-  private var stopped = false
-
-  public init(file: URL, onChange: @escaping () -> Void) {
-    self.file = file
+  public init(
+    preferences: PreferenceReading, domain: String, keys: [String], interval: TimeInterval = PreferencePoller.interval,
+    onChange: @escaping @Sendable () -> Void
+  ) {
+    self.preferences = preferences
+    self.domain = domain
+    self.keys = keys
     self.onChange = onChange
-    lastStamp = Stamp(file.path)
-    armDirectory()
-    armFile()
+    last = Self.snapshot(preferences, domain: domain, keys: keys)
+    timer = DispatchSource.makeTimerSource(queue: queue)
+    timer.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(50))
+    timer.setEventHandler { [weak self] in self?.poll() }
+    timer.resume()
   }
 
-  public func stop() {
-    stopped = true
-    fileSource?.cancel()
-    directorySource?.cancel()
-    fileSource = nil
-    directorySource = nil
+  deinit { timer.cancel() }
+
+  public func stop() { timer.cancel() }
+
+  private func poll() {
+    let now = Self.snapshot(preferences, domain: domain, keys: keys)
+    guard now != last else { return }
+    last = now
+    onChange()
   }
 
-  private func armDirectory() {
-    let descriptor = open(file.deletingLastPathComponent().path, O_EVTONLY)
-    guard descriptor >= 0 else { return }
-    let source = DispatchSource.makeFileSystemObjectSource(
-      fileDescriptor: descriptor, eventMask: [.write, .rename, .delete], queue: .main)
-    source.setEventHandler { [weak self] in
-      MainActor.assumeIsolated { self?.inspect() }
-    }
-    source.setCancelHandler { close(descriptor) }
-    directorySource = source
-    source.resume()
-  }
-
-  private func armFile() {
-    fileSource?.cancel()
-    fileSource = nil
-    watchedInode = nil
-    let descriptor = open(file.path, O_EVTONLY)
-    guard descriptor >= 0 else { return }
-    var info = stat()
-    if fstat(descriptor, &info) == 0 { watchedInode = info.st_ino }
-    let source = DispatchSource.makeFileSystemObjectSource(
-      fileDescriptor: descriptor, eventMask: [.write, .extend, .attrib, .rename, .delete], queue: .main)
-    source.setEventHandler { [weak self] in
-      MainActor.assumeIsolated { self?.inspect() }
-    }
-    source.setCancelHandler { close(descriptor) }
-    fileSource = source
-    source.resume()
-  }
-
-  private func inspect() {
-    guard !stopped else { return }
-    let stamp = Stamp(file.path)
-    if stamp?.inode != watchedInode { armFile() }
-    guard stamp != lastStamp else { return }
-    lastStamp = stamp
-    guard stamp != nil else { return }
-    changed()
-  }
-
-  private func changed() {
-    guard !pending else { return }
-    pending = true
-    DispatchQueue.main.asyncAfter(deadline: .now() + Self.debounce) { [weak self] in
-      MainActor.assumeIsolated {
-        guard let self else { return }
-        self.pending = false
-        if !self.stopped { self.onChange() }
-      }
-    }
+  static func snapshot(_ preferences: PreferenceReading, domain: String, keys: [String]) -> NSDictionary {
+    var values: [String: Any] = [:]
+    for key in keys { values[key] = preferences.value(forKey: key, domain: domain) }
+    return values as NSDictionary
   }
 }
 
@@ -224,21 +168,22 @@ public final class ThemeWatchService {
   public var onLocalChange: () -> Void = {}
   public private(set) var state: ThemeWatchState
   let lock: LeaderLock
-  let preferencesFile: URL
+  let preferences: PreferenceReading
+  let preferencePollInterval: TimeInterval
   let viewersDirectory: URL
   let ownSocket: URL?
   let isRexRunning: () -> Bool
   let workspaceCenter: NotificationCenter
   let appearanceCenter: NotificationCenter
   let isRexApplication: @Sendable (NSRunningApplication?) -> Bool
-  private var preferences: FileChangeWatcher?
+  private var poller: PreferencePoller?
   private var observers: [(NotificationCenter, NSObjectProtocol)] = []
   private let broadcastQueue = DispatchQueue(label: "termdown.theme-broadcast", qos: .utility)
 
   public init(
     paths: SupportPaths, ownSocket: URL?,
-    preferencesFile: URL = FileManager.default.homeDirectoryForCurrentUser.appendingPathComponent(
-      "Library/Preferences/com.superlogical.rex.plist"),
+    preferences: PreferenceReading = SystemPreferenceReader(),
+    preferencePollInterval: TimeInterval = PreferencePoller.interval,
     isRexRunning: @escaping () -> Bool = ThemeWatchService.rexIsRunning,
     workspaceCenter: NotificationCenter = NSWorkspace.shared.notificationCenter,
     appearanceCenter: NotificationCenter = DistributedNotificationCenter.default(),
@@ -250,7 +195,8 @@ public final class ThemeWatchService {
     self.appearanceCenter = appearanceCenter
     self.isRexApplication = isRexApplication
     lock = LeaderLock(url: paths.root.appendingPathComponent("theme-watch.lock"))
-    self.preferencesFile = preferencesFile
+    self.preferences = preferences
+    self.preferencePollInterval = preferencePollInterval
     viewersDirectory = paths.viewersDirectory
     self.ownSocket = ownSocket
     self.isRexRunning = isRexRunning
@@ -276,8 +222,8 @@ public final class ThemeWatchService {
   }
 
   public func stop() {
-    preferences?.stop()
-    preferences = nil
+    poller?.stop()
+    poller = nil
     for (center, observer) in observers { center.removeObserver(observer) }
     observers = []
     lock.release()
@@ -316,9 +262,16 @@ public final class ThemeWatchService {
   }
 
   private func startWatching() {
-    preferences = FileChangeWatcher(file: preferencesFile) { [weak self] in
-      guard let self else { return }
-      perform(state.themeSourceChanged())
+    poller = PreferencePoller(
+      preferences: preferences, domain: ThemeResolver.preferencesDomain, keys: ThemeResolver.themePreferenceKeys,
+      interval: preferencePollInterval
+    ) { [weak self] in
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          guard let self else { return }
+          self.perform(self.state.themeSourceChanged())
+        }
+      }
     }
     let center = appearanceCenter
     let observer = center.addObserver(forName: Self.appearanceNotification, object: nil, queue: .main) {
@@ -332,8 +285,8 @@ public final class ThemeWatchService {
   }
 
   private func stopWatching() {
-    preferences?.stop()
-    preferences = nil
+    poller?.stop()
+    poller = nil
     let appearance = appearanceCenter
     for (center, observer) in observers where center === appearance { center.removeObserver(observer) }
     observers.removeAll { $0.0 === appearance }

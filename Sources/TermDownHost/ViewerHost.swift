@@ -95,6 +95,9 @@ public final class ViewerHost {
   var themeScheduler = ThemeRefreshScheduler()
   var themeReplies: TerminalColorReplyReader?
   var themeQueryID = 0
+  /// Asks the terminal for its colors again on a timer, for a Rex pane another machine's app shows.
+  var themePollTimer: DispatchSourceTimer?
+  var lastThemeQueryTimedOut = false
   var mermaidTheme: MermaidTheme
   var highlighted: PreparedDocument?
   var highlightAttempts: [BlockID: Int] = [:]
@@ -270,6 +273,8 @@ public final class ViewerHost {
     tickTimer = nil
     animationTimer?.cancel()
     animationTimer = nil
+    themePollTimer?.cancel()
+    themePollTimer = nil
     worker.stop()
     services.mermaid?.shutDown()
     transport.shutdown()
@@ -1301,8 +1306,25 @@ public final class ViewerHost {
     }
   }
 
+  /// Asks the terminal for its colors every `interval` and re-themes when they change. For a Rex pane another machine's
+  /// Rex app shows: the terminal answers with Rex's defaults until that app claims the pane, then with the app's theme,
+  /// and again whenever the theme is switched there. A timeout is logged once until the terminal answers again.
+  public func followTerminalTheme(every interval: TimeInterval) {
+    themePollTimer?.cancel()
+    let timer = DispatchSource.makeTimerSource(queue: .main)
+    timer.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(100))
+    timer.setEventHandler { [weak self] in
+      MainActor.assumeIsolated { self?.requestTheme(.reload) }
+    }
+    timer.resume()
+    themePollTimer = timer
+  }
+
   func themeResolved(_ resolved: ResolvedTheme, queryTimedOut: Bool) {
-    if queryTimedOut { services.log("theme: the terminal did not answer the color query in time") }
+    if queryTimedOut, themePollTimer == nil || !lastThemeQueryTimedOut {
+      services.log("theme: the terminal did not answer the color query in time")
+    }
+    lastThemeQueryTimedOut = queryTimedOut
     applyTheme(resolved)
     themeScheduler.finish(now: Self.seconds(), queryTimedOut: queryTimedOut)
     scheduleThemeQuery()
