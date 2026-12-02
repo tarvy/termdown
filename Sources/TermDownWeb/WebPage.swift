@@ -1,0 +1,388 @@
+import AppKit
+import TermDownCore
+import WebKit
+
+/// Where the page is scrolled, from the element keys and the wheel scroll: the window, or the inner element a page
+/// that does not scroll as a whole scrolls instead. Sizes are CSS pixels.
+public struct PageMetrics: Equatable, Sendable {
+  public var x: CGFloat
+  public var y: CGFloat
+  public var height: CGFloat
+  public var viewport: CGFloat
+  /// The window's own scroll, which a reload restores.
+  public var windowX: CGFloat
+  public var windowY: CGFloat
+
+  public init(
+    x: CGFloat = 0, y: CGFloat = 0, height: CGFloat = 0, viewport: CGFloat = 0, windowX: CGFloat = 0,
+    windowY: CGFloat = 0
+  ) {
+    self.x = x
+    self.y = y
+    self.height = height
+    self.viewport = viewport
+    self.windowX = windowX
+    self.windowY = windowY
+  }
+
+  public init?(_ value: Any?) {
+    guard let body = value as? [String: Any] else { return nil }
+    func number(_ key: String) -> CGFloat { CGFloat((body[key] as? NSNumber)?.doubleValue ?? 0) }
+    self.init(
+      x: number("x"), y: number("y"), height: number("height"), viewport: number("viewport"),
+      windowX: number("windowX"), windowY: number("windowY"))
+  }
+}
+
+/// A key the page may want for itself (a slide deck's arrows), as a DOM key event describes it.
+public struct PageKey: Equatable, Sendable {
+  public var key: String
+  public var code: String
+  public var keyCode: Int
+  public var shift: Bool
+
+  public init(key: String, code: String, keyCode: Int, shift: Bool = false) {
+    self.key = key
+    self.code = code
+    self.keyCode = keyCode
+    self.shift = shift
+  }
+
+  public static let left = PageKey(key: "ArrowLeft", code: "ArrowLeft", keyCode: 37)
+  public static let right = PageKey(key: "ArrowRight", code: "ArrowRight", keyCode: 39)
+  public static let up = PageKey(key: "ArrowUp", code: "ArrowUp", keyCode: 38)
+  public static let down = PageKey(key: "ArrowDown", code: "ArrowDown", keyCode: 40)
+  public static let pageUp = PageKey(key: "PageUp", code: "PageUp", keyCode: 33)
+  public static let pageDown = PageKey(key: "PageDown", code: "PageDown", keyCode: 34)
+  public static let home = PageKey(key: "Home", code: "Home", keyCode: 36)
+  public static let end = PageKey(key: "End", code: "End", keyCode: 35)
+  public static let space = PageKey(key: " ", code: "Space", keyCode: 32)
+  public static let enter = PageKey(key: "Enter", code: "Enter", keyCode: 13)
+}
+
+/// The anchoring of review marks in the page as it is now.
+public struct MarksResult: Equatable, Sendable {
+  /// The marks whose quoted text is no longer on the page.
+  public var unmatched: [Int]
+  /// Whether this WebKit can draw marks (the CSS Custom Highlight API).
+  public var drawn: Bool
+
+  public init(unmatched: [Int], drawn: Bool) {
+    self.unmatched = unmatched
+    self.drawn = drawn
+  }
+}
+
+/// One local HTML page in an offscreen web view: loading and reloading it, the reviewer's pointer and keys, review
+/// marks, and where it may navigate. Frames come from its `surface`.
+@MainActor
+public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
+  public static let clickGrace: TimeInterval = 1
+
+  public let webView: WKWebView
+  public let surface: WebSurface
+  public private(set) var file: URL?
+  public private(set) var metrics = PageMetrics()
+  public private(set) var isLoaded = false
+
+  public var onSelection: (QuoteSelector?, String) -> Void = { _, _ in }
+  public var onMetrics: (PageMetrics) -> Void = { _ in }
+  public var onLoaded: (URL?) -> Void = { _ in }
+  public var onFailed: (String) -> Void = { _ in }
+  public var onNavigation: (NavigationDecision, URL?) -> Void = { _, _ in }
+  public var canLeave: () -> Bool = { true }
+
+  let world = WKContentWorld.world(name: PageScript.world)
+  private var lastClick = Date.distantPast
+  private var restoreScroll: CGPoint?
+
+  public init(geometry: PageGeometry, dark: Bool) {
+    let configuration = WKWebViewConfiguration()
+    configuration.websiteDataStore = .nonPersistent()
+    configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+    let world = WKContentWorld.world(name: PageScript.world)
+    configuration.userContentController.addUserScript(
+      WKUserScript(source: PageScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world))
+    let proxy = MessageProxy()
+    configuration.userContentController.add(proxy, contentWorld: world, name: PageScript.handler)
+    webView = WKWebView(frame: NSRect(origin: .zero, size: geometry.pointSize), configuration: configuration)
+    webView.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+    surface = WebSurface(webView: webView, geometry: geometry)
+    super.init()
+    proxy.page = self
+    webView.navigationDelegate = self
+    webView.uiDelegate = self
+  }
+
+  public func setDark(_ dark: Bool) {
+    webView.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
+  }
+
+  /// Loads a local file, with read access to the folder it is in.
+  public func load(_ url: URL) {
+    file = url
+    isLoaded = false
+    webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+    surface.busy()
+  }
+
+  /// Loads the page shown again from disk, then puts the window back where it was scrolled.
+  public func reload() {
+    restoreScroll = CGPoint(x: metrics.windowX, y: metrics.windowY)
+    isLoaded = false
+    if webView.url?.isFileURL == true {
+      webView.reloadFromOrigin()
+    } else if let file {
+      webView.loadFileURL(file, allowingReadAccessTo: file.deletingLastPathComponent())
+    }
+    surface.busy()
+  }
+
+  public func close() {
+    webView.navigationDelegate = nil
+    webView.uiDelegate = nil
+    webView.stopLoading()
+    webView.configuration.userContentController.removeAllScriptMessageHandlers()
+    surface.stop()
+  }
+
+  // MARK: Calling the page script
+
+  /// Calls the page script in termdown's world, with the result (a dictionary, array, number or string) or nil.
+  public func call(
+    _ body: String, _ arguments: [String: Any] = [:], completion: @escaping @MainActor (Any?) -> Void = { _ in }
+  ) {
+    webView.callAsyncJavaScript(body, arguments: arguments, in: nil, in: world) { result in
+      let value = try? result.get()
+      let box = ScriptResult(value: value)
+      MainActor.assumeIsolated { completion(box.value) }
+    }
+  }
+
+  private func reportMetrics(_ value: Any?) {
+    guard let metrics = PageMetrics(value) else { return }
+    self.metrics = metrics
+    onMetrics(metrics)
+  }
+
+  public func scroll(dx: CGFloat, dy: CGFloat) {
+    surface.busy()
+    call("return __termdown.scrollBy(dx, dy)", ["dx": Double(dx), "dy": Double(dy)]) { [weak self] in
+      self?.reportMetrics($0)
+    }
+  }
+
+  public func scrollToEdge(bottom: Bool) {
+    surface.busy()
+    call("return __termdown.scrollToEdge(bottom)", ["bottom": bottom]) { [weak self] in self?.reportMetrics($0) }
+  }
+
+  public func wheel(at point: CGPoint, dx: CGFloat, dy: CGFloat) {
+    surface.busy()
+    call(
+      "return __termdown.wheel(x, y, dx, dy)",
+      ["x": Double(point.x), "y": Double(point.y), "dx": Double(dx), "dy": Double(dy)]
+    ) { [weak self] in self?.reportMetrics($0) }
+  }
+
+  public func pointerDown(at point: CGPoint, clicks: Int, shift: Bool) {
+    surface.busy()
+    call(
+      "__termdown.down(x, y, clicks, shift)",
+      ["x": Double(point.x), "y": Double(point.y), "clicks": clicks, "shift": shift])
+  }
+
+  public func pointerMoved(to point: CGPoint) {
+    surface.busy()
+    call("__termdown.move(x, y)", ["x": Double(point.x), "y": Double(point.y)])
+  }
+
+  /// Ends a press. A press that did not move is a click on the page, and gives the link it was on, if any.
+  public func pointerUp(at point: CGPoint, completion: @escaping @MainActor (_ clicked: Bool) -> Void = { _ in }) {
+    surface.busy()
+    lastClick = Date()
+    call("return __termdown.up(x, y)", ["x": Double(point.x), "y": Double(point.y)]) { value in
+      completion(((value as? [String: Any])?["clicked"] as? Bool) == true)
+    }
+  }
+
+  /// Sends a key to the page in its own world; `completion` says whether the page handled it.
+  public func key(_ key: PageKey, completion: @escaping @MainActor (Bool) -> Void) {
+    surface.busy()
+    webView.callAsyncJavaScript(
+      PageScript.keyScript,
+      arguments: ["key": key.key, "code": key.code, "keyCode": key.keyCode, "shift": key.shift], in: nil, in: .page
+    ) { result in
+      let handled = ((try? result.get()) as? Bool) == true
+      MainActor.assumeIsolated { completion(handled) }
+    }
+  }
+
+  /// Anchors and draws the marks, one colour per type.
+  public func setMarks(
+    _ marks: [QuoteMark], colors: [String: String], completion: @escaping @MainActor (MarksResult) -> Void = { _ in }
+  ) {
+    surface.busy()
+    let list: [[String: Any]] = marks.map { mark in
+      var entry = mark.selector.message
+      entry["seq"] = mark.seq
+      entry["type"] = mark.type
+      return entry
+    }
+    call("return __termdown.setMarks(marks, colors)", ["marks": list, "colors": colors]) { value in
+      let body = value as? [String: Any]
+      let unmatched = (body?["unmatched"] as? [NSNumber])?.map(\.intValue) ?? []
+      completion(MarksResult(unmatched: unmatched, drawn: (body?["supported"] as? Bool) == true))
+    }
+  }
+
+  public func marksInSelection(completion: @escaping @MainActor ([Int]) -> Void) {
+    call("return __termdown.marksInSelection()") { value in
+      completion((value as? [NSNumber])?.map(\.intValue) ?? [])
+    }
+  }
+
+  public func selectionText(completion: @escaping @MainActor (String) -> Void) {
+    call("return __termdown.selectionText()") { completion($0 as? String ?? "") }
+  }
+
+  public func selectAll() {
+    surface.busy()
+    call("__termdown.selectAll()")
+  }
+
+  public func clearSelection() {
+    surface.busy()
+    call("__termdown.clearSelection()")
+  }
+
+  // MARK: Messages
+
+  func received(_ body: Any) {
+    guard let message = body as? [String: Any], let kind = message["kind"] as? String else { return }
+    switch kind {
+    case "metrics":
+      reportMetrics(message["metrics"])
+    case "selection":
+      let selector = (message["selector"] as? [String: Any]).flatMap(QuoteSelector.init(message:))
+      onSelection(selector, message["text"] as? String ?? "")
+    default:
+      break
+    }
+    surface.busy()
+  }
+
+  // MARK: Navigation
+
+  var userInitiated: Bool { Date().timeIntervalSince(lastClick) < Self.clickGrace }
+
+  public func webView(
+    _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
+    decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
+  ) {
+    let decision = NavigationPolicy.decide(
+      navigationAction.request.url, isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true,
+      current: webView.url ?? file,
+      userInitiated: userInitiated || navigationAction.navigationType == .linkActivated, canLeave: canLeave())
+    decisionHandler(decision == .allow ? .allow : .cancel)
+    if decision != .allow, decision != .cancel { onNavigation(decision, navigationAction.request.url) }
+  }
+
+  public func webView(_ webView: WKWebView, didCommit navigation: WKNavigation!) {
+    if let url = webView.url, url.isFileURL { file = url.standardizedFileURL }
+  }
+
+  public func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+    isLoaded = true
+    if let point = restoreScroll {
+      restoreScroll = nil
+      let arguments: [String: Any] = ["x": Double(point.x), "y": Double(point.y)]
+      call("return __termdown.scrollTo(x, y)", arguments) { [weak self] in self?.reportMetrics($0) }
+      // Images and fonts can still move things after load; put the scroll back once more when they have.
+      DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+        MainActor.assumeIsolated {
+          self?.call("return __termdown.scrollTo(x, y)", arguments) { [weak self] in self?.reportMetrics($0) }
+        }
+      }
+    } else {
+      call("return __termdown.metrics()") { [weak self] in self?.reportMetrics($0) }
+    }
+    surface.busy()
+    onLoaded(webView.url)
+  }
+
+  public func webView(_ webView: WKWebView, didFail navigation: WKNavigation!, withError error: Error) {
+    failed(error)
+  }
+
+  public func webView(
+    _ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error
+  ) {
+    failed(error)
+  }
+
+  private func failed(_ error: Error) {
+    let code = (error as NSError).code
+    // A cancelled navigation (ours, or a newer load replacing it) is not a failure.
+    guard code != NSURLErrorCancelled, code != 102 else { return }
+    onFailed(error.localizedDescription)
+  }
+
+  public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+    onFailed("the page stopped; r reloads it")
+  }
+
+  // MARK: Windows and dialogs
+
+  /// A link that asks for a new window opens where a plain link would: here, or in its own app.
+  public func webView(
+    _ webView: WKWebView, createWebViewWith configuration: WKWebViewConfiguration,
+    for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
+  ) -> WKWebView? {
+    let url = navigationAction.request.url
+    let decision = NavigationPolicy.decide(
+      url, isMainFrame: true, current: webView.url ?? file, userInitiated: userInitiated, canLeave: canLeave())
+    if decision == .allow, let url, url.isFileURL {
+      load(url)
+    } else if decision != .cancel {
+      onNavigation(decision, url)
+    }
+    return nil
+  }
+
+  /// Nobody can answer a page's alert, confirm or prompt here: they return at once, as if dismissed.
+  public func webView(
+    _ webView: WKWebView, runJavaScriptAlertPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+    completionHandler: @escaping @MainActor () -> Void
+  ) {
+    completionHandler()
+  }
+
+  public func webView(
+    _ webView: WKWebView, runJavaScriptConfirmPanelWithMessage message: String, initiatedByFrame frame: WKFrameInfo,
+    completionHandler: @escaping @MainActor (Bool) -> Void
+  ) {
+    completionHandler(false)
+  }
+
+  public func webView(
+    _ webView: WKWebView, runJavaScriptTextInputPanelWithPrompt prompt: String, defaultText: String?,
+    initiatedByFrame frame: WKFrameInfo, completionHandler: @escaping @MainActor (String?) -> Void
+  ) {
+    completionHandler(nil)
+  }
+}
+
+struct ScriptResult: @unchecked Sendable {
+  var value: Any?
+}
+
+/// Holds the page weakly, since the content controller keeps its handlers alive.
+private final class MessageProxy: NSObject, WKScriptMessageHandler {
+  weak var page: WebPage?
+
+  func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
+    let body = ScriptResult(value: message.body)
+    MainActor.assumeIsolated { page?.received(body.value as Any) }
+  }
+}

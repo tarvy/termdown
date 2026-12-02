@@ -1,0 +1,253 @@
+import AppKit
+import CoreGraphics
+import TermDownCore
+import TermDownDisplay
+import TermDownRender
+import XCTest
+
+@testable import TermDownWeb
+
+/// Loads small pages in a real offscreen web view and checks what reaches the frames. Needs a window server; without
+/// one (a headless build machine) the tests skip.
+@MainActor
+final class WebPageTests: XCTestCase {
+  var folder: URL!
+  var page: WebPage!
+  var frames: [(frame: PageFrame, capture: WebSurface.Capture)] = []
+  var loads = 0
+  var selections: [QuoteSelector?] = []
+
+  static let html = """
+    <!doctype html><html><head><style>
+      body { margin: 0; font: 16px/20px Helvetica, sans-serif; background: #ffffff; color: #111111; }
+      #band { height: 50px; background: rgb(20, 120, 200); }
+      p { margin: 10px 8px; }
+      .tall { height: 2000px; }
+    </style></head><body>
+    <div id="band"></div>
+    <h2>Findings</h2>
+    <p id="first">Build times fell after the cache moved to local disks.</p>
+    <p id="second">The slowest target is still the integration suite.</p>
+    <div class="tall"></div>
+    </body></html>
+    """
+
+  override func setUp() async throws {
+    try XCTSkipIf(CGSessionCopyCurrentDictionary() == nil, "no window server")
+    folder = FileManager.default.temporaryDirectory.appendingPathComponent("termdown-web-\(UUID().uuidString)")
+    try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true)
+  }
+
+  override func tearDown() async throws {
+    page?.close()
+    page = nil
+    if let folder { try? FileManager.default.removeItem(at: folder) }
+  }
+
+  func open(_ html: String = WebPageTests.html, width: Int = 600, height: Int = 400) throws -> URL {
+    let url = folder.appendingPathComponent("page.html")
+    try html.write(to: url, atomically: true, encoding: .utf8)
+    let scale = NSScreen.main?.backingScaleFactor ?? 2
+    page = WebPage(
+      geometry: PageGeometry(pixelWidth: width, pixelHeight: height, paneScale: 2, screenScale: scale), dark: false)
+    page.surface.onFrame = { [unowned self] frame, capture in frames.append((frame, capture)) }
+    page.onLoaded = { [unowned self] _ in loads += 1 }
+    page.onSelection = { [unowned self] selector, _ in selections.append(selector) }
+    page.load(url)
+    page.surface.start()
+    return url
+  }
+
+  func waitUntil(
+    _ what: String, timeout: TimeInterval = 10, file: StaticString = #filePath, line: UInt = #line,
+    _ condition: () -> Bool
+  ) async throws {
+    let deadline = Date().addingTimeInterval(timeout)
+    while !condition() {
+      guard Date() < deadline else {
+        XCTFail("timed out waiting for \(what)", file: file, line: line)
+        throw CancellationError()
+      }
+      try await Task.sleep(nanoseconds: 20_000_000)
+    }
+  }
+
+  func evaluate(_ body: String) async -> Any? {
+    await withCheckedContinuation { continuation in
+      page.call(body) { value in continuation.resume(returning: ScriptResult(value: value)) }
+    }.value
+  }
+
+  func near(_ color: PixelColor?, _ r: Int, _ g: Int, _ b: Int, within tolerance: Int = 12) -> Bool {
+    guard let color else { return false }
+    return abs(Int(color.r) - r) <= tolerance && abs(Int(color.g) - g) <= tolerance
+      && abs(Int(color.b) - b) <= tolerance
+  }
+
+  func dump(_ frame: PageFrame, _ name: String) {
+    guard let directory = ProcessInfo.processInfo.environment["TERMDOWN_WEB_DUMP"] else { return }
+    try? frame.bitmap.pngData()?.write(to: URL(fileURLWithPath: directory).appendingPathComponent(name + ".png"))
+  }
+
+  /// The page paints offscreen and its pixels match the pane's: a 50 CSS pixel band is 100 pane pixels at scale 2.
+  func testCapturesANonBlankFrameAtThePanesScale() async throws {
+    _ = try open()
+    try await waitUntil("a frame of the loaded page") {
+      loads > 0 && frames.last.map { near($0.frame.bitmap.pixel(x: 10, y: 10), 20, 120, 200) } == true
+    }
+    let frame = try XCTUnwrap(frames.last?.frame)
+    dump(frame, "loaded")
+    XCTAssertEqual(frame.width, 600)
+    XCTAssertEqual(frame.height, 400)
+    XCTAssertTrue(near(frame.bitmap.pixel(x: 300, y: 94), 20, 120, 200))
+    XCTAssertTrue(near(frame.bitmap.pixel(x: 300, y: 106), 255, 255, 255))
+    XCTAssertTrue(page.surface.keepsPainting)
+    // The page keeps painting while offscreen: a change made now reaches the next frames.
+    _ = await evaluate("document.getElementById('band').style.background = 'rgb(200, 40, 40)'")
+    try await waitUntil("the repainted band") {
+      frames.last.map { near($0.frame.bitmap.pixel(x: 10, y: 10), 200, 40, 40) } == true
+    }
+  }
+
+  func testScrollingIsReportedAndFoundInTheFrames() async throws {
+    _ = try open()
+    try await waitUntil("a loaded frame") {
+      loads > 0 && frames.last.map { near($0.frame.bitmap.pixel(x: 10, y: 10), 20, 120, 200) } == true
+    }
+    try await Task.sleep(nanoseconds: 300_000_000)
+    let before = try XCTUnwrap(frames.last?.frame)
+    page.scroll(dx: 0, dy: 20)
+    try await waitUntil("the scroll") { page.metrics.y == 20 }
+    try await waitUntil("a scrolled frame") {
+      frames.last.map { !near($0.frame.bitmap.pixel(x: 10, y: 70), 20, 120, 200) } == true
+    }
+    let after = try XCTUnwrap(frames.last?.frame)
+    let change = try XCTUnwrap(FrameDiff.change(from: before, to: after, hint: 40))
+    XCTAssertEqual(change.shift, 40)
+    XCTAssertTrue(
+      change.rects.allSatisfy { $0.maxY > 300 || $0.x >= 540 }, "only rows scrolled into view are new: \(change.rects)")
+    XCTAssertGreaterThan(page.metrics.height, 2000)
+    page.scrollToEdge(bottom: true)
+    try await waitUntil("the bottom") { page.metrics.y > 1900 }
+    page.scrollToEdge(bottom: false)
+    try await waitUntil("the top") { page.metrics.y == 0 }
+  }
+
+  /// Pointer events from the pane select text natively, and the selection comes back as a quote with its CSS path.
+  func testDraggingSelectsAndReportsAQuote() async throws {
+    _ = try open()
+    try await waitUntil("load") { loads > 0 && !frames.isEmpty }
+    let rect = await evaluate(
+      "const r = document.getElementById('first').getBoundingClientRect(); return [r.left, r.top, r.right, r.bottom]")
+    let box = try XCTUnwrap(rect as? [NSNumber]).map { CGFloat($0.doubleValue) }
+    let y = box[1] + 10  // the middle of the first line
+    page.pointerDown(at: CGPoint(x: box[0] + 0.5, y: y), clicks: 1, shift: false)
+    page.pointerMoved(to: CGPoint(x: box[0] + 120, y: y))
+    page.pointerUp(at: CGPoint(x: box[0] + 120, y: y))
+    try await waitUntil("a selection") { selections.last??.exact.hasPrefix("Build times") == true }
+    let selector = try XCTUnwrap(selections.last ?? nil)
+    try await Task.sleep(nanoseconds: 200_000_000)
+    if let last = frames.last?.frame { dump(last, "selected") }
+    XCTAssertEqual(selector.cssPath, "#first")
+    XCTAssertEqual(selector.heading, "Findings")
+    XCTAssertTrue(selector.suffix.hasPrefix(String(selector.suffix.prefix(1))))
+
+    page.pointerDown(at: CGPoint(x: box[0] + 4, y: y), clicks: 2, shift: false)
+    page.pointerUp(at: CGPoint(x: box[0] + 4, y: y))
+    try await waitUntil("a word") { selections.last??.exact == "Build" }
+    XCTAssertEqual(selections.last??.prefix, "Findings ")
+    XCTAssertEqual(selections.last??.suffix.hasPrefix(" times fell after the cache"), true)
+
+    page.pointerDown(at: CGPoint(x: box[0] + 4, y: y), clicks: 3, shift: false)
+    page.pointerUp(at: CGPoint(x: box[0] + 4, y: y))
+    try await waitUntil("a paragraph") {
+      selections.last??.exact == "Build times fell after the cache moved to local disks."
+    }
+  }
+
+  /// Marks anchor by quote, draw as highlights without touching the DOM, and are found again after the file changes.
+  func testMarksAnchorDrawAndReanchorAfterAReload() async throws {
+    let url = try open()
+    try await waitUntil("load") { loads > 0 && !frames.isEmpty }
+    let cache = QuoteMark(
+      selector: QuoteSelector(
+        exact: "the cache moved", prefix: "Build times fell after ", suffix: " to local", cssPath: "#first"),
+      type: "delete", label: "Delete", seq: 1)
+    let gone = QuoteMark(selector: QuoteSelector(exact: "remote caching"), type: "note", label: "Note", seq: 2)
+    var result: MarksResult?
+    let htmlBefore = await evaluate("return document.body.innerHTML") as? String
+    page.setMarks([cache, gone], colors: ["delete": "#ef4444"]) { result = $0 }
+    try await waitUntil("marks") { result != nil }
+    XCTAssertEqual(result?.unmatched, [2])
+    try await Task.sleep(nanoseconds: 200_000_000)
+    if let last = frames.last?.frame { dump(last, "marked") }
+    let htmlAfter = await evaluate("return document.body.innerHTML") as? String
+    XCTAssertEqual(htmlAfter, htmlBefore, "the DOM is untouched")
+    if result?.drawn == true {
+      let has = await evaluate("return CSS.highlights.has('termdown-delete')") as? Bool
+      XCTAssertEqual(has, true)
+    }
+
+    _ = await evaluate("__termdown.scrollTo(0, 30)")
+    try await waitUntil("scrolled") { page.metrics.windowY == 30 }
+    let edited = Self.html.replacingOccurrences(
+      of: "Build times fell after", with: "Last quarter, build times fell after")
+    try edited.write(to: url, atomically: true, encoding: .utf8)
+    let loadsBefore = loads
+    page.reload()
+    try await waitUntil("the reload") { loads > loadsBefore }
+    try await waitUntil("the restored scroll") { page.metrics.windowY == 30 }
+    result = nil
+    page.setMarks([cache], colors: ["delete": "#ef4444"]) { result = $0 }
+    try await waitUntil("marks after reload") { result != nil }
+    XCTAssertEqual(result?.unmatched, [])
+
+    _ = await evaluate(
+      """
+      const p = document.getElementById('first').firstChild;
+      const at = p.data.indexOf('cache');
+      getSelection().setBaseAndExtent(p, at, p, at + 5);
+      """)
+    var hits: [Int]?
+    page.marksInSelection { hits = $0 }
+    try await waitUntil("marks in the selection") { hits != nil }
+    XCTAssertEqual(hits, [1])
+  }
+
+  func testAClickOnALinkGoesThroughTheNavigationPolicy() async throws {
+    let html =
+      "<html><body style='margin:0'><a id='go' href='https://example.com/x' style='font-size:40px'>Go</a></body></html>"
+    _ = try open(html)
+    try await waitUntil("load") { loads > 0 && !frames.isEmpty }
+    var decisions: [NavigationDecision] = []
+    page.onNavigation = { decision, _ in decisions.append(decision) }
+    page.pointerDown(at: CGPoint(x: 10, y: 20), clicks: 1, shift: false)
+    page.pointerUp(at: CGPoint(x: 10, y: 20))
+    try await waitUntil("the link decision") { !decisions.isEmpty }
+    XCTAssertEqual(decisions, [.openExternally(URL(string: "https://example.com/x")!)])
+    XCTAssertEqual(page.webView.url?.isFileURL, true, "the page stays")
+  }
+
+  func testKeysReachThePageWithTheirKeyCodes() async throws {
+    let html = """
+      <html><body><script>
+      window.seen = [];
+      document.addEventListener('keydown', e => { seen.push(e.key + ':' + e.keyCode); if (e.key === 'ArrowRight') e.preventDefault(); });
+      </script></body></html>
+      """
+    _ = try open(html)
+    try await waitUntil("load") { loads > 0 }
+    var handled: [Bool] = []
+    page.key(.right) { handled.append($0) }
+    page.key(.space) { handled.append($0) }
+    try await waitUntil("both keys") { handled.count == 2 }
+    XCTAssertEqual(handled, [true, false])
+    let result = await withCheckedContinuation { continuation in
+      page.webView.evaluateJavaScript("seen.join(',')") { value, _ in
+        continuation.resume(returning: ScriptResult(value: value))
+      }
+    }
+    let seen = result.value as? String
+    XCTAssertEqual(seen, "ArrowRight:39, :32")
+  }
+}

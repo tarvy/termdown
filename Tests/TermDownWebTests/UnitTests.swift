@@ -1,0 +1,244 @@
+import CoreGraphics
+import JavaScriptCore
+import TermDownCore
+import TermDownDisplay
+import TermDownRender
+import XCTest
+
+@testable import TermDownWeb
+
+final class PageGeometryTests: XCTestCase {
+  func testRetinaPaneOnARetinaDisplayNeedsNoZoom() {
+    let geometry = PageGeometry(pixelWidth: 1600, pixelHeight: 1000, paneScale: 2, screenScale: 2)
+    XCTAssertEqual(geometry.pointSize, CGSize(width: 800, height: 500))
+    XCTAssertEqual(geometry.pageZoom, 1)
+    XCTAssertEqual(geometry.cssSize, CGSize(width: 800, height: 500))
+  }
+
+  func testRetinaPaneOnAPlainDisplayZoomsSoPixelsStillMatch() {
+    let geometry = PageGeometry(pixelWidth: 1600, pixelHeight: 1000, paneScale: 2, screenScale: 1)
+    XCTAssertEqual(geometry.pointSize, CGSize(width: 1600, height: 1000))
+    XCTAssertEqual(geometry.pageZoom, 2)
+    XCTAssertEqual(geometry.cssSize, CGSize(width: 800, height: 500))
+  }
+
+  func testPanePixelsMapToCSSPointsAtTheirCentres() {
+    let geometry = PageGeometry(pixelWidth: 1600, pixelHeight: 1000, paneScale: 2, screenScale: 2)
+    XCTAssertEqual(geometry.cssPoint(fromPane: CGPoint(x: 0, y: 0)), CGPoint(x: 0.25, y: 0.25))
+    XCTAssertEqual(geometry.cssPoint(fromPane: CGPoint(x: 401, y: 99)), CGPoint(x: 200.75, y: 49.75))
+    XCTAssertNil(geometry.cssPoint(fromPane: CGPoint(x: 1600, y: 10)))
+    XCTAssertNil(geometry.cssPoint(fromPane: CGPoint(x: 10, y: 1000)), "the status bar is not the page")
+    XCTAssertEqual(geometry.clampedCSSPoint(fromPane: CGPoint(x: -5, y: 5000)), CGPoint(x: 0.25, y: 499.75))
+    XCTAssertEqual(geometry.css(pixels: 34), 17)
+    XCTAssertEqual(geometry.pixels(css: 17.2), 34)
+  }
+
+  func testBadScalesFallBackToOne() {
+    let geometry = PageGeometry(pixelWidth: 0, pixelHeight: -3, paneScale: .nan, screenScale: 0)
+    XCTAssertEqual(geometry.pixelWidth, 1)
+    XCTAssertEqual(geometry.pageZoom, 1)
+  }
+}
+
+final class FrameDiffTests: XCTestCase {
+  /// A frame of horizontal stripes: each row a colour from `rows`, so rows are told apart by colour.
+  func frame(_ rows: [UInt8], width: Int = 64) throws -> PageFrame {
+    let frame = try XCTUnwrap(PageFrame(width: width, height: rows.count))
+    let data = try XCTUnwrap(frame.bitmap.context.data).assumingMemoryBound(to: UInt8.self)
+    for (y, value) in rows.enumerated() {
+      for x in 0..<width {
+        let offset = y * frame.bitmap.bytesPerRow + x * 4
+        data[offset] = value
+        data[offset + 1] = value &* 3
+        data[offset + 2] = 255 &- value
+        data[offset + 3] = 255
+      }
+    }
+    frame.rehash()
+    return frame
+  }
+
+  func set(_ frame: PageFrame, x: Int, y: Int, to value: UInt8) {
+    let data = frame.bitmap.context.data!.assumingMemoryBound(to: UInt8.self)
+    data[y * frame.bitmap.bytesPerRow + x * 4] = value
+    frame.rehash()
+  }
+
+  func testNoOldFrameOrAnotherSizeMeansAFullFrame() throws {
+    let new = try frame(Array(0..<40))
+    XCTAssertNil(FrameDiff.change(from: nil, to: new))
+    XCTAssertNil(FrameDiff.change(from: try frame(Array(0..<41)), to: new))
+  }
+
+  func testIdenticalFramesSendNothing() throws {
+    let rows = (0..<40).map { UInt8($0 * 5) }
+    let change = try XCTUnwrap(FrameDiff.change(from: try frame(rows), to: try frame(rows)))
+    XCTAssertTrue(change.isEmpty)
+  }
+
+  func testAChangedPixelIsSentAsOneTileWideBand() throws {
+    let rows = (0..<40).map { UInt8($0 * 5) }
+    let old = try frame(rows)
+    let new = try frame(rows)
+    set(new, x: 37, y: 20, to: 1)
+    set(new, x: 40, y: 22, to: 1)
+    let change = try XCTUnwrap(FrameDiff.change(from: old, to: new))
+    XCTAssertEqual(change.shift, 0)
+    XCTAssertEqual(change.rects, [PixelRect(x: 32, y: 20, width: 16, height: 3)])
+  }
+
+  func testDistantChangesAreSeparateBands() throws {
+    let rows = (0..<60).map { UInt8($0 * 3) }
+    let old = try frame(rows)
+    let new = try frame(rows)
+    set(new, x: 0, y: 2, to: 9)
+    set(new, x: 63, y: 50, to: 9)
+    let change = try XCTUnwrap(FrameDiff.change(from: old, to: new))
+    XCTAssertEqual(
+      change.rects, [PixelRect(x: 0, y: 2, width: 16, height: 1), PixelRect(x: 48, y: 50, width: 16, height: 1)])
+  }
+
+  func testAScrollIsFoundFromTheRowsAndOnlyTheNewRowsAreSent() throws {
+    let page = (0..<100).map { UInt8($0 * 2 + 1) }
+    let old = try frame(Array(page[0..<40]))
+    let new = try frame(Array(page[12..<52]))
+    let change = try XCTUnwrap(FrameDiff.change(from: old, to: new))
+    XCTAssertEqual(change.shift, 12)
+    XCTAssertEqual(change.rects, [PixelRect(x: 0, y: 28, width: 64, height: 12)])
+  }
+
+  func testScrollingUpAndAFixedHeaderThatStays() throws {
+    let page = (0..<100).map { UInt8($0 * 2 + 1) }
+    var oldRows = Array(page[30..<70])
+    var newRows = Array(page[20..<60])
+    // A fixed header: the same four rows at the top of both frames.
+    for y in 0..<4 {
+      oldRows[y] = 250
+      newRows[y] = 250
+    }
+    let change = try XCTUnwrap(FrameDiff.change(from: try frame(oldRows), to: try frame(newRows), hint: -10))
+    XCTAssertEqual(change.shift, -10)
+    XCTAssertEqual(change.rects, [PixelRect(x: 0, y: 0, width: 64, height: 14)])
+  }
+
+  func testRowsOfOneColourDoNotFakeAScroll() throws {
+    let old = try frame([UInt8](repeating: 7, count: 30))
+    let new = try frame([UInt8](repeating: 7, count: 30))
+    set(new, x: 3, y: 10, to: 0)
+    let change = try XCTUnwrap(FrameDiff.change(from: old, to: new))
+    XCTAssertEqual(change.shift, 0)
+    XCTAssertEqual(change.rects.count, 1)
+  }
+
+  func testCopyWritesTheRectIntoAnotherBitmap() throws {
+    let source = try frame((0..<20).map { UInt8($0 * 10) }, width: 32)
+    let target = try XCTUnwrap(RasterBitmap(width: 8, height: 4))
+    source.copy(PixelRect(x: 4, y: 6, width: 8, height: 4), into: target, at: (0, 0))
+    XCTAssertEqual(target.pixel(x: 0, y: 0)?.r, 60)
+    XCTAssertEqual(target.pixel(x: 7, y: 3)?.r, 90)
+  }
+}
+
+final class NavigationPolicyTests: XCTestCase {
+  let current = URL(fileURLWithPath: "/docs/report.html")
+
+  func decide(_ address: String, main: Bool = true, user: Bool = true, canLeave: Bool = true) -> NavigationDecision {
+    NavigationPolicy.decide(
+      URL(string: address), isMainFrame: main, current: current, userInitiated: user, canLeave: canLeave,
+      isSafeLocalFile: { $0.pathExtension == "pdf" })
+  }
+
+  func testThePageItselfAndItsAnchorsLoad() {
+    XCTAssertEqual(decide("file:///docs/report.html"), .allow)
+    XCTAssertEqual(decide("file:///docs/report.html#details", user: false), .allow)
+    XCTAssertEqual(decide("about:blank"), .allow)
+  }
+
+  func testOtherLocalPagesLoadUnlessReviewHoldsThisOne() {
+    XCTAssertEqual(decide("file:///docs/appendix.html"), .allow)
+    XCTAssertEqual(decide("file:///docs/appendix.html", canLeave: false), .refuse(NavigationPolicy.leaveReviewMessage))
+    XCTAssertEqual(decide("file:///docs/appendix.html", user: false, canLeave: false), .cancel)
+  }
+
+  func testWebLinksOpenInTheirOwnAppOnlyWhenClicked() {
+    let url = URL(string: "https://example.com/x")!
+    XCTAssertEqual(decide("https://example.com/x"), .openExternally(url))
+    XCTAssertEqual(decide("https://example.com/x", user: false), .cancel)
+    XCTAssertEqual(decide("mailto:a@example.com"), .openExternally(URL(string: "mailto:a@example.com")!))
+    XCTAssertEqual(decide("https://example.com/x", main: false, user: false), .allow, "frames load their own pages")
+  }
+
+  func testLocalFilesOpenOnlyWhenSafe() {
+    XCTAssertEqual(decide("file:///docs/data.pdf"), .openExternally(URL(fileURLWithPath: "/docs/data.pdf")))
+    XCTAssertEqual(decide("file:///docs/run.sh"), .refuse("run.sh is not opened from a page"))
+    XCTAssertEqual(decide("file:///docs/run.sh", user: false), .cancel)
+    XCTAssertEqual(decide("javascript:alert(1)"), .cancel)
+  }
+}
+
+/// The page script's text-quote functions, run in JavaScriptCore on plain strings.
+final class QuoteAnchoringTests: XCTestCase {
+  var context: JSContext!
+
+  override func setUpWithError() throws {
+    context = try XCTUnwrap(JSContext())
+    context.exceptionHandler = { _, exception in XCTFail("script threw: \(exception?.toString() ?? "")") }
+    context.evaluateScript(PageScript.textSource)
+  }
+
+  func quote(_ text: String, _ start: Int, _ end: Int) -> [String: String]? {
+    context.objectForKeyedSubscript("__termdownText").invokeMethod("quote", withArguments: [text, start, end])
+      .toDictionary() as? [String: String]
+  }
+
+  func anchor(_ text: String, _ selector: [String: String], hint: [String: Int]? = nil) -> [Int]? {
+    let result = context.objectForKeyedSubscript("__termdownText").invokeMethod(
+      "anchor", withArguments: [text, selector, hint as Any? ?? NSNull()])
+    guard let body = result?.toDictionary(), let start = body["start"] as? Int, let end = body["end"] as? Int else {
+      return nil
+    }
+    return [start, end]
+  }
+
+  let text =
+    "Build times fell by 38 percent after the cache moved to local disks. The slowest target is the suite. "
+    + "Paragraph seven repeats a phrase: the cache moved to local disks. That phrase also appears above."
+
+  func testQuoteTrimsSpacesAndTakesThirtyTwoCharactersEachSide() throws {
+    let start = (text as NSString).range(of: "the cache").location
+    let selector = try XCTUnwrap(quote(text, start - 1, start + 30))
+    XCTAssertEqual(selector["exact"], "the cache moved to local disks")
+    XCTAssertEqual(selector["prefix"], " times fell by 38 percent after ")
+    XCTAssertEqual(selector["prefix"]?.count, 32)
+    XCTAssertEqual(selector["suffix"], ". The slowest target is the suit")
+    XCTAssertNil(quote("   ", 0, 3))
+  }
+
+  func testRepeatedTextIsToldApartByItsContext() throws {
+    let second = (text as NSString).range(of: "the cache", options: .backwards).location
+    let selector = try XCTUnwrap(quote(text, second, second + 30))
+    XCTAssertEqual(anchor(text, selector), [second, second + 30])
+    let first = (text as NSString).range(of: "the cache").location
+    let earlier = try XCTUnwrap(quote(text, first, first + 30))
+    XCTAssertEqual(anchor(text, earlier), [first, first + 30])
+  }
+
+  func testTheQuoteIsFoundAgainAfterTheTextAroundItChanges() throws {
+    let first = (text as NSString).range(of: "the cache").location
+    let selector = try XCTUnwrap(quote(text, first, first + 30))
+    let edited = "Intro added above. " + text.replacingOccurrences(of: "38 percent", with: "about 40 percent")
+    let moved = (edited as NSString).range(of: "the cache").location
+    XCTAssertEqual(anchor(edited, selector), [moved, moved + 30])
+  }
+
+  func testAHintPrefersMatchesInsideTheNamedElement() throws {
+    let second = (text as NSString).range(of: "the cache", options: .backwards).location
+    let bare = ["exact": "the cache moved to local disks", "prefix": "", "suffix": ""]
+    XCTAssertEqual(anchor(text, bare, hint: ["start": second - 5, "end": text.count]), [second, second + 30])
+  }
+
+  func testAQuoteWhoseTextIsGoneDoesNotAnchor() {
+    XCTAssertNil(anchor(text, ["exact": "remote caching", "prefix": "", "suffix": ""]))
+    XCTAssertNil(anchor(text, ["exact": "", "prefix": "", "suffix": ""]))
+  }
+}
