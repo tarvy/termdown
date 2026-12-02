@@ -620,7 +620,7 @@ public final class ViewerHost {
     do {
       let text = try read(url)
       if interaction.edit == nil { interaction.setEditRefusal(Self.editRefusal(for: url)) }
-      perform(interaction.fileChanged(source: text))
+      perform(interaction.fileChanged(source: text, at: Self.now()))
     } catch {
       perform(interaction.show(Self.cannotRead(url), kind: .error, at: Self.now()))
     }
@@ -761,7 +761,7 @@ public final class ViewerHost {
       return
     }
     if !interaction.liveBuffer { liveBufferNoticeShown = false }
-    perform(interaction.fileChanged(source: source, ownEdit: true))
+    perform(interaction.fileChanged(source: source, ownEdit: true, at: Self.now()))
     perform(interaction.setLiveBuffer(true))
   }
 
