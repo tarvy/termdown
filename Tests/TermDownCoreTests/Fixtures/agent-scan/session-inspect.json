@@ -1,0 +1,10 @@
+{
+  "revision": 3,
+  "session_id": "session:1",
+  "label": "sample",
+  "active_window_id": "window:two",
+  "windows": [
+    {"window_id": "window:one", "label": "Window one", "focused_block_id": "block:codex", "layers": []},
+    {"window_id": "window:two", "label": "Window two", "focused_block_id": "block:claude", "layers": []}
+  ]
+}
