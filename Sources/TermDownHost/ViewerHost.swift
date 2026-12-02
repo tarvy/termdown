@@ -10,7 +10,7 @@ import TermDownRender
 public struct HostServices {
   public var output: TerminalOutput
   public var pasteboard: PasteboardWriting
-  public var stagers: (primary: FrameStager, fallback: FrameStager?)
+  public var stagers: (primary: FrameStager, fallbacks: [FrameStager])
   public var environment: InteractionEnvironment
   public var readFile: (URL) throws -> String
   /// Writes edited markdown. The default replaces the file atomically, keeping its permissions.
@@ -28,7 +28,7 @@ public struct HostServices {
 
   public init(
     output: TerminalOutput, pasteboard: PasteboardWriting = SystemPasteboard(),
-    stagers: (primary: FrameStager, fallback: FrameStager?),
+    stagers: (primary: FrameStager, fallbacks: [FrameStager]),
     environment: InteractionEnvironment, readFile: @escaping (URL) throws -> String = readMarkdown(at:),
     images: ImageStore = ImageStore(), highlighter: SyntaxHighlighter? = nil, mermaid: MermaidRenderer? = nil,
     resolveTheme: @escaping @Sendable (TerminalColorSet) -> ResolvedTheme = {
@@ -143,7 +143,7 @@ public final class ViewerHost {
     source = RasterFrameSource(rasterizer: Rasterizer(layout: empty, palette: palette))
     transport = DisplayTransport(
       viewport: viewport, output: services.output, source: source, stager: services.stagers.primary,
-      fallback: services.stagers.fallback
+      fallbacks: services.stagers.fallbacks
     ) { _, viewport in viewport }
     driver = DisplayDriver(transport: transport)
     if themeQueryTimedOut { themeScheduler.queryTimedOut(at: Self.seconds()) }

@@ -119,7 +119,7 @@ final class HostAnimationTests: XCTestCase {
     let file = try directory.write("main.md", markdown)
     let output = RecordingOutput()
     let services = HostServices(
-      output: output, pasteboard: FakePasteboard(), stagers: (MemoryStager(), nil),
+      output: output, pasteboard: FakePasteboard(), stagers: (MemoryStager(), []),
       environment: InteractionEnvironment(openURL: { _ in true }, copyOnSelect: { false }), watchesFiles: false,
       reduceMotion: { reduceMotion })
     let viewer = ViewerHost(
