@@ -91,6 +91,27 @@ final class DocumentHostTests: XCTestCase {
     XCTAssertEqual(host.source.status?.fileName, "main.md")
   }
 
+  func testAPDFStillBeingWrittenAtStartIsShownOnceItCanBeRead() throws {
+    let fixture = try HostFixture(Self.markdown, start: false)
+    let host = fixture.host
+    let file = fixture.directory.url.appendingPathComponent("report.pdf")
+    try Data("%PDF-1.4\nhalf written stream".utf8).write(to: file)
+    host.start(file: file, windowSize: testPaneSize)
+    XCTAssertNil(host.document)
+    XCTAssertFalse(host.interaction.source.contains("half written"), "the bytes are not shown as Markdown")
+    XCTAssertEqual(host.source.status?.message?.text, "Cannot read report.pdf")
+    XCTAssertEqual(host.watchedFile, file)
+    host.receive(Array("r".utf8))
+    XCTAssertNil(host.document)
+    XCTAssertFalse(host.interaction.source.contains("half written"), "nor on r")
+
+    writeTestPDF(Self.pages, to: file)
+    host.fileChanged()
+    let session = try pdfSession(host)
+    XCTAssertNil(session.returnTo, "there is no Markdown to go back to")
+    XCTAssertTrue(host.source.canvas === session.canvas)
+  }
+
   func testBackReadsTheMarkdownAgainWhenItChangedMeanwhile() throws {
     let fixture = try HostFixture(Self.markdown)
     let host = fixture.host
