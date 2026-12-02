@@ -199,18 +199,43 @@ final class RexPaneDisplayTests: XCTestCase {
   }
 
   func testBackgroundDetectionNeverBlocksTheCaller() {
-    let rex = SlowRex(delay: 0.3, clients: bothApps)
+    // Rex answers nothing until the test opens the gate, so the caller returning at all shows it didn't wait.
+    let gate = DispatchSemaphore(value: 0)
+    let rex = GatedRex(gate: gate, inner: SlowRex(delay: 0, clients: bothApps))
     let probe = RexPaneDisplayProbe(runner: rex, rexPath: "/opt/rex", environment: environment)
-    probe.claimWait = 2
+    probe.claimWait = 0.3
     let done = expectation(description: "answered")
-    let started = Date()
     probe.detectInBackground { display in
       XCTAssertEqual(display, .elsewhere)
       done.fulfill()
     }
     XCTAssertNil(probe.known, "nothing is known while rex is being asked")
-    XCTAssertLessThan(Date().timeIntervalSince(started), 0.05, "the caller doesn't wait for rex")
+    gate.signal()
     wait(for: [done], timeout: 5)
     XCTAssertEqual(probe.known, .elsewhere)
+  }
+
+  /// Holds rex's first answer until `gate` is signalled; later calls go straight through.
+  private final class GatedRex: ProcessRunning, @unchecked Sendable {
+    let gate: DispatchSemaphore
+    let inner: SlowRex
+    private let lock = NSLock()
+    private var opened = false
+
+    init(gate: DispatchSemaphore, inner: SlowRex) {
+      self.gate = gate
+      self.inner = inner
+    }
+
+    func run(_ executable: String, _ arguments: [String], timeout: TimeInterval?) throws -> (
+      status: Int32, stdout: Data, stderr: Data
+    ) {
+      let wait = lock.withLock { () -> Bool in
+        defer { opened = true }
+        return !opened
+      }
+      if wait { gate.wait() }
+      return try inner.run(executable, arguments, timeout: timeout)
+    }
   }
 }
