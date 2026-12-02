@@ -96,22 +96,25 @@ public enum PageScript {
         return element;
       }
 
+      // Whether an element shows: not display: none (no boxes) and not visibility: hidden.
+      function shows(element) {
+        return element.getClientRects().length > 0 && getComputedStyle(element).visibility !== 'hidden';
+      }
+
       // The page's text with whitespace collapsed, and for each text node where its characters start and which raw
-      // offset each normalized character came from.
-      function collect(root) {
+      // offset each normalized character came from. Marks anchor in all of it, hidden slides and closed details
+      // included; `visibleOnly` leaves out what the page hides, for a quote of a selection that spans hidden text.
+      function collect(root, visibleOnly) {
         root = root || document.body || document.documentElement;
         const pieces = [];
         let text = '';
         let lastSpace = true;
         let lastBlock = null;
         if (!root) return { text, pieces };
-        // Text the page hides (display: none, visibility: hidden) is left out: a quote holds only what shows.
         const shown = new Map();
         const visible = (element) => {
-          if (!shown.has(element)) {
-            shown.set(element, element.getClientRects().length > 0
-              && getComputedStyle(element).visibility !== 'hidden');
-          }
+          if (!visibleOnly) return true;
+          if (!shown.has(element)) shown.set(element, shows(element));
           return shown.get(element);
         };
         const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
@@ -248,10 +251,23 @@ public enum PageScript {
         return offsets(model, range);
       }
 
-      // The quote for a range: the reviewer's selection.
+      // Whether a range holds text the page hides.
+      function holdsHidden(range) {
+        const root = range.commonAncestorContainer;
+        if (root.nodeType === Node.TEXT_NODE) return !!root.parentElement && !shows(root.parentElement);
+        const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+        for (let node = walker.nextNode(); node; node = walker.nextNode()) {
+          if (range.intersectsNode(node) && /\S/.test(node.data) && node.parentElement && !node.parentElement.closest(SKIP)
+            && !shows(node.parentElement)) return true;
+        }
+        return false;
+      }
+
+      // The quote for a range: the reviewer's selection. It is quoted in the whole text, as marks anchor, unless it
+      // spans text the page hides, which is then left out so a quote holds only what the reviewer saw.
       function selector(range) {
         if (!range || range.collapsed) return null;
-        const model = collect();
+        const model = collect(null, holdsHidden(range));
         const span = offsets(model, range);
         if (!span) return null;
         const result = quote(model.text, span.start, span.end);

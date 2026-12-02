@@ -488,6 +488,65 @@ final class WebPageTests: XCTestCase {
       try XCTUnwrap(page.surface.nextCapture).timeIntervalSinceNow, CapturePacing.idleInterval + 0.005)
   }
 
+  /// Marks on a deck's slides survive the slides being hidden: a mark on a hidden slide still anchors, and shows
+  /// again when its slide does.
+  func testMarksOnHiddenSlidesStillAnchor() async throws {
+    let html = """
+      <html><body style='margin:0;font: 16px/20px Helvetica'>
+      <section id='one'><p id='a'>Revenue grew in the first quarter.</p></section>
+      <section id='two' style='display:none'><p id='b'>Costs fell in the second quarter.</p></section>
+      <details><summary>More</summary><p>Closed notes about churn.</p></details>
+      </body></html>
+      """
+    _ = try open(html)
+    try await waitUntil("load") { loads > 0 && !frames.isEmpty }
+    let first = QuoteMark(selector: try await selectWord(in: "a", "Revenue"), type: "delete", label: "Delete", seq: 1)
+    let alone = try await apply([first])
+    XCTAssertEqual(alone.unmatched, [])
+
+    _ = await evaluate(
+      "document.getElementById('one').style.display = 'none'; document.getElementById('two').style.display = '';")
+    let second = QuoteMark(selector: try await selectWord(in: "b", "Costs"), type: "delete", label: "Delete", seq: 2)
+    let closed = QuoteMark(selector: QuoteSelector(exact: "Closed notes"), type: "delete", label: "Delete", seq: 3)
+    let hidden = try await apply([first, second, closed])
+    XCTAssertEqual(hidden.unmatched, [], "hidden slides and closed details anchor")
+
+    _ = await evaluate("document.getElementById('one').style.display = '';")
+    let result = try await apply([first, second, closed])
+    XCTAssertEqual(result.unmatched, [])
+    if result.drawn {
+      let size = await evaluate("return CSS.highlights.get('termdown-delete').size") as? Int
+      XCTAssertEqual(size, 3)
+    }
+  }
+
+  /// Double-clicks the word starting with `word` in the first text of element `id`, and returns the quote.
+  func selectWord(in id: String, _ word: String) async throws -> QuoteSelector {
+    let rect = await evaluate(
+      """
+      const node = document.getElementById('\(id)').firstChild;
+      const range = document.createRange();
+      const at = node.data.indexOf('\(word)');
+      range.setStart(node, at);
+      range.setEnd(node, at + 1);
+      const r = range.getBoundingClientRect();
+      return [r.left, (r.top + r.bottom) / 2];
+      """)
+    let point = try XCTUnwrap(rect as? [NSNumber]).map { CGFloat($0.doubleValue) }
+    let count = selections.count
+    page.pointerDown(at: CGPoint(x: point[0] + 1, y: point[1]), clicks: 2, shift: false)
+    page.pointerUp(at: CGPoint(x: point[0] + 1, y: point[1]))
+    try await waitUntil("the word \(word)") { selections.count > count }
+    return try XCTUnwrap(selections.last ?? nil)
+  }
+
+  func apply(_ marks: [QuoteMark]) async throws -> MarksResult {
+    var result: MarksResult?
+    page.setMarks(marks, colors: ["delete": "#ef4444"]) { result = $0 }
+    try await waitUntil("marks") { result != nil }
+    return try XCTUnwrap(result)
+  }
+
   func testKeysReachThePageWithTheirKeyCodes() async throws {
     let html = """
       <html><body><script>
