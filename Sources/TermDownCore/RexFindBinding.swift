@@ -104,6 +104,20 @@ public enum RexFindBinding {
     -- Cmd-Shift-R: review the Markdown file this pane is about. `termdown pane-files` names the candidates from the
     -- pane's text and its Claude Code session's transcript, best guess first. One opens straight away; several ask
     -- which, and the second row switches between reviewing the file and only opening it.
+    -- Rex's picker has a fixed width, so a row shows the end of a path: the part that tells two files apart.
+    local function termdown_file_title(path)
+      local name = path:match("[^/]+$") or path
+      return (name:gsub("%.md$", ""):gsub("%.markdown$", ""))
+    end
+
+    local function termdown_near_folders(path)
+      local folder = path:match("^(.*)/[^/]+$") or ""
+      local parts = {}
+      for part in folder:gmatch("[^/]+") do parts[#parts + 1] = part end
+      if #parts <= 2 then return folder end
+      return "…/" .. parts[#parts - 1] .. "/" .. parts[#parts]
+    end
+
     local function termdown_binary()
       local file = io.open((os.getenv("HOME") or "") .. "/Library/Application Support/termdown/config.json", "r")
       if file ~= nil then
@@ -145,7 +159,7 @@ public enum RexFindBinding {
           local items = {}
           for index, file in ipairs(files) do
             items[#items + 1] = {
-              id = file.path, title = file.path:match("[^/]+$"), subtitle = file.path:match("^(.*)/[^/]+$"),
+              id = file.path, title = termdown_file_title(file.path), subtitle = termdown_near_folders(file.path),
               detail = file.why, icon = "document",
             }
             if index == 1 then
