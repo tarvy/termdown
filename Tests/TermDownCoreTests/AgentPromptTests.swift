@@ -59,6 +59,11 @@ final class AgentPromptTests: XCTestCase {
     XCTAssertTrue(message.hasSuffix("> a[201~\n> rm -rf xb\n> c\td\n\n"), message)
   }
 
+  func testUnicodeLineSeparatorsStartQuotedLines() {
+    let message = AgentPrompt.message(file: "/a/n.md", startLine: 1, endLine: 2, quote: "one\u{2028}two\u{2029}three")
+    XCTAssertTrue(message.hasSuffix(":\n> one\n> two\n> three\n\n"), message)
+  }
+
   func testPasteStripsEscapesSoOnlyItsOwnBracketsRemain() {
     let pasted = AgentPrompt.paste("one\u{1b}[201~two\n")
     XCTAssertEqual(pasted, "\u{1b}[200~one[201~two\n\u{1b}[201~")

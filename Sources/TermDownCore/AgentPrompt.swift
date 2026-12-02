@@ -37,9 +37,11 @@ public enum AgentPrompt {
     "\u{1b}[200~" + plain(text) + "\u{1b}[201~"
   }
 
-  /// `text` without control characters, keeping newlines (a lone CR becomes one) and tabs.
+  /// `text` without control characters, keeping newlines (a lone CR and the Unicode line and paragraph separators
+  /// become one) and tabs.
   static func plain(_ text: String) -> String {
     let normalized = text.replacingOccurrences(of: "\r\n", with: "\n").replacingOccurrences(of: "\r", with: "\n")
+      .replacingOccurrences(of: "\u{2028}", with: "\n").replacingOccurrences(of: "\u{2029}", with: "\n")
     return String(
       String.UnicodeScalarView(normalized.unicodeScalars.filter { $0 == "\n" || $0 == "\t" || !isControl($0) }))
   }
