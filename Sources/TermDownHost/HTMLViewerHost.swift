@@ -16,6 +16,7 @@ public final class HTMLViewerHost {
   public static let doubleClickInterval: TimeInterval = 0.4
   public static let wheelRows = 3
   public static let noAgentMessage = "No agent connected: run /ide in a Claude session and pick this preview"
+  public static let stoppedMessage = "The page stopped: r reloads it"
   public static let helpMessage =
     "j k scroll · space b page · g G ends · drag select · y copy · m review · 1-9 mark · U undo · x clear · s send"
     + " · A agent · r reload · q quit"
@@ -86,6 +87,10 @@ public final class HTMLViewerHost {
     page.onSelection = { [unowned self] selector, _ in selection = selector }
     page.onLoaded = { [unowned self] url in loaded(url) }
     page.onFailed = { [unowned self] reason in show("Could not show the page: \(reason)", kind: .error) }
+    page.onStopped = { [unowned self] in
+      services.log("html: the page's web content process ended")
+      refreshStatus()
+    }
     page.onNavigation = { [unowned self] decision, url in navigation(decision, url) }
     page.canLeave = { [unowned self] in !reviewIsOn }
     source.status = status
@@ -230,6 +235,8 @@ public final class HTMLViewerHost {
 
   var status: StatusBarContent {
     var shown = message
+    // Stays until the page is reloaded, as the pane shows nothing new until then.
+    if shown == nil, page.hasStopped { shown = StatusMessage(Self.stoppedMessage, kind: .error) }
     if confirmingDiscard { shown = StatusMessage("Discard \(marksCount)? y / n") }
     var review: ReviewBarContent?
     if reviewIsOn {

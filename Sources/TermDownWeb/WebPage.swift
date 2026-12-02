@@ -84,11 +84,15 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
   public private(set) var file: URL?
   public private(set) var metrics = PageMetrics()
   public private(set) var isLoaded = false
+  /// True from the web content process ending until the next reload.
+  public private(set) var hasStopped = false
 
   public var onSelection: (QuoteSelector?, String) -> Void = { _, _ in }
   public var onMetrics: (PageMetrics) -> Void = { _ in }
   public var onLoaded: (URL?) -> Void = { _ in }
   public var onFailed: (String) -> Void = { _ in }
+  /// The page's web content process ended: the pane shows nothing new until `reload`.
+  public var onStopped: () -> Void = {}
   public var onNavigation: (NavigationDecision, URL?) -> Void = { _, _ in }
   public var canLeave: () -> Bool = { true }
 
@@ -155,6 +159,7 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
   public func reload() {
     restoreScroll = CGPoint(x: metrics.windowX, y: metrics.windowY)
     isLoaded = false
+    hasStopped = false
     guard offline else { return }
     if webView.url?.isFileURL == true {
       webView.reloadFromOrigin()
@@ -378,7 +383,8 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
   }
 
   public func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
-    onFailed("the page stopped; r reloads it")
+    hasStopped = true
+    onStopped()
   }
 
   // MARK: Windows and dialogs

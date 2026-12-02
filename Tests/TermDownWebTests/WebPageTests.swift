@@ -408,6 +408,20 @@ final class WebPageTests: XCTestCase {
     }
   }
 
+  /// A page whose web content process died stays marked as stopped until it is reloaded, and reloading shows it.
+  func testAStoppedPageStaysStoppedUntilReloaded() async throws {
+    _ = try open()
+    try await waitUntil("load") { loads > 0 }
+    var stopped = 0
+    page.onStopped = { stopped += 1 }
+    page.webViewWebContentProcessDidTerminate(page.webView)
+    XCTAssertTrue(page.hasStopped)
+    XCTAssertEqual(stopped, 1)
+    page.reload()
+    XCTAssertFalse(page.hasStopped)
+    try await waitUntil("the reload") { loads > 1 }
+  }
+
   func testKeysReachThePageWithTheirKeyCodes() async throws {
     let html = """
       <html><body><script>
