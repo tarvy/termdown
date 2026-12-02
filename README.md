@@ -209,7 +209,7 @@ Review turns a preview into a markup surface for a draft you are working on with
 
 `j`, `k`, the wheel, `d`, `u`, Space and `b` scroll; `]` and `[` (or Right and Left) move a page; `g` and `G` go to the start and end. Drag to select text, double-click for a word, triple-click for a line; `y` or Cmd-C copies. `/` or Cmd-F finds, `n` and `N` step through the matches. `h` or Backspace returns to the Markdown file a link came from.
 
-Review works as it does for Markdown: `m`, then select and press `1` to `9`, `M` for the marks list, `U`, `x` and `s`. A mark remembers its page and the passage, and the pass names each one as `@file page N`. A PDF cannot be edited in place, so the agent is asked to edit the PDF's source. When the PDF changes, each mark is found again by its text, first on its own page and then anywhere; marks whose text is gone are removed and the bar names them.
+Review works as it does for Markdown: `m`, then select and press `1` to `9`, `M` for the marks list, `U`, `x` and `s`. A mark remembers its page and the passage, and the pass names each one as `@file page N`. A PDF cannot be edited in place, so the agent is asked to edit the PDF's source. When the PDF changes, each mark is found again by its text, first on its own page and then anywhere; a line break or hyphen added by rewrapping does not stop a match. A mark whose text is gone is kept, shown as `p3?` in the marks list and named on the bar, and comes back if a later version has the text again.
 
 Not yet for PDFs: zoom, links and annotations inside the PDF, typing edits (`i`), asking the agent (`a`), changes since the last pass (`D`), and editing a note or type from the marks list.
 

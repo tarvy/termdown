@@ -6,6 +6,8 @@ import TermDownCore
 public protocol DocumentCanvas: AnyObject {
   var palette: RenderPalette { get }
   var backingScale: CGFloat { get }
+  /// The keys the help overlay lists while this kind is shown.
+  var helpEntries: [(keys: String, action: String)] { get }
   /// Draws `rect` of the page (page pixels, y down) into `bitmap` with its top-left at `origin` (bitmap pixels, y down).
   func draw(_ rect: CGRect, into bitmap: RasterBitmap, at origin: CGPoint)
 }

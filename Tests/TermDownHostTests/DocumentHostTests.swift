@@ -112,11 +112,27 @@ final class DocumentHostTests: XCTestCase {
     XCTAssertTrue(host.source.canvas === session.canvas)
   }
 
+  func testTheHelpOverlayListsThePDFKeysWhileAPDFIsShown() throws {
+    let fixture = try HostFixture(Self.markdown)
+    let host = fixture.host
+    let markdownKeys = host.source.helpOverlay.entries.map(\.keys)
+    host.perform(.loadDocument(pdf(in: fixture.directory)))
+    host.receive(Array("?".utf8))
+    XCTAssertTrue(host.source.showsHelp)
+    let keys = host.source.helpOverlay.entries.map(\.keys)
+    XCTAssertTrue(keys.contains("]  [  Right  Left"), "\(keys)")
+    XCTAssertFalse(keys.contains("i / click"), "no editing in place on a PDF")
+    host.receive(Array("q".utf8))
+    host.receive(Array("h".utf8))
+    XCTAssertEqual(host.source.helpOverlay.entries.map(\.keys), markdownKeys, "and Markdown's are back after")
+  }
+
   func testBackReadsTheMarkdownAgainWhenItChangedMeanwhile() throws {
     let fixture = try HostFixture(Self.markdown)
     let host = fixture.host
     host.perform(.loadDocument(pdf(in: fixture.directory)))
-    try (Self.markdown + "\nAdded while the PDF was shown.\n").write(to: fixture.file, atomically: true, encoding: .utf8)
+    try (Self.markdown + "\nAdded while the PDF was shown.\n").write(
+      to: fixture.file, atomically: true, encoding: .utf8)
     host.receive(Array("h".utf8))
     XCTAssertNil(host.document)
     XCTAssertTrue(host.interaction.source.contains("Added while the PDF was shown."))

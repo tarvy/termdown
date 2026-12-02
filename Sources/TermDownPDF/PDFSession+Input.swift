@@ -8,6 +8,34 @@ import TermDownRender
 extension PDFSession {
   public static let readOnlyMessage = "PDFs are shown as they are: nothing here edits them"
 
+  /// The help overlay's keys while a PDF is shown.
+  public nonisolated static let helpEntries: [(keys: String, action: String)] = [
+    ("j  k  Up  Down", "Scroll three rows"),
+    ("d  u", "Scroll half a view"),
+    ("Space  b  PgDn  PgUp", "Scroll a view"),
+    ("g  G  Home  End", "Top or bottom"),
+    ("]  [  Right  Left", "Next or previous page"),
+    ("Wheel", "Scroll"),
+    ("Drag, double-click, triple-click", "Select text, words or lines"),
+    ("y  Cmd-C", "Copy the selection as text"),
+    ("p", "Copy the file's path"),
+    ("A", "Choose which agent gets review passes"),
+    ("/  Cmd-F", "Find"),
+    ("n  N", "Next or previous match"),
+    ("Backspace  h", "Back to the Markdown file this PDF was opened from"),
+    ("m", "Review mode on (needs a connected session) or off (asks before discarding marks)"),
+    ("1-8", "Review mode: mark the selection"),
+    ("9", "Review mode: mark the selection with a typed note; Enter records, Esc cancels"),
+    ("M", "Review mode: list the marks; Enter jumps, x deletes; p3? is a mark whose text is gone"),
+    ("U", "Remove the last review mark"),
+    ("x", "Remove the review marks in the selection"),
+    ("s", "Send the marks to the agent as one pass; review ends, m starts the next"),
+    ("r", "Refresh: reload the file"),
+    ("Esc", "Close find or clear the selection"),
+    ("?", "Show this help"),
+    ("q  Ctrl-C", "Quit"),
+  ]
+
   public func handle(_ event: InputEvent, at now: UInt64) -> [InteractionEffect] {
     if case .mouse(let mouse) = event {
       let point = CGPoint(x: CGFloat(mouse.x), y: CGFloat(mouse.y))

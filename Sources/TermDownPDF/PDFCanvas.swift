@@ -36,6 +36,7 @@ public final class PDFCanvas: DocumentCanvas, @unchecked Sendable {
   public let renderer: PDFPageRenderer
   /// The highlights over these pages, asked for at draw time so only shown pages pay for them.
   public var highlights: ([Int]) -> [PDFHighlight] = { _ in [] }
+  public var helpEntries: [(keys: String, action: String)] { PDFSession.helpEntries }
 
   public init(palette: RenderPalette, backingScale: CGFloat, layout: PDFPageLayout, renderer: PDFPageRenderer) {
     self.palette = palette
