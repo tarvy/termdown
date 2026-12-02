@@ -39,6 +39,7 @@ public final class HTMLViewerHost {
   var parser = InputParser()
   var sizeTracker = PaneSizeTracker()
   var watcher: FileWatcher?
+  let sources = HTMLSourceCache()
 
   /// The frame the terminal will show once pending damage is sent, and the scroll it was captured at.
   var lastFrame: PageFrame?
@@ -604,7 +605,8 @@ public final class HTMLViewerHost {
     if marks.isEmpty {
       store.clearMarks()
       savedMarks = marks
-    } else if (try? store.saveQuoteMarks(marks.marks, snapshot: pageSource() ?? "")) != nil {
+    } else if (try? store.saveQuoteMarks(marks.marks, snapshot: "")) != nil {
+      // No snapshot: a quote mark finds its passage by its text, so the file's source is not copied on every mark.
       savedMarks = marks
     } else {
       trace("review marks not saved \(store.marksFile.path)")
@@ -629,8 +631,9 @@ public final class HTMLViewerHost {
     }
   }
 
+  /// The page's source, decoded as the browser would, read again only when the file changes.
   func pageSource() -> String? {
-    try? String(contentsOf: file, encoding: .utf8)
+    sources.text(of: file)
   }
 
   // MARK: Notes
