@@ -65,6 +65,13 @@ public struct HelpOverlay {
     entries = Self.entries(editMode: editMode)
   }
 
+  /// The overlay listing `entries` instead of the Markdown keys.
+  public init(palette: RenderPalette, backingScale: CGFloat, entries: [(keys: String, action: String)]) {
+    self.palette = palette
+    self.backingScale = min(max(backingScale.isFinite ? backingScale : 2, 1), 4)
+    self.entries = entries
+  }
+
   private func points(_ value: CGFloat) -> CGFloat { value * backingScale }
 
   var rowHeight: CGFloat { points(20) }

@@ -58,6 +58,34 @@ final class ViewerSocketTests: XCTestCase {
     wait(for: [got], timeout: 2)
   }
 
+  func testAPDFCanBeOpenedAndReviewedOverTheSocket() throws {
+    let ok: (String) -> Bool = { _ in true }
+    XCTAssertEqual(parseViewerMessage("/tmp/a.PDF", fileExists: ok), .open(URL(fileURLWithPath: "/tmp/a.PDF")))
+    XCTAssertEqual(parseViewerMessage("review /tmp/a.pdf", fileExists: ok), .review(URL(fileURLWithPath: "/tmp/a.pdf")))
+    let dir = try socketDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let sock = dir.appendingPathComponent("p.sock")
+    let file = dir.appendingPathComponent("report.pdf")
+    try Data("%PDF-1.4\n".utf8).write(to: file)
+    let opened = expectation(description: "open")
+    let reviewed = expectation(description: "review")
+    let server = try ViewerSocketServer(
+      socket: sock,
+      onOpen: { url in
+        XCTAssertEqual(url.path, file.path)
+        opened.fulfill()
+      },
+      onReview: { url in
+        XCTAssertEqual(url.path, file.path)
+        reviewed.fulfill()
+      })
+    defer { server.close() }
+    XCTAssertTrue(ViewerSocketClient.send(path: file.path, to: sock))
+    wait(for: [opened], timeout: 2)
+    XCTAssertTrue(ViewerSocketClient.sendReview(path: file.path, to: sock))
+    wait(for: [reviewed], timeout: 2)
+  }
+
   private func socketDirectory() throws -> URL {
     let dir = URL(fileURLWithPath: "/tmp").appendingPathComponent(String(UUID().uuidString.prefix(8)))
     try FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)

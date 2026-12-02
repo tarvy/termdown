@@ -107,6 +107,8 @@ public final class ViewerHost {
   var inRelayout = false
   var synchronousLayout = false
   var watcher: FileWatcher?
+  /// The file last asked to be watched, even when the host does not watch files (tests).
+  private(set) var watchedFile: URL?
   var tickTimer: DispatchSourceTimer?
   var player = AnimationPlayer()
   let animationFrames = AnimationFrames()
@@ -132,6 +134,10 @@ public final class ViewerHost {
   /// The Rex pane showing the changes since the last pass, while one is open.
   /// The Rex pane `D` opened, and the store of the draft it shows changes for.
   var changesPane: (block: String, store: ReviewStore)?
+  /// Another document kind shown in place of the Markdown interaction (a PDF), which stays as it was underneath.
+  var document: DocumentSession?
+  /// The paged document this viewer holds the review lock for, and the marks last written for it.
+  var documentReview: (store: ReviewStore, saved: [PageMark])?
 
   public init(size: PaneSize, theme: ResolvedTheme, themeQueryTimedOut: Bool = false, services: HostServices) {
     self.services = services
@@ -172,6 +178,21 @@ public final class ViewerHost {
   // MARK: Entry points
 
   public func start(file: URL, windowSize: PaneSize) {
+    if DocumentKind(url: file)?.isPaged == true {
+      if showDocument(file) {
+        onDocumentShown(file)
+      } else {
+        // Still being written, or damaged: say so and show it once a change makes it readable.
+        perform(interaction.open(file: file, source: Self.unreadableDocument(file), at: Self.now()))
+        interaction.setEditRefusal("\(file.lastPathComponent) could not be read, so it cannot be edited")
+        perform(interaction.show(Self.cannotRead(file), kind: .error, at: Self.now()))
+        onDocumentShown(file)
+        watch(file)
+      }
+      apply(sizeTracker.windowChanged(windowSize))
+      settle()
+      return
+    }
     synchronousLayout = true
     do {
       perform(interaction.open(file: file, source: try read(file), at: Self.now()))
@@ -212,6 +233,7 @@ public final class ViewerHost {
   }
 
   public func open(_ url: URL) {
+    if openDocument(url) { return settle() }
     leaveLiveBuffer()
     perform(interaction.clearEditorCursor())
     perform(interaction.open(url))
@@ -220,6 +242,7 @@ public final class ViewerHost {
 
   /// `termdown review`: show the file and turn review on, now or when an agent connects.
   public func review(_ url: URL) {
+    if reviewDocument(url) { return settle() }
     if url.standardizedFileURL.path != interaction.file?.standardizedFileURL.path {
       leaveLiveBuffer()
       perform(interaction.clearEditorCursor())
@@ -229,6 +252,11 @@ public final class ViewerHost {
   }
 
   public func fileChanged() {
+    if let document {
+      performDocument(document.reload(at: Self.now()))
+      return settle()
+    }
+    if retryDocument() { return settle() }
     if interaction.liveBuffer {
       scheduleDiskChangeNotice()
     } else {
@@ -264,6 +292,8 @@ public final class ViewerHost {
   public func shutdown() {
     flushEdits()
     releaseReviewLock()
+    releaseDocumentReview()
+    document?.close()
     closeChanges()
     ide?.stop()
     editor?.shutdown()
@@ -299,7 +329,7 @@ public final class ViewerHost {
   }
 
   func settle() {
-    if let ide, let file = interaction.file, let selection = interaction.sourceSelection {
+    if document == nil, let ide, let file = interaction.file, let selection = interaction.sourceSelection {
       ide.update(
         IDESelection(
           filePath: file.path, text: selection.text, startLine: selection.startLine,
@@ -325,6 +355,7 @@ public final class ViewerHost {
     case .key, .mouse, .paste:
       if transport.isStopped { transport.resume() }
       if latencyLog != nil, case .key(let key) = event { latencyKey = ("\(key)", now) }
+      if let document { return performDocument(document.handle(event, at: now)) }
       perform(interaction.handle(event, at: now))
     case .colorScheme:
       if !answeringThemeQuery { requestTheme(.colorScheme) }
@@ -343,6 +374,7 @@ public final class ViewerHost {
       flushEdits()
       onRestart?()
     case .copyPath:
+      if let document { return performDocument(document.handle(.key(.char("p")), at: now)) }
       perform(interaction.copyFilePath(at: now))
     case .selectAgent:
       openAgentPicker()
@@ -386,6 +418,8 @@ public final class ViewerHost {
   }
 
   func perform(_ effect: InteractionEffect) {
+    // The Markdown page is hidden while another kind is shown: its late layouts and redraws must not reach the pane.
+    if document != nil, Self.drawsMarkdown(effect) { return }
     switch effect {
     case .scroll(let offset):
       trace("scroll \(offset)")
@@ -525,10 +559,10 @@ public final class ViewerHost {
     if let pane = pendingAgentPane, let agent = ide.agentState().agents.first(where: { $0.block == pane }) {
       pendingAgentPane = nil
       ide.choose(.agent(agent.id))
-      perform(interaction.show("Highlights go to the new agent", kind: .success, at: Self.now()))
+      showStatus("Highlights go to the new agent", kind: .success)
     }
-    if interaction.agentPicker != nil || ide.needsChoice {
-      openAgentPicker(forReview: interaction.agentPicker != nil && reviewPickerOpen)
+    if agentPickerShown || ide.needsChoice {
+      openAgentPicker(forReview: agentPickerShown && reviewPickerOpen)
     }
     refreshReviewAgent()
   }
@@ -549,6 +583,7 @@ public final class ViewerHost {
       let status = ReviewAgentStatus(
         connected: state.agents.count, title: title, chosen: target != nil, outsideRex: single != nil && target == nil)
       perform(interaction.setReviewAgent(status, at: Self.now()))
+      if let document { performDocument(document.setReviewAgent(status, at: Self.now())) }
     }
     if let editor, let target { editor.describeAgents([target], completion: apply) } else { apply(AgentPanes()) }
   }
@@ -563,7 +598,7 @@ public final class ViewerHost {
 
   func openAgentPicker(forReview: Bool = false) {
     reviewPickerOpen = forReview
-    guard let ide else { return perform(interaction.show("Agents are not available", kind: .info, at: Self.now())) }
+    guard let ide else { return showStatus("Agents are not available", kind: .info) }
     let state = ide.agentState()
     let command = agentCommand
     let show: @MainActor @Sendable (AgentPanes) -> Void = { [weak self] panes in
@@ -572,11 +607,11 @@ public final class ViewerHost {
       for index in agents.indices {
         if let block = agents[index].block { agents[index].title = panes.titles[block] }
       }
-      perform(
-        interaction.showAgentPicker(
-          AgentPickerContent.make(
-            agents: agents, recipients: state.recipients, agentCommand: command, windows: panes.windows,
-            viewerWindow: panes.viewerWindow, forReview: forReview)))
+      let content = AgentPickerContent.make(
+        agents: agents, recipients: state.recipients, agentCommand: command, windows: panes.windows,
+        viewerWindow: panes.viewerWindow, forReview: forReview)
+      if let document { return performDocument(document.showAgentPicker(content)) }
+      perform(interaction.showAgentPicker(content))
     }
     if let editor { editor.describeAgents(state.agents, completion: show) } else { show(AgentPanes()) }
   }
@@ -592,21 +627,22 @@ public final class ViewerHost {
       if forReview {
         // An agent outside Rex has no pane to send a pass to, so its review never starts.
         guard ide.reviewTarget != nil else {
-          return perform(interaction.show(ViewerInteraction.outsideRexMessage, kind: .info, at: Self.now()))
+          return showStatus(ViewerInteraction.outsideRexMessage, kind: .info)
         }
+        if let document { return performDocument(document.startReview(at: Self.now())) }
         perform(interaction.startReview(at: Self.now()))
       } else {
-        perform(interaction.show("Highlights go to the chosen agent", kind: .success, at: Self.now()))
+        showStatus("Highlights go to the chosen agent", kind: .success)
       }
     case .all:
       // A review goes to one session, so the review picker has no such row.
       guard !forReview else { return }
       ide.choose(.all)
       refreshReviewAgent()
-      perform(interaction.show("Highlights go to every connected agent", kind: .success, at: Self.now()))
+      showStatus("Highlights go to every connected agent", kind: .success)
     case .startNew:
       guard let port = ide.port, let editor else {
-        return perform(interaction.show("Can't start an agent from here", kind: .info, at: Self.now()))
+        return showStatus("Can't start an agent from here", kind: .info)
       }
       editor.startAgent(command: agentCommand, port: port, directory: workspaceFolders.first) { [weak self] result in
         guard let self else { return }
@@ -614,16 +650,21 @@ public final class ViewerHost {
         case .success(let pane):
           pendingAgentPane = pane
           // Picked from the review picker: the review starts once this agent connects.
-          if forReview { interaction.awaitReviewAgent() }
-          perform(interaction.show("Starting \(agentCommand) beside this viewer", kind: .info, at: Self.now()))
+          if forReview, let document {
+            document.awaitReviewAgent()
+          } else if forReview {
+            interaction.awaitReviewAgent()
+          }
+          showStatus("Starting \(agentCommand) beside this viewer", kind: .info)
         case .failure(let error):
-          perform(interaction.show(error.message, kind: .info, at: Self.now()))
+          showStatus(error.message, kind: .info)
         }
       }
     }
   }
 
   func syncFrameSource() {
+    if document != nil { return syncDocumentFrame() }
     source.showsHelp = interaction.helpVisible
     source.editMode = interaction.editMode
     source.editorPicker = interaction.editorPicker
@@ -637,7 +678,7 @@ public final class ViewerHost {
   }
 
   func invalidate(_ rect: CGRect) {
-    guard !inRelayout, !rect.isEmpty else { return }
+    guard !inRelayout, !rect.isEmpty, document == nil else { return }
     transport.invalidate(page: rect)
   }
 
@@ -649,6 +690,7 @@ public final class ViewerHost {
   }
 
   func load(_ url: URL) {
+    if loadDocument(url) { return }
     let now = Self.now()
     do {
       perform(interaction.open(file: url, source: try read(url), at: now))
@@ -662,6 +704,14 @@ public final class ViewerHost {
   }
 
   func reloadFile() {
+    if let document { return performDocument(document.reload(at: Self.now())) }
+    reloadMarkdown()
+  }
+
+  /// Reads the Markdown file again, also while a document is shown over it (an editor's save), when what it draws
+  /// waits until the Markdown is shown again.
+  func reloadMarkdown() {
+    if retryDocument() { return }
     guard let url = interaction.file else { return }
     services.images.forgetFailures()
     do {
@@ -676,14 +726,23 @@ public final class ViewerHost {
   func watch(_ url: URL) {
     watcher?.stop()
     watcher = nil
+    watchedFile = url
     guard services.watchesFiles else { return }
     watcher = FileWatcher(
       url: url, onChange: { [unowned self] in fileChanged() },
-      onMissing: { [unowned self] in
-        perform(interaction.fileMissing(at: Self.now()))
-        perform(interaction.show("\(url.lastPathComponent) is missing; r to reload", kind: .error, at: Self.now()))
-        settle()
-      })
+      onMissing: { [unowned self] in fileMissing(url) })
+  }
+
+  func fileMissing(_ url: URL) {
+    let text = "\(url.lastPathComponent) is missing; r to reload"
+    if document != nil {
+      // The Markdown underneath is not the missing file; its edit session stays as it was.
+      showStatus(text, kind: .error)
+    } else {
+      perform(interaction.fileMissing(at: Self.now()))
+      perform(interaction.show(text, kind: .error, at: Self.now()))
+    }
+    settle()
   }
 
   static func cannotRead(_ url: URL) -> String { "Cannot read \(url.lastPathComponent)" }
@@ -774,6 +833,17 @@ public final class ViewerHost {
 
   public func receiveEditor(_ message: EditorMessage) {
     guard let editor else { return }
+    if document != nil {
+      // The editor's file is the Markdown underneath, not the PDF shown: edits wait until the PDF is left.
+      switch message {
+      case .edit:
+        showStatus(Self.pdfEditRefusal, kind: .info)
+        return settle()
+      case .cursor, .buffer, .clean, .follow, .unlinked, .exit:
+        // They go to the Markdown underneath as usual; what they would draw waits until it is shown.
+        break
+      }
+    }
     if case .edit(let mode, let line) = message {
       editor.edit(EditRequest(mode: mode, line: line), fromSocket: true)
       return
@@ -789,7 +859,7 @@ public final class ViewerHost {
       showLiveBuffer(text, buffers: editor.buffersDirectory)
     case .clean:
       leaveLiveBuffer()
-      reloadFile()
+      reloadMarkdown()
     case .follow(let envelope):
       followEditor(to: URL(fileURLWithPath: envelope.file))
     case .unlinked(let envelope):
@@ -822,7 +892,7 @@ public final class ViewerHost {
     leaveLiveBuffer()
     perform(interaction.clearEditorCursor())
     if let file = interaction.file, canonicalPath(file.path) == canonicalPath(url.path) {
-      if wasLive { reloadFile() }
+      if wasLive { reloadMarkdown() }
     } else {
       perform(interaction.open(url))
     }
@@ -831,16 +901,16 @@ public final class ViewerHost {
   func dropLiveBuffer() {
     guard interaction.liveBuffer else { return }
     leaveLiveBuffer()
-    reloadFile()
+    reloadMarkdown()
     settle()
   }
 
   func editorEnded(status: String) {
     perform(interaction.clearEditorCursor())
     leaveLiveBuffer()
-    reloadFile()
+    reloadMarkdown()
     refreshEditorLink()
-    perform(interaction.show(status, kind: .info, at: Self.now()))
+    showStatus(status, kind: .info)
     settle()
   }
 
@@ -941,13 +1011,14 @@ public final class ViewerHost {
 
   public func endHandoff(block: String?) {
     handoffActive = false
-    if let file = interaction.file { watch(file) }
+    if let file = document?.file ?? interaction.file { watch(file) }
     let linked = block.map { editor?.isLinked(to: $0) == true } ?? false
     if let block { editor?.blockEnded(block) }
     if !linked {
       perform(interaction.clearEditorCursor())
       leaveLiveBuffer()
-      reloadFile()
+      // The Markdown, also under a document shown meanwhile; the document reloads when its own file changes.
+      reloadMarkdown()
     }
     requestTheme(.reload)
     settle()
@@ -1002,6 +1073,7 @@ public final class ViewerHost {
   }
 
   func relayout(_ size: PaneSize, _ old: DisplayViewport) -> DisplayViewport {
+    if document != nil { return relayoutDocument(size, old) }
     inRelayout = true
     defer { inRelayout = false }
     if size != PaneNudge.placeholder, size.pixelHeight > 0 {
@@ -1072,7 +1144,8 @@ public final class ViewerHost {
 
   func updateAnimations() {
     var visible: [String: AnimationPlayer.Clip] = [:]
-    if !displaySuspended, !services.reduceMotion(), !interaction.helpVisible, interaction.editorPicker == nil,
+    if document == nil, !displaySuspended, !services.reduceMotion(), !interaction.helpVisible,
+      interaction.editorPicker == nil,
       !transport.isStopped,
       let layout = interaction.layout
     {
@@ -1351,6 +1424,7 @@ public final class ViewerHost {
     guard next != palette else { return }
     palette = next
     mermaidTheme = MermaidTheme(palette: next)
+    if let document { performDocument(document.setPalette(next)) }
     rebuildRasterizer()
     perform(interaction.assetsChanged())
     transport.invalidateAll()
@@ -1359,7 +1433,7 @@ public final class ViewerHost {
   // MARK: Timers and display events
 
   func scheduleTick() {
-    guard let deadline = interaction.nextDeadline else {
+    guard let deadline = [interaction.nextDeadline, document?.nextDeadline].compactMap({ $0 }).min() else {
       if tickTimerDeadline != nil { tickTimer?.schedule(deadline: .distantFuture) }
       tickTimerDeadline = nil
       return
@@ -1370,6 +1444,7 @@ public final class ViewerHost {
         MainActor.assumeIsolated {
           guard let self else { return }
           self.perform(self.interaction.tick(at: Self.now()))
+          if let document = self.document { self.performDocument(document.tick(at: Self.now())) }
           self.settle()
         }
       }
