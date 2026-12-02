@@ -322,7 +322,11 @@ public func planOpen(
       return .reused(block: match.block, message: shown)
     }
   case .replace:
-    let reusable = previews.filter { !undeliverable.contains($0.block) }
+    // A pane showing an HTML page cannot show another file: it is never replaced.
+    let reusable = previews.filter { preview in
+      let shown = preview.state?.file.flatMap { DocumentKind(url: URL(fileURLWithPath: $0)) }
+      return !undeliverable.contains(preview.block) && shown != .html
+    }
     let opened = reusable.filter { target.block != nil && $0.state?.opener == target.block }
     if let preview = newest(opened) ?? newest(reusable) {
       return .reused(block: preview.block, message: file.path)

@@ -138,6 +138,12 @@ public final class ViewerSocketServer: @unchecked Sendable {
     source.resume()
   }
 
+  /// The socket of a viewer that shows one page of its own, such as the HTML viewer: it answers `state`, so `open` and
+  /// `review` find it at once and leave it be, and takes no file to open or review.
+  public static func pageViewer(socket: URL, status: ViewerStatus) throws -> ViewerSocketServer {
+    try ViewerSocketServer(socket: socket, status: status, onOpen: { _ in })
+  }
+
   public func close() {
     source.cancel()
     Darwin.close(descriptor)

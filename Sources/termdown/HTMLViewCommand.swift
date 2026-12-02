@@ -55,10 +55,21 @@ enum HTMLViewCommand {
       rex: IDEBridge.RexPlacement(
         session: environment["REX_SESSION"], block: environment["REX_BLOCK"], opener: arguments.origin.opener),
       log: { log.write($0) })
-    ide.onAgentsChanged = {
-      MainActor.assumeIsolated { host.agentsChanged() }
-    }
     host.ide = ide
+    // Answers `termdown open` and `review` at once, so they never wait for this pane, which takes no other file.
+    let status = ViewerStatus(file: url, opener: arguments.origin.opener)
+    if let block = environment["REX_BLOCK"], !block.isEmpty,
+      let server = try? ViewerSocketServer.pageViewer(socket: paths.viewerSocket(block: block), status: status)
+    {
+      retained.append(server)
+    }
+    ide.onAgentsChanged = {
+      MainActor.assumeIsolated {
+        let agents = ide.agentState().agents
+        status.connectedAgents(agents.compactMap(\.block), pids: agents.compactMap(\.pid))
+        host.agentsChanged()
+      }
+    }
     ide.start()
     Terminal.beforeExit = { ide.stop() }
     let editor = EditorCoordinator(

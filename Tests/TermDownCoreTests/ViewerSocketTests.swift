@@ -115,6 +115,32 @@ final class ViewerSocketTests: XCTestCase {
     }
   }
 
+  /// The HTML viewer's socket only answers `state`: it takes no file to open or review, Markdown or HTML.
+  func testAPageViewerAnswersStateAndTakesNoFiles() throws {
+    let dir = try socketDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let sock = dir.appendingPathComponent("h.sock")
+    let page = dir.appendingPathComponent("page.html")
+    let markdown = dir.appendingPathComponent("a.md")
+    try Data("<p>x</p>".utf8).write(to: page)
+    try Data("# a".utf8).write(to: markdown)
+    let status = ViewerStatus(file: page, opener: "block:caller", openedAt: 3)
+    let server = try ViewerSocketServer.pageViewer(socket: sock, status: status)
+    defer { server.close() }
+    XCTAssertEqual(
+      ViewerSocketClient.query(sock),
+      .answered(ViewerState(file: page.path, openedAt: 3, opener: "block:caller", agents: [], agentPIDs: [])))
+    XCTAssertNil(parseViewerMessage(page.path, fileExists: { _ in true }), "an HTML page is never an open message")
+    XCTAssertNil(parseViewerMessage("review " + page.path, fileExists: { _ in true }))
+    _ = ViewerSocketClient.send(path: markdown.path, to: sock)
+    _ = ViewerSocketClient.sendReview(path: markdown.path, to: sock)
+    if case .answered(let state) = ViewerSocketClient.query(sock) {
+      XCTAssertEqual(state.file, page.path, "the page stays shown")
+    } else {
+      XCTFail("expected an answer")
+    }
+  }
+
   func testAStartingViewerReportsTheRequestedFileBeforeItIsShown() throws {
     let dir = try socketDirectory()
     defer { try? FileManager.default.removeItem(at: dir) }

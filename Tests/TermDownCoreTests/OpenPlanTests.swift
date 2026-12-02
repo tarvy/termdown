@@ -189,6 +189,40 @@ final class OpenPlanTests: XCTestCase {
     XCTAssertEqual(delivered, [])
   }
 
+  /// An HTML pane in the tab answers the probe at once with its page and is never handed a Markdown file, which it
+  /// could not show: `open` neither waits for it nor delivers to it.
+  func testAnHTMLPaneIsProbedWithoutWaitingAndNeverReused() throws {
+    let a = try file("a.md")
+    let b = try file("b.md")
+    let page = try file("page.html")
+    let socketDirectory = URL(fileURLWithPath: "/tmp").appendingPathComponent(String(UUID().uuidString.prefix(8)))
+    try FileManager.default.createDirectory(at: socketDirectory, withIntermediateDirectories: true)
+    defer { try? FileManager.default.removeItem(at: socketDirectory) }
+    let socket = socketDirectory.appendingPathComponent("h.sock")
+    let server = try ViewerSocketServer.pageViewer(
+      socket: socket, status: ViewerStatus(file: page, opener: "block:caller", openedAt: 5))
+    defer { server.close() }
+
+    var slept: TimeInterval = 0
+    let probed = reachablePreviews(
+      ["block:html"], sleep: { slept += $0 }, probe: { _ in ViewerSocketClient.query(socket) })
+    XCTAssertEqual(slept, 0, "an HTML pane answers at once")
+    XCTAssertEqual(probed.first?.state?.file, page.path)
+
+    for policy in [OpenPolicy.replace, .perFile] {
+      var delivered: [String] = []
+      let alone = resolveOpen(target: caller, file: a, previews: probed, policy: policy) { block, _ in
+        delivered.append(block)
+        return true
+      }
+      XCTAssertEqual(delivered, [], "\(policy)")
+      XCTAssertEqual(alone, below("block:html"), "\(policy)")
+    }
+    let markdown = preview("block:md", showing: b, openedAt: 1)
+    let mixed = resolveOpen(target: caller, file: a, previews: probed + [markdown], policy: .replace) { _, _ in true }
+    XCTAssertEqual(mixed, .reused(block: "block:md", message: a.path))
+  }
+
   func testReachablePreviewsAreProbedOnceWithoutWaiting() throws {
     let state = ViewerState(file: "/a.md", openedAt: 1, opener: nil)
     let clock = FakeClock()
