@@ -75,7 +75,17 @@ public final class PreparedDocument: @unchecked Sendable {
   let detailsBodies: [BlockID: Range<Int>]
   let anchorAncestors: [String: [BlockID]]
   let sourceSpans: [SourceSpan]
-  let sourceLines: [String]
+  /// The source split into lines, made the first time copying asks for it rather than on every keystroke.
+  var sourceLines: [String] {
+    linesLock.lock()
+    defer { linesLock.unlock() }
+    if let lines = splitLines { return lines }
+    let lines = Self.lines(source)
+    splitLines = lines
+    return lines
+  }
+  private let linesLock = NSLock()
+  private var splitLines: [String]?
   public let editing: EditingOptions?
   /// Editable blocks in rendered order; empty unless editing.
   public let editRegions: [EditRegion]
@@ -109,7 +119,6 @@ public final class PreparedDocument: @unchecked Sendable {
     detailsBodies = preparer.detailsBodies
     anchorAncestors = preparer.anchorAncestors
     sourceSpans = preparer.sourceSpans
-    sourceLines = Self.lines(source)
     self.editing = editing
     editRegions = preparer.editRegions
   }
@@ -1174,15 +1183,24 @@ private final class Preparer {
   }
 
   private func label(_ value: String, style: SpanStyle, role: LabelRole) -> Int {
-    let metrics = fonts.metrics(fontKey(style))
-    let line = CTLineCreateWithAttributedString(NSAttributedString(string: value, attributes: metrics.attributes))
-    var ascent: CGFloat = 0
-    var descent: CGFloat = 0
-    let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
+    let key = ShapingCache.LabelKey(text: value, font: fontKey(style))
+    let shaped: ShapingCache.Label
+    if let cached = ShapingCache.shared.label(key, typography: typography) {
+      shaped = cached
+    } else {
+      let metrics = fonts.metrics(key.font)
+      let line = CTLineCreateWithAttributedString(NSAttributedString(string: value, attributes: metrics.attributes))
+      var ascent: CGFloat = 0
+      var descent: CGFloat = 0
+      let width = CGFloat(CTLineGetTypographicBounds(line, &ascent, &descent, nil))
+      shaped = ShapingCache.Label(
+        line: line, width: width, ascent: max(ascent, metrics.ascent), descent: max(descent, metrics.descent))
+      ShapingCache.shared.store(shaped, for: key, typography: typography)
+    }
     labels.append(
       ShapedLabel(
-        text: value, line: line, width: width, ascent: max(ascent, metrics.ascent),
-        descent: max(descent, metrics.descent), role: role, color: style.color))
+        text: value, line: shaped.line, width: shaped.width, ascent: shaped.ascent, descent: shaped.descent,
+        role: role, color: style.color))
     return labels.count - 1
   }
 }

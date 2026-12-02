@@ -1,4 +1,5 @@
 import CoreGraphics
+import CoreText
 import Foundation
 
 /// Shaped runs keyed by their content and styles, so preparing a document again (after a keystroke) only shapes
@@ -19,17 +20,51 @@ final class ShapingCache: @unchecked Sendable {
     case anchor(String)
   }
 
+  /// A shaped list marker, footnote number or alert title, before its role and color are attached.
+  struct Label {
+    var line: CTLine
+    var width: CGFloat
+    var ascent: CGFloat
+    var descent: CGFloat
+  }
+
+  struct LabelKey: Hashable {
+    var text: String
+    var font: FontKey
+  }
+
   static let shared = ShapingCache()
   static let capacity = 50_000
 
   private let lock = NSLock()
   private var typography: Typography?
   private var entries: [AnyHashable: Entry] = [:]
+  private var labels: [LabelKey: Label] = [:]
 
   func clear() {
     lock.lock()
     entries = [:]
+    labels = [:]
     lock.unlock()
+  }
+
+  func label(_ key: LabelKey, typography: Typography) -> Label? {
+    lock.lock()
+    defer { lock.unlock() }
+    guard self.typography == typography else { return nil }
+    return labels[key]
+  }
+
+  func store(_ label: Label, for key: LabelKey, typography: Typography) {
+    lock.lock()
+    defer { lock.unlock() }
+    if self.typography != typography {
+      self.typography = typography
+      entries = [:]
+      labels = [:]
+    }
+    if labels.count >= Self.capacity { labels = [:] }
+    labels[key] = label
   }
 
   func entry(_ key: AnyHashable, typography: Typography) -> Entry? {
@@ -45,6 +80,7 @@ final class ShapingCache: @unchecked Sendable {
     if self.typography != typography {
       self.typography = typography
       entries = [:]
+      labels = [:]
     }
     if entries.count >= Self.capacity { entries = [:] }
     entries[key] = entry
