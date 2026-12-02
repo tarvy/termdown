@@ -74,6 +74,8 @@ struct TextQuote: Equatable {
 /// One run of changed lines between two texts: `old[old]` became `new[new]`. Either side is empty for a pure insertion
 /// or deletion.
 struct LineHunk: Equatable {
+  static let maxDiffProduct = 1_000_000
+
   var old: Range<Int>
   var new: Range<Int>
 
@@ -93,6 +95,11 @@ struct LineHunk: Equatable {
     }
     let oldLines = lines(old[start..<oldEnd])
     let newLines = lines(new[start..<newEnd])
+    // The line diff costs up to the product of the line counts: past this, as in a rewrite of a long draft, the trimmed
+    // middle is one run and marks in it are found again by their quotes.
+    guard oldLines.count * newLines.count <= maxDiffProduct else {
+      return [LineHunk(old: start..<oldEnd, new: start..<newEnd)]
+    }
     var removed = Set<Int>()
     var inserted = Set<Int>()
     for change in newLines.difference(from: oldLines) {
