@@ -139,6 +139,7 @@ public final class PDFSession: DocumentSession {
     renderer.onRendered = nil
     renderer.reset()
     autoScrollDeadline = nil
+    onRedraw = nil
   }
 
   func pageRendered(_ page: Int) {
