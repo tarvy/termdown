@@ -141,15 +141,15 @@ extension PDFSession {
 
   public func restoreMarks(_ saved: [PageMark], at now: UInt64) -> [InteractionEffect] {
     guard reviewIsOn, marks.isEmpty, !saved.isEmpty else { return [] }
-    var restored = PageMarks(restoring: saved)
-    let lost = restored.reanchor(in: allTexts)
-    marks = restored
-    var text = marks.isEmpty ? "" : "Restored \(marksCount) from your last review"
-    if !lost.isEmpty {
-      text += (text.isEmpty ? "" : "; ") + "\(lost.count) no longer \(lost.count == 1 ? "matches" : "match") the PDF"
-      log("pdf \(file.lastPathComponent): \(lost.count) saved mark(s) no longer match")
+    marks = PageMarks(restoring: saved)
+    guard !marks.isEmpty else { return [] }
+    restoring = marks.count
+    marksAwaitText = true
+    if !isReadingText {
+      if texts.allSatisfy({ $0 != nil }) { return anchorMarks(to: texts.map { $0 ?? "" }, at: now) }
+      readAllText()
     }
-    return [.redrawAll] + (text.isEmpty ? [] : show(text, kind: lost.isEmpty ? .info : .error, at: now))
+    return [.redrawStatusBar]
   }
 
   public func cancelReview(message: String, at now: UInt64) -> [InteractionEffect] {
@@ -237,7 +237,8 @@ extension PDFSession {
         seq: mark.seq, key: hotkey?.key ?? "?", label: mark.label,
         color: hotkey.map { $0.color.isEmpty ? "#9ca3af" : $0.color } ?? "#9ca3af",
         quote: MarksListRow.quote(of: mark.quote), note: mark.note, line: mark.page + 1)
-      row.place = "p\(mark.page + 1)"
+      // An unmatched mark's page is where it last was.
+      row.place = "p\(mark.page + 1)\(mark.isUnmatched ? "?" : "")"
       return row
     }
   }
@@ -314,6 +315,10 @@ extension PDFSession {
       let mark = marks.marks.first(where: { $0.seq == list.rows[index].seq })
     else { return [] }
     marksList = nil
+    if mark.isUnmatched {
+      return [.redrawAll] + goToPage(mark.page)
+        + show("Its text is not in this version of the PDF; x in the list removes it", kind: .info, at: clock())
+    }
     let run = PageRange(page: mark.page, range: mark.range)
     var effects: [InteractionEffect] = [.redrawAll] + setSelection([run])
     if let rect = viewRects(run).first { effects += reveal(rect, centered: true) }

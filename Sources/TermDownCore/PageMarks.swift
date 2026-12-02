@@ -14,10 +14,13 @@ public struct PageMark: Codable, Equatable, Sendable {
   public var label: String
   public var note: String?
   public var seq: Int
+  /// True when the quote was not found in the last version of the document read. The mark keeps its last place and is
+  /// looked for again on the next change; it is absent from files written before marks could be unmatched.
+  public var unmatched: Bool?
 
   public init(
     page: Int, start: Int, end: Int, quote: String, prefix: String, suffix: String, type: String, label: String,
-    note: String? = nil, seq: Int
+    note: String? = nil, seq: Int, unmatched: Bool? = nil
   ) {
     self.page = page
     self.start = start
@@ -29,9 +32,11 @@ public struct PageMark: Codable, Equatable, Sendable {
     self.label = label
     self.note = note
     self.seq = seq
+    self.unmatched = unmatched
   }
 
   public var range: Range<Int> { start..<end }
+  public var isUnmatched: Bool { unmatched == true }
 }
 
 /// One mark of a paged document as the agent reads it in the edits file. `text`, `prefix` and `suffix` are quoted from
@@ -48,10 +53,12 @@ public struct PageAnnotation: Equatable, Sendable, Encodable {
   public var prefix: String
   public var suffix: String
   public var seq: Int
+  /// The text is no longer in the PDF; written only when true.
+  public var unmatched: Bool
 
   public init(
     type: String, label: String, text: String, note: String?, page: Int, location: String, prefix: String,
-    suffix: String, seq: Int
+    suffix: String, seq: Int, unmatched: Bool = false
   ) {
     self.type = type
     self.label = label
@@ -62,10 +69,11 @@ public struct PageAnnotation: Equatable, Sendable, Encodable {
     self.prefix = prefix
     self.suffix = suffix
     self.seq = seq
+    self.unmatched = unmatched
   }
 
   enum CodingKeys: String, CodingKey {
-    case type, label, text, note, page, location, prefix, suffix, seq
+    case type, label, text, note, page, location, prefix, suffix, seq, unmatched
   }
 
   public func encode(to encoder: Encoder) throws {
@@ -79,6 +87,7 @@ public struct PageAnnotation: Equatable, Sendable, Encodable {
     try c.encode(prefix, forKey: .prefix)
     try c.encode(suffix, forKey: .suffix)
     try c.encode(seq, forKey: .seq)
+    if unmatched { try c.encode(true, forKey: .unmatched) }
   }
 }
 
@@ -105,18 +114,43 @@ public enum PageAnchor {
 
   /// The mark moved to where its quote is now: left alone when the text at its range still matches, otherwise the
   /// occurrence on its own page whose surrounding text best matches the saved context (nearest the old place on a
-  /// tie), then the best one on any page (nearest page on a tie). Nil when the quote is nowhere in the document.
+  /// tie), then the best one on any page (nearest page on a tie). When the exact quote is nowhere, the same search
+  /// runs ignoring whitespace and hyphens at line ends, so rewrapped text is still found. Nil when the quote is
+  /// nowhere in the document.
   public static func reanchor(_ mark: PageMark, in pages: [String]) -> PageMark? {
     guard !mark.quote.isEmpty else { return nil }
     if pages.indices.contains(mark.page), let found = excerpt(pages[mark.page], range: mark.range),
       found.quote == mark.quote
     {
-      return mark
+      var kept = mark
+      kept.unmatched = nil
+      return kept
     }
+    let loose = LooseText(mark.quote, joiningHyphens: true).units
+    guard
+      let best = bestOccurrence(of: mark, in: pages, finding: { occurrences(of: mark.quote, in: $0) })
+        ?? (loose.isEmpty
+          ? nil : bestOccurrence(of: mark, in: pages, finding: { looseOccurrences(of: loose, in: $0) })),
+      let found = excerpt(pages[best.page], range: best.range)
+    else { return nil }
+    var moved = mark
+    moved.page = best.page
+    moved.start = best.range.lowerBound
+    moved.end = best.range.upperBound
+    moved.quote = found.quote
+    moved.prefix = found.prefix
+    moved.suffix = found.suffix
+    moved.unmatched = nil
+    return moved
+  }
+
+  static func bestOccurrence(
+    of mark: PageMark, in pages: [String], finding: (String) -> [Range<Int>]
+  ) -> (page: Int, range: Range<Int>)? {
     var best: (page: Int, range: Range<Int>, score: Int, distance: Int)?
     let order = pages.indices.sorted { abs($0 - mark.page) < abs($1 - mark.page) }
     for page in order {
-      for range in occurrences(of: mark.quote, in: pages[page]) {
+      for range in finding(pages[page]) {
         let score = contextScore(mark, at: range, in: pages[page])
         let distance = abs(page - mark.page) * 1_000_000 + abs(range.lowerBound - mark.start)
         if best.map({ score > $0.score || (score == $0.score && distance < $0.distance) }) ?? true {
@@ -126,14 +160,65 @@ public enum PageAnchor {
       // The mark's own page wins whenever its quote is still there.
       if page == mark.page, best != nil { break }
     }
-    guard let best, let found = excerpt(pages[best.page], range: best.range) else { return nil }
-    var moved = mark
-    moved.page = best.page
-    moved.start = best.range.lowerBound
-    moved.end = best.range.upperBound
-    moved.prefix = found.prefix
-    moved.suffix = found.suffix
-    return moved
+    return best.map { ($0.page, $0.range) }
+  }
+
+  /// Text with whitespace left out, and optionally hyphens that end a line, keeping where each unit was.
+  struct LooseText {
+    var units: [UInt16] = []
+    var offsets: [Int] = []
+
+    init(_ text: String, joiningHyphens: Bool) {
+      let all = Array(text.utf16)
+      var index = 0
+      while index < all.count {
+        defer { index += 1 }
+        let unit = all[index]
+        if Self.isSpace(unit) { continue }
+        if joiningHyphens, Self.isHyphen(unit) {
+          var next = index + 1
+          while next < all.count, Self.isSpace(all[next]), !Self.isNewline(all[next]) { next += 1 }
+          if next < all.count, Self.isNewline(all[next]) { continue }
+        }
+        units.append(unit)
+        offsets.append(index)
+      }
+    }
+
+    static func isSpace(_ unit: UInt16) -> Bool {
+      guard let scalar = Unicode.Scalar(unit) else { return false }
+      return CharacterSet.whitespacesAndNewlines.contains(scalar)
+    }
+
+    static func isNewline(_ unit: UInt16) -> Bool {
+      guard let scalar = Unicode.Scalar(unit) else { return false }
+      return CharacterSet.newlines.contains(scalar)
+    }
+
+    static func isHyphen(_ unit: UInt16) -> Bool {
+      unit == 0x2D || unit == 0xAD || unit == 0x2010 || unit == 0x2011
+    }
+  }
+
+  /// Every place `quote` (already loose) appears in `text` once whitespace is ignored, with and without hyphens at
+  /// line ends, as UTF-16 ranges of `text`.
+  static func looseOccurrences(of quote: [UInt16], in text: String) -> [Range<Int>] {
+    var found: [Range<Int>] = []
+    for joining in [true, false] {
+      let page = LooseText(text, joiningHyphens: joining)
+      guard quote.count <= page.units.count else { continue }
+      var start = 0
+      while start + quote.count <= page.units.count {
+        if page.units[start] == quote[0], Array(page.units[start..<(start + quote.count)]) == quote {
+          let range = page.offsets[start]..<(page.offsets[start + quote.count - 1] + 1)
+          if !found.contains(where: { $0.overlaps(range) }) { found.append(range) }
+          start += quote.count
+        } else {
+          start += 1
+        }
+      }
+    }
+    return found.sorted { $0.lowerBound < $1.lowerBound }
   }
 
   /// Every non-overlapping place `quote` appears in `text`, as UTF-16 ranges.
@@ -210,11 +295,12 @@ public struct PageMarks: Equatable, Sendable {
     marks.removeAll { $0.seq == seq }
   }
 
-  /// Drops every mark that overlaps `range` on `page`, and returns them.
+  /// Drops every matched mark that overlaps `range` on `page`, and returns them. Unmatched marks have no text there.
   @discardableResult
   public mutating func remove(page: Int, overlapping range: Range<Int>) -> [PageMark] {
-    let gone = marks.filter { $0.page == page && $0.range.overlaps(range) }
-    marks.removeAll { $0.page == page && $0.range.overlaps(range) }
+    let hit: (PageMark) -> Bool = { !$0.isUnmatched && $0.page == page && $0.range.overlaps(range) }
+    let gone = marks.filter(hit)
+    marks.removeAll(where: hit)
     return gone
   }
 
@@ -222,19 +308,20 @@ public struct PageMarks: Equatable, Sendable {
     marks = []
   }
 
-  /// Moves every mark to where its quote is in `pages` now, and returns the marks whose quote is gone, which are
-  /// dropped.
+  /// The marks whose quote was not found in the last text they were anchored to.
+  public var unmatched: [PageMark] { marks.filter(\.isUnmatched) }
+
+  /// Moves every mark to where its quote is in `pages` now. A mark whose quote is gone is kept, flagged unmatched at
+  /// its last place, and looked for again next time. Returns the unmatched marks.
   @discardableResult
   public mutating func reanchor(in pages: [String]) -> [PageMark] {
-    var lost: [PageMark] = []
-    marks = marks.compactMap { mark in
-      guard let moved = PageAnchor.reanchor(mark, in: pages) else {
-        lost.append(mark)
-        return nil
-      }
-      return moved
+    marks = marks.map { mark in
+      if let moved = PageAnchor.reanchor(mark, in: pages) { return moved }
+      var kept = mark
+      kept.unmatched = true
+      return kept
     }
-    return lost
+    return unmatched
   }
 
   /// The marks as the agent reads them, in press order. `file` is the document's path.
@@ -242,7 +329,8 @@ public struct PageMarks: Equatable, Sendable {
     marks.map {
       PageAnnotation(
         type: $0.type, label: $0.label, text: $0.quote, note: $0.note, page: $0.page + 1,
-        location: "@\(file) page \($0.page + 1)", prefix: $0.prefix, suffix: $0.suffix, seq: $0.seq)
+        location: "@\(file) page \($0.page + 1)", prefix: $0.prefix, suffix: $0.suffix, seq: $0.seq,
+        unmatched: $0.isUnmatched)
     }
   }
 }

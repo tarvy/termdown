@@ -310,7 +310,23 @@ final class PDFSessionTests: XCTestCase {
 
   // MARK: Reloading
 
-  func testAReloadMovesMarksToTheirQuoteAndReportsTheLostOnes() throws {
+  /// Runs the main queue until the session has read the text of every page, and returns what it reported meanwhile.
+  @discardableResult
+  func readText(_ session: PDFSession) -> [InteractionEffect] {
+    var reported: [InteractionEffect] = []
+    session.onEffects = { reported += $0 }
+    let deadline = Date().addingTimeInterval(5)
+    while session.isReadingText, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    XCTAssertFalse(session.isReadingText, "the text was read in time")
+    return reported
+  }
+
+  func isMark(_ highlight: PDFHighlight) -> Bool {
+    if case .mark = highlight.kind { return true }
+    return false
+  }
+
+  func testAReloadMovesMarksToTheirQuoteAndKeepsTheUnmatchedOnes() throws {
     let session = try makeSession()
     connect(session)
     _ = key("m", session)
@@ -326,15 +342,66 @@ final class PDFSessionTests: XCTestCase {
     let effects = session.reload(at: 10)
     XCTAssertTrue(effects.contains(.layoutChanged))
     XCTAssertEqual(session.pageCount, 4)
-    XCTAssertEqual(session.marks.count, 1)
+    XCTAssertFalse(
+      session.highlights(on: [0, 1, 2, 3]).contains(where: isMark),
+      "marks are not drawn at stale places while the new text is read")
+    let reported = readText(session)
+    XCTAssertTrue(reported.contains(.redrawAll))
+    XCTAssertEqual(session.marks.count, 2, "the unmatched mark is kept")
     let moved = try XCTUnwrap(session.marks.marks.first)
     XCTAssertEqual(moved.page, 2)
     XCTAssertEqual(moved.quote, "noon")
     XCTAssertEqual(moved.range, try range(of: "noon", page: 2, in: session))
+    XCTAssertEqual(session.marks.unmatched.map(\.quote), ["last of all"])
+    XCTAssertEqual(session.savedMarks.last?.isUnmatched, true, "and saved as unmatched")
     let report = try XCTUnwrap(session.status.message)
     XCTAssertEqual(report.kind, .error)
     XCTAssertTrue(report.text.contains("1 mark no longer matches"), report.text)
     XCTAssertTrue(report.text.contains("\"last of all\""), report.text)
+    XCTAssertEqual(session.markRows().map(\.place), ["p3?", "p3"], "the list shows the unmatched one")
+
+    // The text comes back in a later version, and the mark with it.
+    PDFFixture.write(Self.pages, to: file)
+    _ = session.reload(at: 20)
+    readText(session)
+    XCTAssertTrue(session.marks.unmatched.isEmpty)
+    XCTAssertEqual(session.marks.marks.last?.range, try range(of: "last of all", page: 2, in: session))
+  }
+
+  func testAMarkSurvivesARewrap() throws {
+    let session = try makeSession()
+    connect(session)
+    _ = key("m", session)
+    _ = session.select(page: 0, range: try range(of: "brown fox jumps.", page: 0, in: session))
+    _ = key("1", session)
+    XCTAssertEqual(session.marks.count, 1)
+    PDFFixture.write(
+      [["The quick brown", "fox jumps. Over the", "lazy dog today."], Self.pages[1], Self.pages[2]], to: file)
+    _ = session.reload(at: 10)
+    readText(session)
+    let mark = try XCTUnwrap(session.marks.marks.first)
+    XCTAssertFalse(mark.isUnmatched)
+    XCTAssertEqual(mark.page, 0)
+    XCTAssertEqual(mark.quote.split(whereSeparator: \.isWhitespace).joined(separator: " "), "brown fox jumps.")
+  }
+
+  func testAReloadToAPDFWithoutTextKeepsTheMarksAsTheyWere() throws {
+    let session = try makeSession()
+    connect(session)
+    _ = key("m", session)
+    _ = session.select(page: 0, range: try range(of: "quick", page: 0, in: session))
+    _ = key("1", session)
+    let before = session.savedMarks
+    PDFFixture.write([[], [], []], to: file)
+    _ = session.reload(at: 10)
+    readText(session)
+    XCTAssertEqual(session.savedMarks, before, "nothing is unmatched against pages with no text yet")
+    XCTAssertTrue(session.status.message?.text.contains("no text") == true, session.status.message?.text ?? "")
+    PDFFixture.write(Self.pages, to: file)
+    _ = session.reload(at: 20)
+    readText(session)
+    XCTAssertEqual(session.savedMarks, before)
+    XCTAssertTrue(session.highlights(on: [0]).contains(where: isMark), "and they show again")
   }
 
   func testAReloadOfAnUnreadableFileKeepsTheOldDocument() throws {
@@ -343,6 +410,24 @@ final class PDFSessionTests: XCTestCase {
     _ = session.reload(at: 1)
     XCTAssertEqual(session.pageCount, 3)
     XCTAssertEqual(session.status.message?.text, "Cannot read doc.pdf")
+  }
+
+  func testAReloadClosesTheNoteDialog() throws {
+    let session = try makeSession()
+    connect(session)
+    _ = key("m", session)
+    _ = session.select(page: 0, range: try range(of: "lazy dog", page: 0, in: session))
+    _ = key("9", session)
+    XCTAssertNotNil(session.chrome.noteDialog)
+    _ = session.reload(at: 5)
+    XCTAssertNil(session.chrome.noteDialog)
+    XCTAssertNil(session.noteField)
+    _ = session.handle(.key(.enter), at: 6)
+    XCTAssertTrue(session.marks.isEmpty, "Enter after the reload marks nothing")
+  }
+
+  func testLoggedQuotesHaveNoControlCharacters() {
+    XCTAssertEqual(PDFSession.logQuote("a\u{1B}[31mb\u{7}\nc"), "\"a[31mb c\"")
   }
 
   func testRestoringSavedMarksReanchorsThem() throws {
@@ -357,7 +442,10 @@ final class PDFSessionTests: XCTestCase {
         page: 0, start: 0, end: 3, quote: "gone", prefix: "", suffix: "", type: "delete", label: "Delete", seq: 5),
     ]
     _ = session.restoreMarks(saved, at: 1)
-    XCTAssertEqual(session.marks.marks.map(\.page), [1])
-    XCTAssertEqual(session.status.message?.text, "Restored 1 mark from your last review; 1 no longer matches the PDF")
+    readText(session)
+    XCTAssertEqual(session.marks.marks.map(\.page), [1, 0])
+    XCTAssertEqual(session.marks.unmatched.map(\.quote), ["gone"])
+    XCTAssertEqual(
+      session.status.message?.text, "Restored 2 marks from your last review; 1 no longer matches the PDF: \"gone\"")
   }
 }

@@ -26,6 +26,8 @@ public struct PageRange: Hashable, Sendable, Comparable {
 public final class PDFSession: DocumentSession {
   public static let lineRows = ViewerInteraction.lineRows
   public static let findLimit = 5000
+  /// Pages find reads on the main thread while the rest of the text is still being read in the background.
+  static let pagesReadForFind = 8
 
   struct Press {
     var start: CGPoint
@@ -49,6 +51,9 @@ public final class PDFSession: DocumentSession {
   public var timing = InteractionTiming()
   public var hotkeys: [ReviewHotkey]
   public var onRedraw: ((CGRect) -> Void)?
+  public var onEffects: (([InteractionEffect]) -> Void)?
+  /// The time for messages shown after background work, in the host's clock.
+  public var clock: () -> UInt64 = { DispatchTime.now().uptimeNanoseconds }
   /// Where `h` and Backspace go: the Markdown file the PDF was opened from.
   public let returnTo: URL?
   public var log: (String) -> Void = { _ in }
@@ -56,6 +61,15 @@ public final class PDFSession: DocumentSession {
   let renderer: PDFPageRenderer
   let pdfCanvas: PDFCanvas
   var texts: [String?]
+  let textReader = PDFTextReader()
+  /// Every page's text is being read in the background.
+  public internal(set) var isReadingText = false
+  /// The marks are not yet anchored to the document's current text: they are not drawn until they are.
+  public internal(set) var marksAwaitText = false
+  /// How many marks were restored from disk, while they wait for the text to be anchored to.
+  var restoring: Int?
+  /// The find matches cover only the pages whose text was read when it ran.
+  var findIsPartial = false
   var copyOnSelect: Bool
 
   public internal(set) var selection: [PageRange] = []
@@ -110,6 +124,7 @@ public final class PDFSession: DocumentSession {
     renderer.onRendered = { [weak self] page in
       MainActor.assumeIsolated { self?.pageRendered(page) }
     }
+    readAllText()
   }
 
   static func geometries(of document: PDFDocument) -> [PDFPageGeometry] {
@@ -133,13 +148,14 @@ public final class PDFSession: DocumentSession {
     return text
   }
 
-  var allTexts: [String] { (0..<pageCount).map { text(of: $0) } }
-
   public func close() {
     renderer.onRendered = nil
     renderer.reset()
+    textReader.cancel()
+    isReadingText = false
     autoScrollDeadline = nil
     onRedraw = nil
+    onEffects = nil
   }
 
   func pageRendered(_ page: Int) {
@@ -238,11 +254,16 @@ public final class PDFSession: DocumentSession {
 
   // MARK: Reloading
 
-  /// Reads the file again: the place stays on the same page, the selection goes, find runs again and every mark moves
-  /// to where its quote is now. Marks whose quote is gone are dropped and reported.
+  /// Reads the file again: the place stays on the same page, the selection and an open note dialog go, and find runs
+  /// again. The marks move to where their quotes are once the new text has been read in the background; a mark whose
+  /// quote is gone is kept as unmatched and reported. A file that cannot be read, or has no pages, is one still being
+  /// written: everything stays as it was until the next change.
   public func reload(at now: UInt64) -> [InteractionEffect] {
     guard let fresh = PDFDocument(url: file), !fresh.isLocked else {
       return show("Cannot read \(file.lastPathComponent)", kind: .error, at: now)
+    }
+    guard fresh.pageCount > 0 else {
+      return show("\(file.lastPathComponent) has no pages yet", kind: .info, at: now)
     }
     let anchor = layout.anchor(at: offset)
     document = fresh
@@ -254,22 +275,74 @@ public final class PDFSession: DocumentSession {
     selection = []
     press = nil
     autoScrollDeadline = nil
+    // The dialog quotes text that may have changed; Enter would mark whatever is at the old place now.
+    noteField = nil
+    pendingNote = nil
+    if !marks.isEmpty { marksAwaitText = true }
+    readAllText()
     var effects: [InteractionEffect] = [.layoutChanged]
     effects += setOffset(layout.offset(for: anchor), force: true)
     if let query = findQuery, !query.isEmpty { loadMatches(query, near: offset) }
-    var report: [InteractionEffect] = []
-    if !marks.isEmpty {
-      let lost = marks.reanchor(in: allTexts)
-      if !lost.isEmpty {
-        let quotes = lost.map { "\"\(MarksListRow.quote(of: $0.quote))\"" }.joined(separator: ", ")
-        log("pdf \(file.lastPathComponent): \(lost.count) mark(s) no longer match: \(quotes)")
-        let count = lost.count == 1 ? "1 mark no longer matches" : "\(lost.count) marks no longer match"
-        report = show(
-          "\(count) the PDF and \(lost.count == 1 ? "was" : "were") removed: \(quotes)", kind: .error, at: now)
-      }
-      refreshMarksList()
+    return effects + [.redrawAll, .redrawStatusBar]
+  }
+
+  /// Starts reading every page's text in the background; `textRead` takes it from there.
+  func readAllText() {
+    isReadingText = true
+    textReader.read(file) { [weak self] pages in self?.textRead(pages) }
+  }
+
+  func textRead(_ pages: [String]?) {
+    isReadingText = false
+    // Nil or another page count: the file changed again under the reader, and its reload reads it again.
+    guard let pages, pages.count == pageCount else { return }
+    for (index, text) in pages.enumerated() where texts[index] == nil { texts[index] = text }
+    var effects: [InteractionEffect] = []
+    if findIsPartial, let query = findQuery, !query.isEmpty {
+      loadMatches(query, near: offset)
+      effects += [.redrawAll, .redrawStatusBar]
     }
-    return effects + [.redrawAll] + report + [.redrawStatusBar]
+    effects += anchorMarks(to: pages, at: clock())
+    if !effects.isEmpty { onEffects?(effects) }
+  }
+
+  /// Moves the marks waiting for the text to where their quotes are in `pages`, and says which no longer match.
+  /// Pages with no text at all are a document still being written: the marks wait for the next version.
+  func anchorMarks(to pages: [String], at now: UInt64) -> [InteractionEffect] {
+    guard marksAwaitText else { return [] }
+    if pages.allSatisfy({ $0.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty }) {
+      log("pdf \(file.lastPathComponent): no text; \(marks.count) mark(s) kept as they were")
+      return show("\(file.lastPathComponent) has no text yet: marks kept as they were", kind: .info, at: now)
+    }
+    marksAwaitText = false
+    let restored = restoring
+    restoring = nil
+    let unmatched = marks.reanchor(in: pages)
+    refreshMarksList()
+    let quotes = unmatched.map { Self.logQuote($0.quote) }.joined(separator: ", ")
+    if !unmatched.isEmpty {
+      log("pdf \(file.lastPathComponent): \(unmatched.count) mark(s) no longer match: \(quotes)")
+    }
+    let effects: [InteractionEffect] = [.redrawAll, .redrawStatusBar]
+    let one = unmatched.count == 1
+    let noLonger = one ? "no longer matches" : "no longer match"
+    if restored != nil {
+      var text = marks.isEmpty ? "" : "Restored \(marksCount) from your last review"
+      if !unmatched.isEmpty { text += "; \(unmatched.count) \(noLonger) the PDF: \(quotes)" }
+      return effects + (text.isEmpty ? [] : show(text, kind: unmatched.isEmpty ? .info : .error, at: now))
+    }
+    guard !unmatched.isEmpty else { return effects }
+    let count = one ? "1 mark" : "\(unmatched.count) marks"
+    let until = one ? "it does" : "they do"
+    return effects + show("\(count) \(noLonger) the PDF, kept until \(until): \(quotes)", kind: .error, at: now)
+  }
+
+  /// A quote as it may go in a log or the status bar: on one line, shortened, without control characters.
+  static func logQuote(_ text: String) -> String {
+    let flat = MarksListRow.quote(of: text)
+    let clean = String(
+      String.UnicodeScalarView(flat.unicodeScalars.filter { $0.properties.generalCategory != .control }))
+    return "\"\(clean)\""
   }
 
   // MARK: Text and highlights
@@ -305,7 +378,7 @@ public final class PDFSession: DocumentSession {
   func highlights(on pages: [Int]) -> [PDFHighlight] {
     let shown = Set(pages)
     var result: [PDFHighlight] = []
-    for mark in marks.marks where shown.contains(mark.page) {
+    for mark in marks.marks where !marksAwaitText && !mark.isUnmatched && shown.contains(mark.page) {
       let color = parseHexColor(hotkeys.first { $0.type == mark.type }?.color ?? "") ?? RGB(hex: 0x9ca3af)
       result.append(PDFHighlight(kind: .mark(color), rects: viewRects(PageRange(page: mark.page, range: mark.range))))
     }
@@ -428,7 +501,17 @@ public final class PDFSession: DocumentSession {
     let options: NSString.CompareOptions =
       ViewerInteraction.isCaseSensitive(query) ? [.literal] : [.caseInsensitive, .diacriticInsensitive]
     var found: [PageRange] = []
-    pages: for page in 0..<pageCount {
+    // While the text is read in the background, only a few unread pages are read here, nearest the view first; the
+    // matches are found again once all of it is in.
+    let topPage = layout.frames.isEmpty ? 0 : layout.nearestPage(to: top)
+    var unread = Set((0..<pageCount).filter { texts[$0] == nil })
+    if isReadingText {
+      unread.subtract(unread.sorted { abs($0 - topPage) < abs($1 - topPage) }.prefix(Self.pagesReadForFind))
+    } else {
+      unread = []
+    }
+    findIsPartial = !unread.isEmpty
+    pages: for page in 0..<pageCount where !unread.contains(page) {
       let text = self.text(of: page) as NSString
       var search = NSRange(location: 0, length: text.length)
       while search.length > 0 {
@@ -441,7 +524,6 @@ public final class PDFSession: DocumentSession {
       }
     }
     matches = found
-    let topPage = layout.frames.isEmpty ? 0 : layout.nearestPage(to: top)
     currentMatch = found.isEmpty ? nil : found.firstIndex { $0.page >= topPage } ?? 0
   }
 
