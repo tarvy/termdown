@@ -17,6 +17,7 @@
 - **Matches your Rex theme.** Every color comes from your current Rex theme and updates when you switch themes or between light and dark.
 - **Stays in sync.** The preview reloads when the file changes and keeps your place, so you can watch a plan or README update as you or an agent edits it.
 - **Works with coding agents.** One command teaches Claude Code, Codex, Pi, OpenCode, the Devin CLI and cursor-agent to open the Markdown they write for you in a preview.
+- **PDFs too.** `termdown report.pdf` shows a PDF as designed, page by page, with selection, find and review marks.
 - **Leaves everything else alone.** Markdown files opened from Finder or any other app still open in your usual editor.
 
 ## Requirements
@@ -202,6 +203,16 @@ Review turns a preview into a markup surface for a draft you are working on with
 
 **Own pane only.** An agent works only in the tab of its own pane (`$REX_BLOCK`, shown by `rex whoami --json`) and runs termdown from its own shell, so the preview opens beside it. `termdown review --check FILE` judges that tab alone and changes nothing. It prints `REVIEW:` (`READY`; `OPEN`, under review in a preview in this tab; `LOCKED`, under review in a preview in another tab or session; `NO_REX`; `NO_FILE`), `PREVIEW:` (`here` when a preview in this tab shows the file, `none`, or `unknown`), `CONNECTED:` (whether this pane's agent is connected to that preview through `/ide`) and the `NEXT:` step. Agents say a draft is open only after it prints `PREVIEW: here`. When `CONNECTED:` is not `yes`, the agent types `/ide` into its own prompt without sending it, so you press Enter and pick the termdown preview.
 
+## PDFs
+
+`termdown file.pdf`, `termdown view file.pdf` and `termdown open file.pdf` show a PDF, as does a link to one in a Markdown preview. Pages are drawn by Apple's PDFKit, stacked with a small gap and fitted to the pane's width, and they reload when the file changes.
+
+`j`, `k`, the wheel, `d`, `u`, Space and `b` scroll; `]` and `[` (or Right and Left) move a page; `g` and `G` go to the start and end. Drag to select text, double-click for a word, triple-click for a line; `y` or Cmd-C copies. `/` or Cmd-F finds, `n` and `N` step through the matches. `h` or Backspace returns to the Markdown file a link came from.
+
+Review works as it does for Markdown: `m`, then select and press `1` to `9`, `M` for the marks list, `U`, `x` and `s`. A mark remembers its page and the passage, and the pass names each one as `@file page N`. A PDF cannot be edited in place, so the agent is asked to edit the PDF's source. When the PDF changes, each mark is found again by its text, first on its own page and then anywhere; a line break or hyphen added by rewrapping does not stop a match. A mark whose text is gone is kept, shown as `p3?` in the marks list and named on the bar, and comes back if a later version has the text again.
+
+Not yet for PDFs: zoom, links and annotations inside the PDF, typing edits (`i`), asking the agent (`a`), changes since the last pass (`D`), and editing a note or type from the marks list.
+
 ## Commands
 
 ### Setup
@@ -289,9 +300,9 @@ termdown config unset editor
 
 ## Links
 
-- Links to other Markdown files open in the preview. Backspace goes back.
+- Links to other Markdown files and to PDFs open in the preview. Backspace goes back.
 - Web and mailto links open in your browser or mail app.
-- Links to local files open only when the target is an image, audio or video, a PDF, or plain text. Scripts, apps, HTML, and SVG are blocked.
+- Links to local files open only when the target is an image, audio or video, or plain text. Scripts, apps, HTML, and SVG are blocked.
 
 ## Keys
 

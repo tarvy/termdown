@@ -1,6 +1,7 @@
 import Foundation
 import TermDownCore
 import TermDownInteraction
+import TermDownPDF
 import XCTest
 
 @testable import TermDownHost
@@ -74,6 +75,64 @@ final class EditorHostTests: XCTestCase {
     spin(ViewerHost.editorSaveGrace + 0.2)
     XCTAssertNotEqual(fixture.status, ViewerHost.liveBufferNotice)
     XCTAssertEqual(fixture.host.interaction.source, "# Typing again\n")
+  }
+
+  // MARK: While a PDF is shown
+
+  private func showPDF(_ fixture: EditorFixture) -> URL {
+    let file = fixture.hostFixture.directory.url.appendingPathComponent("report.pdf")
+    writeTestPDF([["The quick brown fox."]], to: file)
+    fixture.host.perform(.loadDocument(file))
+    return file
+  }
+
+  func testEditorMessagesWhileAPDFIsShownStillReachTheMarkdown() throws {
+    let fixture = try EditorFixture()
+    let token = fixture.launchNeovim()
+    fixture.host.receiveEditor(.buffer(fixture.envelope(token, 1), text: try fixture.writeBuffer("# Unsaved\n")))
+    settled(fixture)
+    _ = showPDF(fixture)
+    XCTAssertNotNil(fixture.host.document)
+    try fixture.hostFixture.directory.write("main.md", "# Saved\n")
+    fixture.host.receiveEditor(.clean(fixture.envelope(token, 2)))
+    XCTAssertNotNil(fixture.host.document, "the PDF stays")
+    XCTAssertFalse(fixture.host.interaction.liveBuffer)
+    fixture.host.receive(Array("h".utf8))
+    settled(fixture)
+    XCTAssertNil(fixture.host.document)
+    XCTAssertEqual(fixture.host.interaction.source, "# Saved\n")
+    try fixture.hostFixture.directory.write("main.md", "# An agent's pass\n")
+    fixture.host.fileChanged()
+    settled(fixture)
+    XCTAssertEqual(fixture.host.interaction.source, "# An agent's pass\n", "a later change on disk shows")
+    XCTAssertNotEqual(fixture.status, ViewerHost.liveBufferNotice)
+  }
+
+  func testGoingBackFromAPDFShowsTheEditorsUnsavedText() throws {
+    let fixture = try EditorFixture()
+    let token = fixture.launchNeovim()
+    _ = showPDF(fixture)
+    fixture.host.receiveEditor(
+      .buffer(fixture.envelope(token, 1), text: try fixture.writeBuffer("# Typed meanwhile\n")))
+    XCTAssertNotNil(fixture.host.document)
+    fixture.host.receive(Array("h".utf8))
+    settled(fixture)
+    XCTAssertTrue(fixture.host.interaction.liveBuffer)
+    XCTAssertEqual(fixture.host.interaction.source, "# Typed meanwhile\n", "not the text on disk")
+  }
+
+  func testAnEditorEndingWhileAPDFIsShownLeavesThePDFAsItIs() throws {
+    let fixture = try EditorFixture()
+    let token = fixture.launchNeovim()
+    _ = showPDF(fixture)
+    let session = try XCTUnwrap(fixture.host.document as? PDFSession)
+    let found = (session.text(of: 0) as NSString).range(of: "quick")
+    fixture.host.performDocument(session.select(page: 0, range: found.location..<(found.location + found.length)))
+    XCTAssertFalse(session.selection.isEmpty)
+    fixture.host.editorEnded(status: "Editor closed")
+    XCTAssertFalse(session.selection.isEmpty, "the PDF is not reloaded")
+    XCTAssertEqual(session.status.message?.text, "Editor closed")
+    _ = token
   }
 
   func testAnExternalChangeInANewLiveSessionWarnsWhileTheOldSessionsCheckIsPending() throws {

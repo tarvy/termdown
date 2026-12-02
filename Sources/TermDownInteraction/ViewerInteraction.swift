@@ -254,11 +254,15 @@ public struct ViewerInteraction {
   /// The legend and mark count the status bar shows while reviewing.
   var reviewBarContent: ReviewBarContent? {
     guard review.isOn else { return nil }
-    let legend = reviewHotkeys.map {
+    return ReviewBarContent(legend: Self.reviewLegend(reviewHotkeys), marks: review.marks.count)
+  }
+
+  /// The status bar legend for a set of review hotkeys, shared by every document kind.
+  public static func reviewLegend(_ hotkeys: [ReviewHotkey]) -> [LegendEntry] {
+    hotkeys.map {
       LegendEntry(
         key: $0.key, label: $0.label, short: Self.legendShort[$0.type], color: $0.color.isEmpty ? "#9ca3af" : $0.color)
     }
-    return ReviewBarContent(legend: legend, marks: review.marks.count)
   }
 
   /// The floating note dialog while a prompting hotkey waits for its note.
