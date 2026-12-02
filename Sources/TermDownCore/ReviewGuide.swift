@@ -41,16 +41,21 @@ public func reviewGuide(hotkeys: [ReviewHotkey] = ReviewHotkeys.load()) -> Strin
     4. Do not start another pass or wait for one. Every pass stands alone, and the user starts the next from TermDown.
        Carry on with the conversation.
     5. Say in your summary which annotations you applied and which you could not, and why. Never skip one silently.
+    6. A pass may end with a `Verdict:` line (and carry `verdict` in its edits file): the user's call on the draft as a
+       whole. `approved`: the draft is done; there may be nothing to apply. `approved with notes`: apply the marks, and
+       the draft is otherwise done. `changes requested`: apply the marks; the user expects to review it again. A pass
+       with no verdict says nothing either way.
 
     The edits file:
     ```
-    { "draft": "/abs/draft.md", "action": "finish",
+    { "draft": "/abs/draft.md", "action": "finish", "verdict": "request_changes",
       "annotations": [
         { "type": "delete", "label": "Delete", "text": "<exact highlighted text>", "note": null,
           "line": 12, "col_from": 17, "end_line": 12, "col_to": 32, "occurrence": 2, "seq": 3,
           "context": "<raw Markdown of the line(s) the selection touched>" } ],
       "manual_edits": { "note": "<already applied by the user>", "diff": "<unified diff>" } }
     ```
+    - `verdict` is there only when the user gave one: `approve`, `approve_with_notes` or `request_changes`.
     - `annotations` are the requests. `manual_edits` is context: changes the user already made and saved. Keep them as
       they are; do not revert, redo or comment on them. Where an annotation covers text they also edited by hand, the
       annotation is what they want.
