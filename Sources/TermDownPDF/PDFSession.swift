@@ -212,6 +212,9 @@ public final class PDFSession: DocumentSession {
     guard next != offset || force else { return [] }
     let page = currentPage
     offset = next
+    // Renders asked for pages more than a screen away are no longer worth drawing.
+    let near = visibleRect.insetBy(dx: 0, dy: -geometry.contentHeight)
+    renderer.keepRequests(for: Set(layout.pages(in: near)))
     return [.scroll(to: next)] + (page != currentPage ? [.redrawStatusBar] : [])
   }
 
