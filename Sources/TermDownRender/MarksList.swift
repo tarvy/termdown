@@ -19,6 +19,8 @@ public struct MarksListRow: Equatable, Sendable {
   public var note: String?
   /// The 1-based source line the mark starts on.
   public var line: Int
+  /// Where the mark is, shown in place of `L<line>` (`p3` for a PDF page).
+  public var place: String?
 
   public init(seq: Int, key: String, label: String, color: String, quote: String, note: String? = nil, line: Int) {
     self.seq = seq
@@ -182,7 +184,7 @@ public struct MarksList {
       context.setFillColor(color.cgColor)
       digit.draw(in: context, at: CGPoint(x: digitX, y: baseline(digit, in: band)))
 
-      let lineText = TextLine("L\(row.line)", font: textFont)
+      let lineText = TextLine(row.place ?? "L\(row.line)", font: textFont)
       let lineX = band.maxX - inset / 2 - lineText.width
       context.setFillColor(palette.statusMutedText.cgColor)
       lineText.draw(in: context, at: CGPoint(x: lineX, y: baseline(lineText, in: band)))
