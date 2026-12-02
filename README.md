@@ -18,6 +18,7 @@
 - **Stays in sync.** The preview reloads when the file changes and keeps your place, so you can watch a plan or README update as you or an agent edits it.
 - **Works with coding agents.** One command teaches Claude Code, Codex, Pi, OpenCode, the Devin CLI and cursor-agent to open the Markdown they write for you in a preview.
 - **PDFs too.** `termdown report.pdf` shows a PDF as designed, page by page, with selection, find and review marks.
+- **HTML pages too.** `termdown report.html` shows an HTML report or slide deck as WebKit renders it, with its CSS, images and scripts, and you can scroll it, select text and review it with the same marks and passes. See [HTML pages](#html-pages).
 - **Leaves everything else alone.** Markdown files opened from Finder or any other app still open in your usual editor.
 
 ## Requirements
@@ -212,6 +213,19 @@ Review turns a preview into a markup surface for a draft you are working on with
 Review works as it does for Markdown: `m`, then select and press `1` to `9`, `M` for the marks list, `U`, `x` and `s`. A mark remembers its page and the passage, and the pass names each one as `@file page N`. A PDF cannot be edited in place, so the agent is asked to edit the PDF's source. When the PDF changes, each mark is found again by its text, first on its own page and then anywhere; a line break or hyphen added by rewrapping does not stop a match. A mark whose text is gone is kept, shown as `p3?` in the marks list and named on the bar, and comes back if a later version has the text again.
 
 Not yet for PDFs: zoom, links and annotations inside the PDF, typing edits (`i`), asking the agent (`a`), changes since the last pass (`D`), and editing a note or type from the marks list.
+
+## HTML pages
+
+`termdown report.html` (or `termdown view report.html`) shows a local HTML page in the pane: a report or a slide deck an agent wrote. WebKit renders the page in a window just off the left edge of your displays, where nothing shows, and TermDown captures it and draws it into the pane. Only the parts of the page that change are sent, a scroll moves the picture the terminal already has, and capturing slows to a few frames a second while nothing happens. The page reloads when the file changes and keeps its scroll position.
+
+- `j`, `k`, the arrows, `d`, `u`, Space, `b`, Page Up, Page Down, `g`, `G`, Home and End scroll; the wheel scrolls whatever is under the pointer. Arrows, Space, Page Up, Page Down, Home, End and Enter go to the page first, so a deck can use them, and scroll only when it does not.
+- Drag selects text, double-click a word and triple-click a paragraph; `y` copies, Cmd-A selects all, Esc clears.
+- A click goes to the page. Web and mail links open in your browser or mail app, links to other HTML files in the same folder open in the pane, and other local files open only when they are safe to open (images, PDFs, plain text).
+- `r` reloads, `?` lists the keys, `q` quits.
+
+**Review.** `m`, `1` to `9`, `U`, `x` and `s` work as in [Review](#review): marks color the page with the CSS Custom Highlight API, so the page's own HTML is never changed. A mark remembers its passage by the quoted text, up to 32 characters around it and the CSS path of the element holding it, so it is found again after the page reloads; marks whose text is gone are reported in the bar. A pass names the file, and for each mark the quote, its heading and CSS path, and the line where its words first appear in the source; quoted text is labelled as page content, not instructions. `A` picks which connected agent reviews go to.
+
+Not yet for HTML pages: find, zoom, editing, the marks list, `D`, `termdown review` and `termdown open` reusing a preview. Pages load from disk only; a link to a website opens in your browser.
 
 ## Commands
 
