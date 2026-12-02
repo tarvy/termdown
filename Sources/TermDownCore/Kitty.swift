@@ -4,21 +4,47 @@ public enum Kitty {
   private static let start = "\u{1b}_G"
   private static let end = "\u{1b}\\"
 
+  /// The largest base64 payload one escape sequence carries; a longer direct payload goes out in chunks.
+  public static let chunkSize = 4096
+
   public enum Medium: Equatable, Sendable {
     case temporaryFile(String)
     case sharedMemory(String)
+    /// Pixels carried in the escape sequence itself, zlib-compressed (`o=z`), for a terminal that cannot read this
+    /// machine's files or shared memory.
+    case direct(DirectPixels)
 
-    var key: String {
+    var transmission: String {
       switch self {
-      case .temporaryFile: "t"
-      case .sharedMemory: "s"
+      case .temporaryFile: "t=t"
+      case .sharedMemory: "t=s"
+      case .direct: "t=d,o=z"
+      }
+    }
+
+    var format: Int {
+      switch self {
+      case .temporaryFile, .sharedMemory: 32
+      case .direct(let pixels): pixels.format
       }
     }
 
     var payload: String {
       switch self {
       case .temporaryFile(let path), .sharedMemory(let path): Data(path.utf8).base64EncodedString()
+      case .direct(let pixels): pixels.compressed.base64EncodedString()
       }
+    }
+  }
+
+  /// Raw pixels, zlib-compressed (RFC 1950). `format` is 24 for RGB or 32 for RGBA.
+  public struct DirectPixels: Equatable, Sendable {
+    public var format: Int
+    public var compressed: Data
+
+    public init(format: Int, compressed: Data) {
+      self.format = format
+      self.compressed = compressed
     }
   }
 
@@ -32,18 +58,49 @@ public enum Kitty {
   public static let endSynchronizedUpdate = "\u{1b}[?2026l"
 
   public static func transmitRGBA(id: UInt32, width: Int, height: Int, medium: Medium, quiet: Quiet) -> String {
-    "\(start)a=t,f=32,s=\(width),v=\(height),t=\(medium.key),i=\(id),q=\(quiet.rawValue);\(medium.payload)\(end)"
+    command(
+      "a=t,f=\(medium.format),s=\(width),v=\(height),\(medium.transmission),i=\(id),q=\(quiet.rawValue)",
+      medium: medium, quiet: quiet)
   }
 
-  public static func place(id: UInt32, placement: UInt32, columns: Int, rows: Int, quiet: Quiet) -> String {
-    "\(start)a=p,i=\(id),p=\(placement),c=\(columns),r=\(rows),C=1,q=\(quiet.rawValue)\(end)"
+  /// Places an image over the pane. An image in a higher `layer` draws over one in a lower layer, so a replacement
+  /// can go on top of the image it replaces while that one still shows beneath it.
+  public static func place(
+    id: UInt32, placement: UInt32, columns: Int, rows: Int, layer: Int32 = 0, quiet: Quiet
+  ) -> String {
+    let z = layer == 0 ? "" : "z=\(layer),"
+    return "\(start)a=p,i=\(id),p=\(placement),c=\(columns),r=\(rows),\(z)C=1,q=\(quiet.rawValue)\(end)"
   }
 
   public static func editRootFrame(
     id: UInt32, x: Int, y: Int, width: Int, height: Int, medium: Medium, quiet: Quiet
   ) -> String {
-    "\(start)a=f,r=1,i=\(id),x=\(x),y=\(y),s=\(width),v=\(height),f=32,t=\(medium.key),X=1,q=\(quiet.rawValue);"
-      + "\(medium.payload)\(end)"
+    command(
+      "a=f,r=1,i=\(id),x=\(x),y=\(y),s=\(width),v=\(height),f=\(medium.format),\(medium.transmission),X=1,"
+        + "q=\(quiet.rawValue)",
+      continuation: "a=f,", medium: medium, quiet: quiet)
+  }
+
+  /// One command with its payload. A direct payload longer than `chunkSize` is split: the first chunk carries every
+  /// key plus `m=1`, the rest carry only `continuation` (`a=f,` for frame data, as the protocol requires), `m` and
+  /// `q`, and the last one has `m=0`.
+  static func command(_ keys: String, continuation: String = "", medium: Medium, quiet: Quiet) -> String {
+    guard case .direct(let pixels) = medium else { return "\(start)\(keys);\(medium.payload)\(end)" }
+    let payload = pixels.compressed.base64EncodedData()
+    guard payload.count > chunkSize else { return "\(start)\(keys);" + String(decoding: payload, as: UTF8.self) + end }
+    var result = Data()
+    result.reserveCapacity(payload.count + (payload.count / chunkSize + 1) * 24 + keys.utf8.count)
+    var offset = payload.startIndex
+    while offset < payload.endIndex {
+      let next = min(offset + chunkSize, payload.endIndex)
+      let more = next < payload.endIndex ? 1 : 0
+      let head = offset == payload.startIndex ? "\(keys),m=1" : "\(continuation)m=\(more),q=\(quiet.rawValue)"
+      result.append(contentsOf: "\(start)\(head);".utf8)
+      result.append(payload[offset..<next])
+      result.append(contentsOf: end.utf8)
+      offset = next
+    }
+    return String(decoding: result, as: UTF8.self)
   }
 
   public static func createScratchFrame(id: UInt32, quiet: Quiet) -> String {

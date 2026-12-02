@@ -116,7 +116,7 @@ struct HostFixture {
     themeCalls = calls
     let fallback = ResolvedTheme(colors: RenderPalette.fallbackColors(dark: true), source: .terminalQuery)
     let services = HostServices(
-      output: gate, pasteboard: pasteboard, stagers: (MemoryStager(), nil),
+      output: gate, pasteboard: pasteboard, stagers: (MemoryStager(), []),
       environment: InteractionEnvironment(openURL: { _ in true }, copyOnSelect: { false }),
       images: ImageStore(fetchRemote: fetchRemote, posterFrame: posterFrame),
       resolveTheme: { colors in

@@ -39,8 +39,14 @@ enum ViewCommand {
     var trace: (@Sendable (String) -> Void)?
     if ProcessInfo.processInfo.environment["TERMDOWN_TRACE"] == "1" { trace = { log.write("trace " + $0) } }
     let gate = GatedTerminalOutput(FileDescriptorOutput())
+    let stagers = FrameStaging.preferred()
+    if let problem = FrameStaging.overrideProblem(environment: ProcessInfo.processInfo.environment) {
+      log.write("display: \(problem)")
+    }
+    let media = ([stagers.primary] + stagers.fallbacks).map(\.name)
+    log.write("display: frames go by \(media.joined(separator: ", then "))")
     let services = HostServices(
-      output: gate, stagers: FrameStaging.preferred(),
+      output: gate, stagers: stagers,
       environment: InteractionEnvironment(openURL: { NSWorkspace.shared.open($0) }),
       highlighter: SyntaxHighlighter(), mermaid: MermaidRenderer(),
       resolveTheme: { Terminal.themeResolver().resolve(inBand: $0, sourceBlock: source) },

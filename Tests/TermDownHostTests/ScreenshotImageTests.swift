@@ -69,7 +69,7 @@ final class StartupImageWidthTests: XCTestCase {
     let output = RecordingOutput()
     let images = ImageStore()
     let services = HostServices(
-      output: output, pasteboard: FakePasteboard(), stagers: (MemoryStager(), nil),
+      output: output, pasteboard: FakePasteboard(), stagers: (MemoryStager(), []),
       environment: InteractionEnvironment(openURL: { _ in true }, copyOnSelect: { false }), images: images,
       watchesFiles: false)
     let unsized = PaneSize(columns: 80, rows: 24, pixelWidth: 0, pixelHeight: 0)

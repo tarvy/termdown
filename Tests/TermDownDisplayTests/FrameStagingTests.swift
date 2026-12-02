@@ -3,6 +3,7 @@ import Foundation
 import TermDownCore
 import TermDownSystem
 import XCTest
+import zlib
 
 @testable import TermDownDisplay
 
@@ -175,10 +176,105 @@ final class PreferredStagingTests: XCTestCase {
     XCTAssertGreaterThan(prefixes.count, 1)
   }
 
-  func testSharedMemoryFirstWithTemporaryFilesAsFallback() {
-    let stagers = FrameStaging.preferred()
+  func testSharedMemoryFirstThenTemporaryFilesThenDirect() {
+    let stagers = FrameStaging.preferred(environment: [:])
     XCTAssertEqual(stagers.primary.name, "shm")
-    XCTAssertEqual(stagers.fallback?.name, "file")
-    stagers.fallback?.removeAll()
+    XCTAssertEqual(stagers.fallbacks.map(\.name), ["file", "direct"])
+    for stager in stagers.fallbacks { stager.removeAll() }
+  }
+
+  func testTransportOverrideAndSSHChooseTheStartingStager() {
+    XCTAssertNil(FrameStaging.transport(environment: [:]))
+    XCTAssertNil(FrameStaging.transport(environment: ["SSH_TTY": ""]))
+    XCTAssertEqual(FrameStaging.transport(environment: ["SSH_CONNECTION": "10.0.0.2 5000 10.0.0.1 22"]), .direct)
+    XCTAssertEqual(FrameStaging.transport(environment: ["TERMDOWN_TRANSPORT": "DIRECT"]), .direct)
+    let overridden = ["TERMDOWN_TRANSPORT": "file", "SSH_TTY": "/dev/ttys001"]
+    XCTAssertEqual(FrameStaging.transport(environment: overridden), .file)
+    XCTAssertNil(FrameStaging.transport(environment: ["TERMDOWN_TRANSPORT": "carrier-pigeon"]))
+
+    let direct = FrameStaging.preferred(environment: ["TERMDOWN_TRANSPORT": "direct"])
+    XCTAssertEqual(direct.primary.name, "direct")
+    XCTAssertTrue(direct.fallbacks.isEmpty)
+    let shm = FrameStaging.preferred(environment: ["TERMDOWN_TRANSPORT": "shm"])
+    XCTAssertEqual([shm.primary.name] + shm.fallbacks.map(\.name), ["shm", "direct"])
+    let file = FrameStaging.preferred(environment: ["TERMDOWN_TRANSPORT": "file"])
+    XCTAssertEqual([file.primary.name] + file.fallbacks.map(\.name), ["file", "direct"])
+    file.primary.removeAll()
+  }
+
+  func testDirectStagerSendsOpaqueFramesAsCompressedRGB() throws {
+    let pixels: [UInt8] = [1, 2, 3, 255, 4, 5, 6, 255]
+    let stager = DirectStager()
+    let frame = try pixels.withUnsafeBytes { try stager.stage($0, at: 0) }
+    guard case .direct(let direct) = frame.medium else { return XCTFail("expected a direct frame") }
+    XCTAssertEqual(direct.format, 24)
+    XCTAssertEqual(try inflate(direct.compressed, expected: 6), [1, 2, 3, 4, 5, 6])
+    XCTAssertEqual(stager.outstanding, 1)
+    stager.acknowledge(through: frame.sequence)
+    XCTAssertEqual(stager.outstanding, 0)
+  }
+
+  func testDirectStagerKeepsAlphaWhenAnyPixelIsTranslucent() throws {
+    let pixels: [UInt8] = [1, 2, 3, 255, 4, 5, 6, 128]
+    let frame = try pixels.withUnsafeBytes { try DirectStager().stage($0, at: 0) }
+    guard case .direct(let direct) = frame.medium else { return XCTFail("expected a direct frame") }
+    XCTAssertEqual(direct.format, 32)
+    XCTAssertEqual(try inflate(direct.compressed, expected: 8), pixels)
+  }
+
+  func testZlibStreamHasAHeaderAndRoundTripsThroughZlib() throws {
+    let input = (0..<10_000).map { UInt8(truncatingIfNeeded: $0 * 7 / 3) }
+    let compressed = try input.withUnsafeBytes { try Zlib.compress($0) }
+    XCTAssertEqual(Array(compressed.prefix(2)), [0x78, 0x01])
+    XCTAssertEqual((UInt16(compressed[0]) << 8 | UInt16(compressed[1])) % 31, 0)
+    XCTAssertEqual(try inflate(compressed, expected: input.count), input)
+  }
+
+  func testZlibBandsJoinIntoOneValidStream() throws {
+    var generator = SystemRandomNumberGenerator()
+    let noise = (0..<50_001).map { _ in UInt8.random(in: 0...255, using: &generator) }
+    let input = noise + [UInt8](repeating: 9, count: 70_000)
+    let banded = try input.withUnsafeBytes { try Zlib.compress($0, bandBytes: 4096) }
+    XCTAssertEqual(try inflate(banded, expected: input.count), input)
+    let rgba = (0..<40_000).map { UInt8(truncatingIfNeeded: $0 % 4 == 3 ? 255 : $0 / 5) }
+    let rgb = rgba.enumerated().filter { $0.offset % 4 != 3 }.map(\.element)
+    let dropped = try rgba.withUnsafeBytes { try Zlib.compress($0, dropAlpha: true, bandBytes: 1_001) }
+    XCTAssertEqual(try inflate(dropped, expected: rgb.count), rgb)
+    let empty = try [UInt8]().withUnsafeBytes { try Zlib.compress($0) }
+    XCTAssertEqual(try inflate(empty, expected: 0), [])
+  }
+
+  func testZlibDetectsACorruptChecksum() throws {
+    let input = [UInt8](repeating: 42, count: 1_000)
+    var compressed = try input.withUnsafeBytes { try Zlib.compress($0) }
+    compressed[compressed.count - 1] ^= 0xff
+    XCTAssertThrowsError(try inflate(compressed, expected: input.count))
+  }
+
+  func testZlibFailureIsThrownNotFatal() {
+    let input = [UInt8](repeating: 1, count: 100)
+    XCTAssertThrowsError(try input.withUnsafeBytes { try Zlib.compress($0, level: 42) }) { error in
+      XCTAssertEqual((error as? Zlib.ZlibError)?.step, "deflateInit2")
+    }
+  }
+
+  func testUnknownTransportOverrideIsReported() {
+    XCTAssertNil(FrameStaging.overrideProblem(environment: [:]))
+    XCTAssertNil(FrameStaging.overrideProblem(environment: ["TERMDOWN_TRANSPORT": "Direct"]))
+    XCTAssertEqual(
+      FrameStaging.overrideProblem(environment: ["TERMDOWN_TRANSPORT": "pigeon"]),
+      "TERMDOWN_TRANSPORT=pigeon is not shm, file or direct; ignoring it")
+  }
+
+  /// Decompresses with zlib's own `uncompress`, which checks the header and the Adler-32 trailer.
+  private func inflate(_ data: Data, expected: Int) throws -> [UInt8] {
+    var output = [UInt8](repeating: 0, count: max(expected, 1))
+    var length = uLongf(output.count)
+    let status = data.withUnsafeBytes { source in
+      uncompress(&output, &length, source.baseAddress!.assumingMemoryBound(to: Bytef.self), uLong(data.count))
+    }
+    struct InflateError: Error { var status: Int32 }
+    guard status == Z_OK else { throw InflateError(status: status) }
+    return Array(output.prefix(Int(length)))
   }
 }
