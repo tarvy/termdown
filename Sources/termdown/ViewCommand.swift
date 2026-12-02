@@ -84,6 +84,7 @@ enum ViewCommand {
     ide.start()
     Terminal.beforeExit = {
       host.flushEdits()
+      host.clearProgramStatus()
       ide.stop()
     }
     host.onDocumentShown = { status.show($0) }

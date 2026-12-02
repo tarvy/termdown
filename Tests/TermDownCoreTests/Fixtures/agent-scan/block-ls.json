@@ -1,0 +1,9 @@
+{
+  "blocks": [
+    {"block_id": "block:preview", "label": "termdown", "creator_name": "com.superlogical.terminal", "flavor": "com.superlogical.terminal.shell", "placement": "placed", "window_id": "window:one"},
+    {"block_id": "block:shell", "label": "shell", "creator_name": "com.superlogical.terminal", "flavor": "com.superlogical.terminal.shell", "placement": "placed", "window_id": "window:one"},
+    {"block_id": "block:codex", "label": "codex", "creator_name": "com.superlogical.terminal", "flavor": "com.superlogical.terminal.shell", "placement": "placed", "window_id": "window:one"},
+    {"block_id": "block:claude", "label": "claude", "creator_name": "com.superlogical.terminal", "flavor": "com.superlogical.terminal.shell", "placement": "placed", "window_id": "window:two"},
+    {"block_id": "block:web", "label": "web", "creator_name": "com.superlogical.browser", "flavor": "com.superlogical.browser", "placement": "placed", "window_id": "window:one"}
+  ]
+}

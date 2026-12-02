@@ -321,6 +321,16 @@ public final class EditorCoordinator {
     work.ask(request, file: file, target: target)
   }
 
+  /// With no paired agent and no opener: find an agent pane by what runs in it, off the main thread. Calls back on the
+  /// main queue with the pane, or nil when none runs an agent. The caller pastes, after checking that no agent paired
+  /// while the scan ran.
+  public func scanForAgentPane(completion: @escaping @MainActor @Sendable (ScannedAgentPane?) -> Void) {
+    queue.async { [work] in
+      let pane = work.scanAgentPane()
+      DispatchQueue.main.async { MainActor.assumeIsolated { completion(pane) } }
+    }
+  }
+
   /// Titles and tabs of the given agent panes, for the agent picker. Calls back on the main queue.
   public func describeAgents(
     _ agents: [ConnectedAgent], completion: @escaping @MainActor @Sendable (AgentPanes) -> Void
@@ -782,9 +792,18 @@ final class EditorWork: @unchecked Sendable {
   }
 
   @discardableResult
-  func rexCommand(_ arguments: [String]) -> (status: Int32, stdout: Data, stderr: Data)? {
+  func rexCommand(
+    _ arguments: [String], timeout: TimeInterval = EditorCoordinator.rexTimeout
+  ) -> (status: Int32, stdout: Data, stderr: Data)? {
     guard let path = context.rexPath else { return nil }
-    return try? system.runner.run(path, arguments, timeout: EditorCoordinator.rexTimeout)
+    return try? system.runner.run(path, arguments, timeout: timeout)
+  }
+
+  /// An agent pane found by scanning this session's panes for a known agent CLI: see `AgentPaneScan`. Each Rex call
+  /// gets a short timeout.
+  func scanAgentPane() -> ScannedAgentPane? {
+    guard context.rexPath != nil, let session = context.session else { return nil }
+    return AgentPaneScan.find(session: session, ownBlock: context.block) { rexCommand($0, timeout: $1) }
   }
 
   /// Paste a question about the selection into the agent's prompt (the opener unless `target` names another), without
