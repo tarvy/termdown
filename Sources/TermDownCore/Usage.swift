@@ -4,10 +4,11 @@ public let commandUsage = """
   Usage: termdown <command> [arguments]
 
   Commands:
-    view <file>   Render a Markdown preview in this pane
+    view <file>   Render a Markdown or PDF preview in this pane
     open [--new | --replace] <file>
-                  Open a Markdown file in a preview pane. --new always opens a
-                  new pane. --replace updates the preview this pane opened last.
+                  Open a Markdown or PDF file in a preview pane. --new always
+                  opens a new pane. --replace updates the preview this pane
+                  opened last.
     edit [--here] [--line N] <file>
                   Open the file's preview and edit it in your editor. --here
                   edits in the preview's own pane. --line N starts at line N.

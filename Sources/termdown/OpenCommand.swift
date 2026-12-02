@@ -30,7 +30,7 @@ enum OpenCommand {
 
   static func prepare(_ arguments: OpenArguments) throws -> Prepared {
     guard let file = validatedMarkdownFile(arguments.file) else {
-      throw OpenFailure(description: "not a Markdown file: \(arguments.file)")
+      throw OpenFailure(description: "not a Markdown or PDF file: \(arguments.file)")
     }
     let runner = ProcessRunner()
     let paths = currentPaths()
@@ -125,7 +125,9 @@ enum OpenCommand {
 
   private static func validatedMarkdownFile(_ argument: String) -> URL? {
     let url = URL(fileURLWithPath: argument).standardizedFileURL
-    guard ["md", "markdown"].contains(url.pathExtension.lowercased()) else { return nil }
+    guard ["md", "markdown"].contains(url.pathExtension.lowercased()) || DocumentKind(url: url) == .pdf else {
+      return nil
+    }
     var isDirectory: ObjCBool = false
     guard FileManager.default.fileExists(atPath: url.path, isDirectory: &isDirectory),
       !isDirectory.boolValue
