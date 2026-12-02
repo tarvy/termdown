@@ -1,5 +1,6 @@
 import Foundation
 import TermDownCore
+import TermDownDisplay
 import TermDownInteraction
 
 extension ViewerHost {
@@ -186,19 +187,37 @@ extension ViewerHost {
       reportProgramStatus(.error, "Pass not sent: could not read the agent's pane")
     case .noAgent:
       perform(interaction.show(ViewerInteraction.noAgentMessage, kind: .info, at: Self.now()))
+      // Nothing to report on, so an earlier pass's error does not linger on the tab.
+      reportProgramStatus(.clear)
     }
   }
 
   /// Tells Rex, through OSC 7501, how the last pass went: its tab shows the state and message. Only inside Rex, and
-  /// only when the report differs from the last one, so a pass reports once. Quitting clears what was reported.
-  func reportProgramStatus(_ state: ProgramState, _ message: String = "") {
+  /// only when the report differs from the last one written, so a pass reports once. A report the closed gate drops
+  /// (while an editor has the pane) is not counted as written, so the next one still goes out. `bypassingGate` writes
+  /// even then: the clear on the way out.
+  func reportProgramStatus(_ state: ProgramState, _ message: String = "", bypassingGate: Bool = false) {
     guard editor?.context.session != nil else { return }
     if state == .clear, programStatus == nil { return }
     let report = TerminalSequences.programStatus(state, message: message)
     guard report != programStatus else { return }
+    if let gate = services.output as? GatedTerminalOutput {
+      if bypassingGate {
+        gate.writeBypassingGate(report)
+      } else {
+        guard gate.isOpen else { return trace("program status \(state.rawValue) dropped: gate closed") }
+        gate.write(report)
+      }
+    } else {
+      services.output.write(report)
+    }
     programStatus = state == .clear ? nil : report
     trace("program status \(state.rawValue) \(message)")
-    services.output.write(report)
+  }
+
+  /// A signal is ending the viewer: take termdown's record off the tab, even mid-handoff.
+  public func clearProgramStatus() {
+    reportProgramStatus(.clear, bypassingGate: true)
   }
 
   static let agentBusyMessage = "Agent is busy or has unsent text: finish there, then press s again"

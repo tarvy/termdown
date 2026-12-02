@@ -48,13 +48,15 @@ extension TerminalSequences {
   /// The longest message termdown reports, in characters.
   public static let programStatusMessageLimit = 180
 
-  /// `ESC ] 7501 ; state=S[:kind=question]:app=termdown[:msg=BASE64] ESC \`. The message loses its control characters
-  /// (the protocol refuses a report whose message holds one) and is cut to `programStatusMessageLimit` characters.
-  /// `blocked` is always a question for the person; `clear` carries no message.
+  /// `ESC ] 7501 ; state=S[:kind=question]:app=termdown:id=termdown[:msg=BASE64] ESC \`. The message loses its control
+  /// characters (the protocol refuses a report whose message holds one) and is cut to `programStatusMessageLimit`
+  /// characters. Every report, `clear` among them, names termdown's own record by `id`, so it never touches the root
+  /// record that other programs in the pane report on. `blocked` is always a question for the person; `clear` carries
+  /// no message.
   public static func programStatus(_ state: ProgramState, message: String = "", app: String = "termdown") -> String {
     var body = "state=\(state.rawValue)"
     if state == .blocked { body += ":kind=question" }
-    body += ":app=\(app)"
+    body += ":app=\(app):id=\(app)"
     let text = String(
       String.UnicodeScalarView(message.unicodeScalars.filter { $0.properties.generalCategory != .control })
     )

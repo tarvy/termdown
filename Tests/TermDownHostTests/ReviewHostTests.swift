@@ -279,6 +279,45 @@ final class ReviewHostTests: XCTestCase {
     XCTAssertEqual(programStatuses(fixture), [sent, busy, TerminalSequences.programStatus(.clear)])
   }
 
+  func testNoAgentClearsAnEarlierError() throws {
+    let fixture = try EditorFixture(Self.draft, opener: "block:claude")
+    let host = fixture.host
+    try paneShows("typed", fixture: fixture)
+    connectAgent(host)
+    type("m", into: host)
+    try mark("quick", key: "1", in: host)
+    type("s", into: host)
+    host.ide = nil
+    type("s", into: host)
+    XCTAssertEqual(
+      programStatuses(fixture),
+      [
+        TerminalSequences.programStatus(.error, message: "Pass not sent: the agent is busy"),
+        TerminalSequences.programStatus(.clear),
+      ])
+  }
+
+  /// While an editor has the pane the gate drops output: a report it drops is not counted as sent, and the clear on a
+  /// signal goes out regardless.
+  func testAReportTheClosedGateDropsIsSentLater() throws {
+    let fixture = try EditorFixture(Self.draft, opener: "block:claude")
+    let host = fixture.host
+    let gate = fixture.hostFixture.gate
+    gate.closeGate()
+    host.reportProgramStatus(.error, "Pass not sent")
+    XCTAssertEqual(programStatuses(fixture), [])
+    gate.openGate()
+    host.reportProgramStatus(.error, "Pass not sent")
+    let error = TerminalSequences.programStatus(.error, message: "Pass not sent")
+    XCTAssertEqual(programStatuses(fixture), [error])
+
+    gate.closeGate()
+    host.clearProgramStatus()
+    XCTAssertEqual(programStatuses(fixture), [error, TerminalSequences.programStatus(.clear)])
+    host.clearProgramStatus()
+    XCTAssertEqual(programStatuses(fixture).count, 2, "nothing left to clear")
+  }
+
   func testOutsideRexNothingIsReported() throws {
     let fixture = try EditorFixture(Self.draft, inRex: false, opener: "block:claude")
     let host = fixture.host
