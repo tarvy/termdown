@@ -72,7 +72,7 @@ public final class DisplayTransport {
 
   private let output: TerminalOutput
   private let source: FrameSource
-  private var fallback: FrameStager?
+  private var fallbacks: [FrameStager]
   private var fences = FenceIDs()
   private var outstanding: [Outstanding] = []
   private var failures: [UInt32: String] = [:]
@@ -85,7 +85,7 @@ public final class DisplayTransport {
 
   public init(
     viewport: DisplayViewport, output: TerminalOutput, source: FrameSource, stager: FrameStager,
-    fallback: FrameStager? = nil, firstImageID: UInt32 = ImageLedger.firstID(processID: getpid()),
+    fallbacks: [FrameStager] = [], firstImageID: UInt32 = ImageLedger.firstID(processID: getpid()),
     pacer: FramePacer = FramePacer(),
     settleNanoseconds: UInt64 = ResizeDebouncer.defaultSettleNanoseconds,
     relayout: @escaping (PaneSize, DisplayViewport) -> DisplayViewport
@@ -94,7 +94,7 @@ public final class DisplayTransport {
     self.output = output
     self.source = source
     self.stager = stager
-    self.fallback = fallback
+    self.fallbacks = fallbacks
     self.pacer = pacer
     self.relayout = relayout
     ledger = ImageLedger(firstID: firstImageID)
@@ -158,7 +158,7 @@ public final class DisplayTransport {
     let ids = ledger.removeAll()
     if !ids.isEmpty { output.write(ids.map(Kitty.deleteImage).joined()) }
     stager.removeAll()
-    fallback?.removeAll()
+    for stager in fallbacks { stager.removeAll() }
     pacer = FramePacer(minimumInterval: pacer.minimumInterval, fenceTimeout: pacer.fenceTimeout)
     debouncer.reset(displayed: viewport.size)
     outstanding = []
@@ -212,6 +212,7 @@ public final class DisplayTransport {
     var wakes: [UInt64] = []
     if let deadline = debouncer.deadline { wakes.append(deadline) }
     if let inFlight = pacer.inFlight { wakes.append(inFlight.sentAt + pacer.fenceTimeout) }
+    if let expiry = ledger.nextExpiry { wakes.append(expiry) }
     if canSendSoon, let plan = nextPlan(), plan != .none, !isBlocked(plan) {
       wakes.append(max(pacer.earliestSend(after: now), retryAfter ?? 0))
     }
@@ -220,7 +221,9 @@ public final class DisplayTransport {
 
   public func pump(at now: UInt64) {
     guard !isShutDown, !isSuspended else { return }
+    retire(ledger.expire(at: now))
     if case .settle(let size) = debouncer.fire(at: now) {
+      retire(ledger.expireAll())
       viewport = relayout(size, viewport)
       damage.invalidateAll()
       onEvent(.settled(size))
@@ -246,7 +249,7 @@ public final class DisplayTransport {
     let ids = ledger.removeAll()
     if !ids.isEmpty { output.write(ids.map(Kitty.deleteImage).joined()) }
     stager.removeAll()
-    fallback?.removeAll()
+    for stager in fallbacks { stager.removeAll() }
     outstanding = []
     failures = [:]
     frameBitmap = nil
@@ -293,7 +296,7 @@ public final class DisplayTransport {
         + "\u{1b}[1;1H"
         + Kitty.place(
           id: id, placement: Self.placement, columns: viewport.size.columns, rows: viewport.size.rows,
-          quiet: .errorsOnly)
+          layer: ledger.layer(of: id), quiet: .errorsOnly)
         + Kitty.endSynchronizedUpdate + Kitty.fence(id: fence))
     let written = clock()
     let record = FrameRecord(
@@ -371,7 +374,7 @@ public final class DisplayTransport {
     do {
       return (try stager.stage(bitmap.bytes, at: now), false)
     } catch {
-      guard let replacement = fallback else {
+      guard let replacement = fallbacks.first else {
         fail(error.localizedDescription, at: now)
         return nil
       }
@@ -383,10 +386,10 @@ public final class DisplayTransport {
   }
 
   private func useFallback() {
-    guard let replacement = fallback else { return }
+    guard let replacement = fallbacks.first else { return }
     stager.removeAll()
     stager = replacement
-    fallback = nil
+    fallbacks.removeFirst()
   }
 
   private func timedOut(_ expired: FramePacer.InFlight, at now: UInt64) {
@@ -418,11 +421,8 @@ public final class DisplayTransport {
   private func settle(_ record: FrameRecord, failure: String?, at now: UInt64) {
     switch (record.kind, failure) {
     case (.full, nil) where ledger.live.contains(record.imageID):
-      let retired = ledger.confirm(record.imageID)
-      if !retired.isEmpty {
-        output.write(retired.map(Kitty.deleteImage).joined())
-        onEvent(.retired(retired))
-      }
+      retire(ledger.confirm(record.imageID, lingerUntil: record.sentAt + ImageLedger.lingerNanoseconds))
+      retire(ledger.expire(at: now))
       succeeded()
     case (.full, nil):
       break
@@ -443,10 +443,16 @@ public final class DisplayTransport {
     }
   }
 
+  private func retire(_ ids: [UInt32]) {
+    guard !ids.isEmpty else { return }
+    output.write(ids.map(Kitty.deleteImage).joined())
+    onEvent(.retired(ids))
+  }
+
   static func isLoadError(_ message: String) -> Bool {
     [
       "EINVAL: invalid data", "EINVAL: unsupported medium", "ENODATA", "EINVAL: temporary file",
-      "EINVAL: file path too long",
+      "EINVAL: file path too long", "EBADF",
     ].contains { message.hasPrefix($0) }
   }
 

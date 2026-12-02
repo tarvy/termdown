@@ -37,7 +37,7 @@ final class ViewerHostTests: XCTestCase {
     let directory = try TestDirectory()
     let output = RecordingOutput()
     let services = HostServices(
-      output: output, pasteboard: FakePasteboard(), stagers: (MemoryStager(), nil),
+      output: output, pasteboard: FakePasteboard(), stagers: (MemoryStager(), []),
       environment: InteractionEnvironment(openURL: { _ in true }, copyOnSelect: { false }), watchesFiles: false)
     let host = ViewerHost(
       size: testPaneSize, theme: ResolvedTheme(colors: TerminalColorSet(), source: .terminalQuery),
@@ -264,7 +264,7 @@ final class ViewerHostTests: XCTestCase {
     let file = try directory.write("main.md", "# Hi")
     let output = RecordingOutput()
     let services = HostServices(
-      output: output, pasteboard: FakePasteboard(), stagers: (MemoryStager(), nil),
+      output: output, pasteboard: FakePasteboard(), stagers: (MemoryStager(), []),
       environment: InteractionEnvironment(openURL: { _ in true }, copyOnSelect: { false }), watchesFiles: false)
     let host = ViewerHost(
       size: testPaneSize, theme: ResolvedTheme(colors: TerminalColorSet(), source: .terminalQuery),
@@ -298,7 +298,7 @@ final class ViewerHostTests: XCTestCase {
     let directory = try TestDirectory()
     let file = try directory.write("main.md", document)
     let services = HostServices(
-      output: RecordingOutput(), pasteboard: FakePasteboard(), stagers: (MemoryStager(), nil),
+      output: RecordingOutput(), pasteboard: FakePasteboard(), stagers: (MemoryStager(), []),
       environment: InteractionEnvironment(openURL: { _ in true }, copyOnSelect: { false }),
       highlighter: SyntaxHighlighter(configuration: configuration), watchesFiles: false)
     let host = ViewerHost(
@@ -314,7 +314,7 @@ final class ViewerHostTests: XCTestCase {
     let directory = try TestDirectory()
     let file = try directory.write("main.md", "# D\n\n```mermaid\ngraph TD; A-->B;\n```\n")
     let services = HostServices(
-      output: RecordingOutput(), pasteboard: FakePasteboard(), stagers: (MemoryStager(), nil),
+      output: RecordingOutput(), pasteboard: FakePasteboard(), stagers: (MemoryStager(), []),
       environment: InteractionEnvironment(openURL: { _ in true }, copyOnSelect: { false }),
       mermaid: MermaidRenderer(pageURL: nil), watchesFiles: false)
     let host = ViewerHost(

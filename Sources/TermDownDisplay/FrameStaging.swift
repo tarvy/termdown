@@ -2,6 +2,7 @@ import Darwin
 import Foundation
 import TermDownCore
 import TermDownSystem
+import zlib
 
 public enum StagingError: Error, Equatable, LocalizedError {
   case directory(String)
@@ -238,8 +239,170 @@ public final class ExitCleanup: @unchecked Sendable {
   }
 }
 
+/// Sends each frame inside the escape sequence itself (`t=d`), zlib-compressed, for a terminal that cannot open this
+/// machine's shared memory or files: Rex shown on another device, or termdown run over SSH. Nothing is left to clean up.
+public final class DirectStager: FrameStager {
+  public var name: String { "direct" }
+  public var outstanding: Int { sequences.count }
+  private var sequences: [UInt64] = []
+  private var nextSequence: UInt64 = 1
+
+  public init() {}
+
+  public func stage(_ bytes: UnsafeRawBufferPointer, at now: UInt64) throws -> StagedFrame {
+    let opaque = Self.isOpaque(bytes)
+    let compressed = Zlib.compress(bytes, dropAlpha: opaque)
+    let sequence = nextSequence
+    nextSequence += 1
+    sequences.append(sequence)
+    return StagedFrame(
+      medium: .direct(Kitty.DirectPixels(format: opaque ? 24 : 32, compressed: compressed)), sequence: sequence)
+  }
+
+  public func acknowledge(through sequence: UInt64) {
+    sequences.removeAll { $0 <= sequence }
+  }
+
+  public func reclaim(olderThan cutoff: UInt64) {
+    sequences = []
+  }
+
+  public func removeAll() {
+    sequences = []
+  }
+
+  /// Whether every RGBA pixel has full alpha, so the frame can go as RGB.
+  static func isOpaque(_ bytes: UnsafeRawBufferPointer) -> Bool {
+    var index = 3
+    while index < bytes.count {
+      if bytes[index] != 255 { return false }
+      index += 4
+    }
+    return true
+  }
+}
+
+/// zlib (RFC 1950) compression. A large input is split into bands compressed side by side, each a raw deflate run
+/// that ends on a byte boundary, joined under one header and one Adler-32 checksum: still a single valid stream.
+public enum Zlib {
+  public static let bandBytes = 1 << 20
+
+  /// Compresses `input`; with `dropAlpha`, compresses its RGBA pixels as RGB.
+  public static func compress(
+    _ input: UnsafeRawBufferPointer, dropAlpha: Bool = false, level: Int32 = 1, bandBytes: Int = Self.bandBytes
+  ) -> Data {
+    let stride = dropAlpha ? 4 : 1
+    let band = max(stride, bandBytes / stride * stride)
+    let bands = max(1, (input.count + band - 1) / band)
+    // Each band writes only its own slot, so the slots need no lock.
+    nonisolated(unsafe) let results = UnsafeMutableBufferPointer<Band>.allocate(capacity: bands)
+    defer {
+      results.deinitialize()
+      results.deallocate()
+    }
+    nonisolated(unsafe) let input = input
+    DispatchQueue.concurrentPerform(iterations: bands) { index in
+      let lower = min(index * band, input.count)
+      let slice = UnsafeRawBufferPointer(rebasing: input[lower..<min(lower + band, input.count)])
+      let last = index == bands - 1
+      let encoded = dropAlpha ? Band(rgb: slice, level: level, last: last) : Band(slice, level: level, last: last)
+      (results.baseAddress! + index).initialize(to: encoded)
+    }
+    var sum = results[0].checksum
+    for band in results.dropFirst() { sum = adler32_combine(sum, band.checksum, Int(band.length)) }
+    var result = Data([0x78, 0x01])
+    for band in results { result.append(band.compressed) }
+    result.append(contentsOf: [24, 16, 8, 0].map { UInt8(truncatingIfNeeded: UInt32(sum) >> $0) })
+    return result
+  }
+
+  private struct Band {
+    var compressed: Data
+    var checksum: uLong
+    var length: Int
+
+    init(_ bytes: UnsafeRawBufferPointer, level: Int32, last: Bool) {
+      compressed = deflateRaw(bytes, level: level, finish: last)
+      checksum = adler(bytes)
+      length = bytes.count
+    }
+
+    init(rgb rgba: UnsafeRawBufferPointer, level: Int32, last: Bool) {
+      let pixels = rgba.count / 4
+      let rgb = [UInt8](unsafeUninitializedCapacity: pixels * 3) { rgb, count in
+        let source = rgba.assumingMemoryBound(to: UInt8.self)
+        for pixel in 0..<pixels {
+          rgb[pixel * 3] = source[pixel * 4]
+          rgb[pixel * 3 + 1] = source[pixel * 4 + 1]
+          rgb[pixel * 3 + 2] = source[pixel * 4 + 2]
+        }
+        count = pixels * 3
+      }
+      self = rgb.withUnsafeBytes { Band($0, level: level, last: last) }
+    }
+  }
+
+  private static func adler(_ bytes: UnsafeRawBufferPointer) -> uLong {
+    guard let base = bytes.baseAddress else { return 1 }
+    return adler32(1, base.assumingMemoryBound(to: Bytef.self), uInt(bytes.count))
+  }
+
+  /// Raw deflate of `bytes`: the final block when `finish`, otherwise flushed to a byte boundary so the next band's
+  /// blocks can follow it.
+  private static func deflateRaw(_ bytes: UnsafeRawBufferPointer, level: Int32, finish: Bool) -> Data {
+    var stream = z_stream()
+    let status = deflateInit2_(
+      &stream, level, Z_DEFLATED, -MAX_WBITS, 8, Z_DEFAULT_STRATEGY, ZLIB_VERSION, Int32(MemoryLayout<z_stream>.size))
+    precondition(status == Z_OK, "deflateInit2 failed: \(status)")
+    defer { deflateEnd(&stream) }
+    var output = Data(count: Int(deflateBound(&stream, uLong(bytes.count))) + 16)
+    let produced = output.withUnsafeMutableBytes { output -> Int in
+      stream.next_in = UnsafeMutablePointer(mutating: bytes.baseAddress?.assumingMemoryBound(to: Bytef.self))
+      stream.avail_in = uInt(bytes.count)
+      stream.next_out = output.baseAddress!.assumingMemoryBound(to: Bytef.self)
+      stream.avail_out = uInt(output.count)
+      let result = deflate(&stream, finish ? Z_FINISH : Z_SYNC_FLUSH)
+      let done = finish ? result == Z_STREAM_END : result == Z_OK && stream.avail_in == 0
+      precondition(done, "deflate failed: \(result)")
+      return Int(stream.total_out)
+    }
+    output.count = produced
+    return output
+  }
+}
+
 public enum FrameStaging {
-  public static func preferred() -> (primary: FrameStager, fallback: FrameStager?) {
-    (SharedMemoryStager(), try? TemporaryFileStager())
+  /// Set to `shm`, `file` or `direct` to choose how frames reach the terminal.
+  public static let transportVariable = "TERMDOWN_TRANSPORT"
+
+  public enum Transport: String, Sendable {
+    case sharedMemory = "shm"
+    case file
+    case direct
+  }
+
+  /// The transport to start with: the override when set, direct over SSH (the terminal is on another machine), and
+  /// otherwise nil, meaning shared memory first. A transport the terminal rejects still falls back to the next one.
+  public static func transport(environment: [String: String]) -> Transport? {
+    if let value = environment[transportVariable]?.lowercased(), let transport = Transport(rawValue: value) {
+      return transport
+    }
+    let remote = ["SSH_CONNECTION", "SSH_TTY"].contains { !(environment[$0] ?? "").isEmpty }
+    return remote ? .direct : nil
+  }
+
+  public static func preferred(
+    environment: [String: String] = ProcessInfo.processInfo.environment
+  ) -> (primary: FrameStager, fallbacks: [FrameStager]) {
+    switch transport(environment: environment) {
+    case .direct: return (DirectStager(), [])
+    case .file:
+      guard let file = try? TemporaryFileStager() else { return (DirectStager(), []) }
+      return (file, [DirectStager()])
+    case .sharedMemory: return (SharedMemoryStager(), [DirectStager()])
+    case nil:
+      let file: FrameStager? = try? TemporaryFileStager()
+      return (SharedMemoryStager(), [file, DirectStager()].compactMap { $0 })
+    }
   }
 }
