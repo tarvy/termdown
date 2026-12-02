@@ -348,7 +348,8 @@ final class WebPageTests: XCTestCase {
   /// The reviewer's click on a link to a page outside the opened file's folder is refused, so the page cannot widen
   /// what it may read.
   func testAClickOnAPageOutsideTheFolderIsRefused() async throws {
-    let html = "<html><body style='margin:0'><a href='file:///etc/hosts.html' style='font-size:40px'>Go</a></body></html>"
+    let html =
+      "<html><body style='margin:0'><a href='file:///etc/hosts.html' style='font-size:40px'>Go</a></body></html>"
     _ = try open(html)
     try await waitUntil("load") { loads > 0 && !frames.isEmpty }
     var decisions: [NavigationDecision] = []
