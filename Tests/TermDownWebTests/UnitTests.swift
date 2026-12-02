@@ -268,3 +268,80 @@ final class QuoteAnchoringTests: XCTestCase {
     XCTAssertNil(anchor(text, ["exact": "", "prefix": "", "suffix": ""]))
   }
 }
+
+final class CapturePacingTests: XCTestCase {
+  let start = Date(timeIntervalSinceReferenceDate: 1000)
+
+  func at(_ seconds: TimeInterval) -> Date { start.addingTimeInterval(seconds) }
+
+  func testInputHoldsTheFastRateForAWhile() {
+    var pacing = CapturePacing()
+    XCTAssertEqual(pacing.interval(at: start), CapturePacing.idleInterval)
+    pacing.input(at: start)
+    XCTAssertEqual(pacing.interval(at: at(1)), CapturePacing.inputInterval)
+    XCTAssertEqual(pacing.interval(at: at(1.3)), CapturePacing.idleInterval)
+  }
+
+  /// An animation keeps changing frames with no input: capture drops to the changing rate, not the input rate.
+  func testAPageChangingByItselfIsCapturedAtTheLowerRate() {
+    var pacing = CapturePacing()
+    for tick in 0..<100 {
+      let now = at(Double(tick) / 10)
+      pacing.frame(changed: true, at: now)
+      XCTAssertEqual(pacing.interval(at: now), CapturePacing.changingInterval)
+    }
+  }
+
+  func testUnchangedFramesSlowToTheRestingRate() {
+    var pacing = CapturePacing()
+    pacing.frame(changed: true, at: start)
+    for tick in 1...CapturePacing.restAfter {
+      XCTAssertEqual(pacing.interval(at: at(2)), CapturePacing.idleInterval, "frame \(tick)")
+      pacing.frame(changed: false, at: at(2))
+    }
+    XCTAssertEqual(pacing.interval(at: at(3)), CapturePacing.restingInterval)
+    pacing.input(at: at(3))
+    XCTAssertEqual(pacing.interval(at: at(3.1)), CapturePacing.inputInterval)
+  }
+
+  func testALoadKeepsTheChangingRateUntilItFinishes() {
+    var pacing = CapturePacing()
+    pacing.loading(at: start)
+    for _ in 0..<10 { pacing.frame(changed: false, at: at(2)) }
+    XCTAssertEqual(pacing.interval(at: at(2)), CapturePacing.changingInterval)
+    XCTAssertEqual(pacing.interval(at: at(6)), CapturePacing.restingInterval, "a load that never ends stops counting")
+    pacing.loaded()
+    XCTAssertEqual(pacing.interval(at: at(2.5)), CapturePacing.idleInterval)
+  }
+
+  func testNothingIsCapturedWhilePaused() {
+    var pacing = CapturePacing()
+    pacing.input(at: start)
+    pacing.paused = true
+    XCTAssertFalse(pacing.shouldCapture)
+    XCTAssertEqual(pacing.interval(at: start), CapturePacing.restingInterval)
+  }
+}
+
+final class FrameReuseTests: XCTestCase {
+  func testAFrameIsRedrawnInPlaceFromANewImage() throws {
+    let first = try XCTUnwrap(PageFrame(width: 4, height: 2))
+    let red = try XCTUnwrap(image(red: 255))
+    XCTAssertTrue(first.redraw(from: red))
+    let hashes = first.rowHashes
+    let blue = try XCTUnwrap(image(red: 0))
+    let storage = first.bitmap.context.data
+    XCTAssertTrue(first.redraw(from: blue))
+    XCTAssertEqual(first.bitmap.context.data, storage, "the same pixels are reused")
+    XCTAssertNotEqual(first.rowHashes, hashes)
+  }
+
+  func image(red: UInt8) -> CGImage? {
+    let context = CGContext(
+      data: nil, width: 4, height: 2, bitsPerComponent: 8, bytesPerRow: 16, space: CGColorSpaceCreateDeviceRGB(),
+      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue)
+    context?.setFillColor(red: CGFloat(red) / 255, green: 0, blue: 1 - CGFloat(red) / 255, alpha: 1)
+    context?.fill(CGRect(x: 0, y: 0, width: 4, height: 2))
+    return context?.makeImage()
+  }
+}

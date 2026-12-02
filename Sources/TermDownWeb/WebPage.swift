@@ -148,7 +148,7 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
       return
     }
     webView.loadFileURL(url, allowingReadAccessTo: root ?? url.deletingLastPathComponent())
-    surface.busy()
+    surface.loading()
   }
 
   /// Loads the page shown again from disk, then puts the window back where it was scrolled.
@@ -161,7 +161,7 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     } else if let file {
       webView.loadFileURL(file, allowingReadAccessTo: root ?? file.deletingLastPathComponent())
     }
-    surface.busy()
+    surface.loading()
   }
 
   public func close() {
@@ -300,7 +300,6 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     default:
       break
     }
-    surface.busy()
   }
 
   // MARK: Navigation
@@ -350,7 +349,7 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     } else {
       call("return __termdown.metrics()") { [weak self] in self?.reportMetrics($0) }
     }
-    surface.busy()
+    surface.loaded()
     onLoaded(webView.url)
   }
 

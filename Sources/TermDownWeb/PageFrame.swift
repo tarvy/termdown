@@ -20,11 +20,18 @@ public final class PageFrame: @unchecked Sendable {
   /// A frame drawn from an image, scaled to fill it when the sizes differ.
   public convenience init?(image: CGImage, width: Int, height: Int) {
     self.init(width: width, height: height)
+    redraw(from: image)
+  }
+
+  /// Draws `image` over this frame's pixels, reusing them, and hashes the rows again.
+  @discardableResult
+  public func redraw(from image: CGImage) -> Bool {
     let context = bitmap.context
     context.clear(CGRect(x: 0, y: 0, width: width, height: height))
     context.interpolationQuality = image.width == width && image.height == height ? .none : .high
     context.draw(image, in: CGRect(x: 0, y: 0, width: width, height: height))
     rehash()
+    return true
   }
 
   /// Recomputes the row hashes after the pixels were written directly.

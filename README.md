@@ -216,7 +216,7 @@ Not yet for PDFs: zoom, links and annotations inside the PDF, typing edits (`i`)
 
 ## HTML pages
 
-`termdown report.html` (or `termdown view report.html`) shows a local HTML page in the pane: a report or a slide deck an agent wrote. WebKit renders the page in a window just off the left edge of your displays, where nothing shows, and TermDown captures it and draws it into the pane. Only the parts of the page that change are sent, a scroll moves the picture the terminal already has, and capturing slows to a few frames a second while nothing happens. The page reloads when the file changes and keeps its scroll position.
+`termdown report.html` (or `termdown view report.html`) shows a local HTML page in the pane: a report or a slide deck an agent wrote. WebKit renders the page in a window just off the left edge of your displays, where nothing shows, and TermDown captures it and draws it into the pane. Only the parts of the page that change are sent, a scroll moves the picture the terminal already has, and capturing runs fast only after your input, slows for a page that animates by itself, drops to once a second once nothing changes, and stops while the terminal is not taking frames. The page reloads when the file changes and keeps its scroll position.
 
 - `j`, `k`, the arrows, `d`, `u`, Space, `b`, Page Up, Page Down, `g`, `G`, Home and End scroll; the wheel scrolls whatever is under the pointer. Arrows, Space, Page Up, Page Down, Home, End and Enter go to the page first, so a deck can use them, and scroll only when it does not.
 - Drag selects text, double-click a word and triple-click a paragraph; `y` copies, Cmd-A selects all, Esc clears.

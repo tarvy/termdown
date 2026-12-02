@@ -81,6 +81,7 @@ public final class HTMLViewerHost {
     transport.relayout = { [unowned self] size, _ in relayout(size) }
     transport.onEvent = { [unowned self] event in displayEvent(event) }
     page.surface.onFrame = { [unowned self] frame, capture in frameArrived(frame, capture: capture) }
+    page.surface.isPaused = { [unowned self] in transport.isStopped }
     page.onMetrics = { [unowned self] metrics in metricsChanged(metrics) }
     page.onSelection = { [unowned self] selector, _ in selection = selector }
     page.onLoaded = { [unowned self] url in loaded(url) }
@@ -185,7 +186,11 @@ public final class HTMLViewerHost {
     guard frame.width == viewport.frameWidth, frame.height == viewport.contentHeight else { return }
     let hint = geometry.pixels(css: metrics.y - scrollAtLastFrame)
     if let change = FrameDiff.change(from: lastFrame, to: frame, hint: hint) {
-      guard !change.isEmpty else { return }
+      guard !change.isEmpty else {
+        page.surface.frameChanged(false)
+        page.surface.recycle(frame)
+        return
+      }
       if change.shift != 0, noteField == nil {
         transport.shiftContent(by: change.shift)
         for rect in change.rects { transport.invalidate(pane: rect) }
@@ -200,10 +205,12 @@ public final class HTMLViewerHost {
       trace("frame \(capture.rawValue) full \(frame.width)x\(frame.height)")
     }
     framesChanged += 1
+    let previous = lastFrame
     lastFrame = frame
     scrollAtLastFrame = metrics.y
     source.frame = frame
-    page.surface.busy()
+    if let previous, previous !== frame { page.surface.recycle(previous) }
+    page.surface.frameChanged(true)
     settle()
   }
 
@@ -272,9 +279,11 @@ public final class HTMLViewerHost {
     switch event {
     case .key(let key):
       if transport.isStopped { transport.resume() }
+      page.surface.busy()
       handleKey(key)
     case .mouse(let mouse):
       if transport.isStopped { transport.resume() }
+      page.surface.busy()
       handleMouse(mouse)
     case .paste(let text):
       if noteField != nil { editNote { $0 += text } }

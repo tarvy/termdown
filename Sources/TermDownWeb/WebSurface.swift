@@ -22,13 +22,6 @@ public final class WebSurface {
     case snapshot
   }
 
-  /// Frames per second while the page is loading, after input, and after a frame that changed.
-  public static let busyInterval: TimeInterval = 1.0 / 60
-  /// Frames per second while nothing happens.
-  public static let idleInterval: TimeInterval = 1.0 / 4
-  /// How long after input or a changed frame the busy rate holds.
-  public static let busyFor: TimeInterval = 1.2
-
   public let webView: WKWebView
   public private(set) var geometry: PageGeometry
   public private(set) var lastCapture: Capture?
@@ -36,12 +29,16 @@ public final class WebSurface {
   public private(set) var keepsPainting = false
   /// Each captured frame, with how it was captured.
   public var onFrame: (PageFrame, Capture) -> Void = { _, _ in }
+  /// Whether the terminal has stopped taking frames; nothing is captured until it takes them again.
+  public var isPaused: () -> Bool = { false }
+  public private(set) var pacing = CapturePacing()
 
   let window: NSWindow
   let container: NSView
   private var timer: DispatchSourceTimer?
-  private var busyUntil = Date.distantPast
   private var capturing = false
+  /// A frame no longer shown, whose pixels the next capture reuses.
+  private var spare: PageFrame?
   private var observer: NSObjectProtocol?
 
   public init(webView: WKWebView, geometry: PageGeometry) {
@@ -119,7 +116,7 @@ public final class WebSurface {
     timer.setEventHandler { [weak self] in
       MainActor.assumeIsolated { self?.tick() }
     }
-    timer.schedule(deadline: .now() + Self.busyInterval)
+    timer.schedule(deadline: .now() + CapturePacing.inputInterval)
     timer.resume()
     self.timer = timer
     busy()
@@ -135,18 +132,45 @@ public final class WebSurface {
     window.close()
   }
 
-  /// Holds the busy capture rate for a while: after input, or a frame that changed.
+  /// The reviewer did something: capture at the fast rate for a while.
   public func busy() {
-    busyUntil = Date().addingTimeInterval(Self.busyFor)
+    pacing.input()
   }
 
-  var interval: TimeInterval {
-    Date() < busyUntil || webView.isLoading ? Self.busyInterval : Self.idleInterval
+  /// The reviewer asked for a load: the fast rate, then the changing rate while it runs.
+  public func loading() {
+    pacing.loading()
+  }
+
+  public func loaded() {
+    pacing.loaded()
+  }
+
+  /// Whether the frame just delivered differed from the one before, which sets the rate of the next captures.
+  public func frameChanged(_ changed: Bool) {
+    pacing.frame(changed: changed)
+  }
+
+  /// Hands back a frame nobody shows any more, so the next capture can draw into its pixels.
+  public func recycle(_ frame: PageFrame) {
+    guard frame.width == geometry.pixelWidth, frame.height == geometry.pixelHeight else { return }
+    spare = frame
   }
 
   func tick() {
-    if !capturing { capture() }
-    timer?.schedule(deadline: .now() + interval)
+    pacing.paused = isPaused()
+    if pacing.shouldCapture, !capturing { capture() }
+    timer?.schedule(deadline: .now() + pacing.interval())
+  }
+
+  /// A frame of the current size with `image` drawn in: the spare one when there is one.
+  func frame(from image: CGImage, geometry: PageGeometry) -> PageFrame? {
+    if let reused = spare, reused.width == geometry.pixelWidth, reused.height == geometry.pixelHeight {
+      spare = nil
+      reused.redraw(from: image)
+      return reused
+    }
+    return PageFrame(image: image, width: geometry.pixelWidth, height: geometry.pixelHeight)
   }
 
   /// Captures one frame: the window server's picture when it has one, else WebKit's snapshot.
@@ -154,7 +178,7 @@ public final class WebSurface {
     let geometry = geometry
     window.displayIfNeeded()
     let picture = windowPicture()
-    if let picture, let frame = PageFrame(image: picture, width: geometry.pixelWidth, height: geometry.pixelHeight) {
+    if let picture, let frame = frame(from: picture, geometry: geometry) {
       lastCapture = .windowServer
       onFrame(frame, .windowServer)
       return
@@ -168,7 +192,7 @@ public final class WebSurface {
         self.capturing = false
         guard self.geometry == geometry,
           let picture = image?.cgImage(forProposedRect: nil, context: nil, hints: nil),
-          let frame = PageFrame(image: picture, width: geometry.pixelWidth, height: geometry.pixelHeight)
+          let frame = self.frame(from: picture, geometry: geometry)
         else { return }
         self.lastCapture = .snapshot
         self.onFrame(frame, .snapshot)
