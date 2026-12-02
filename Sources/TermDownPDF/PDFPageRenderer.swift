@@ -80,13 +80,18 @@ public final class PDFPageRenderer: @unchecked Sendable {
       wanted.insert(request)
     }
     guard !inFlight.contains(request) else { return }
+    enqueue(request)
+  }
+
+  private func enqueue(_ request: Request) {
     inFlight.insert(request)
+    let (page, width, height) = (request.page, request.width, request.height)
     let generation = generation
     let worker = worker
     let size = renderSize(width: width, height: height)
     queue.async { [weak self] in
       guard let self, self.isWanted(request) else {
-        DispatchQueue.main.async { [weak self] in self?.skipped(request) }
+        DispatchQueue.main.async { [weak self] in self?.skipped(request, generation: generation) }
         return
       }
       let image = worker.render(page: page, width: size.width, height: size.height)
@@ -111,8 +116,12 @@ public final class PDFPageRenderer: @unchecked Sendable {
     wantedLock.withLock { wanted.contains(request) }
   }
 
-  private func skipped(_ request: Request) {
+  /// A render the queue skipped as no longer wanted. Asked for again meanwhile (while it was still on its way, so
+  /// `request` did not queue it), it is queued now.
+  private func skipped(_ request: Request, generation: Int) {
+    guard generation == self.generation else { return }
     inFlight.remove(request)
+    if isWanted(request) { enqueue(request) }
   }
 
   private func arrived(_ request: Request, _ image: CGImage?, generation: Int) {

@@ -108,6 +108,20 @@ final class PDFRenderTests: XCTestCase {
     XCTAssertEqual(arrived.last, 0, "a skipped page is drawn when it is asked for again")
   }
 
+  func testAPageAskedForAgainWhileItsSkipIsOnTheWayIsStillDrawn() throws {
+    let renderer = PDFPageRenderer(url: file)
+    var arrived: [Int] = []
+    renderer.onRendered = { arrived.append($0) }
+    renderer.pause()
+    renderer.request(0, width: 300, height: 400)
+    renderer.keepRequests(for: [])
+    renderer.resume()
+    renderer.drain()  // The queue has skipped it; the main thread has not heard yet.
+    renderer.request(0, width: 300, height: 400)
+    wait(until: { !arrived.isEmpty })
+    XCTAssertEqual(arrived, [0])
+  }
+
   func testScrollingAwayDropsTheRendersOfPagesLeftBehind() throws {
     let session = try XCTUnwrap(
       PDFSession(
