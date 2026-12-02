@@ -72,7 +72,7 @@ public final class DisplayTransport {
 
   private let output: TerminalOutput
   private let source: FrameSource
-  private var fallback: FrameStager?
+  private var fallbacks: [FrameStager]
   private var fences = FenceIDs()
   private var outstanding: [Outstanding] = []
   private var failures: [UInt32: String] = [:]
@@ -82,10 +82,12 @@ public final class DisplayTransport {
   private var patchBitmapOrder: [PixelRect] = []
   private var isShutDown = false
   private var scratchFrameImage: UInt32?
+  /// The cells each live image was placed over, to place it again when the layers are rebased.
+  private var placedCells: [UInt32: (columns: Int, rows: Int)] = [:]
 
   public init(
     viewport: DisplayViewport, output: TerminalOutput, source: FrameSource, stager: FrameStager,
-    fallback: FrameStager? = nil, firstImageID: UInt32 = ImageLedger.firstID(processID: getpid()),
+    fallbacks: [FrameStager] = [], firstImageID: UInt32 = ImageLedger.firstID(processID: getpid()),
     pacer: FramePacer = FramePacer(),
     settleNanoseconds: UInt64 = ResizeDebouncer.defaultSettleNanoseconds,
     relayout: @escaping (PaneSize, DisplayViewport) -> DisplayViewport
@@ -94,12 +96,17 @@ public final class DisplayTransport {
     self.output = output
     self.source = source
     self.stager = stager
-    self.fallback = fallback
+    self.fallbacks = fallbacks
     self.pacer = pacer
     self.relayout = relayout
     ledger = ImageLedger(firstID: firstImageID)
     debouncer = ResizeDebouncer(displayed: viewport.size, settleNanoseconds: settleNanoseconds)
     damage.invalidateAll()
+  }
+
+  var maximumLayer: Int32 {
+    get { ledger.maximumLayer }
+    set { ledger.maximumLayer = newValue }
   }
 
   public var isHolding: Bool { debouncer.isHolding }
@@ -158,7 +165,7 @@ public final class DisplayTransport {
     let ids = ledger.removeAll()
     if !ids.isEmpty { output.write(ids.map(Kitty.deleteImage).joined()) }
     stager.removeAll()
-    fallback?.removeAll()
+    for stager in fallbacks { stager.removeAll() }
     pacer = FramePacer(minimumInterval: pacer.minimumInterval, fenceTimeout: pacer.fenceTimeout)
     debouncer.reset(displayed: viewport.size)
     outstanding = []
@@ -212,6 +219,7 @@ public final class DisplayTransport {
     var wakes: [UInt64] = []
     if let deadline = debouncer.deadline { wakes.append(deadline) }
     if let inFlight = pacer.inFlight { wakes.append(inFlight.sentAt + pacer.fenceTimeout) }
+    if let expiry = ledger.nextExpiry { wakes.append(expiry) }
     if canSendSoon, let plan = nextPlan(), plan != .none, !isBlocked(plan) {
       wakes.append(max(pacer.earliestSend(after: now), retryAfter ?? 0))
     }
@@ -220,7 +228,9 @@ public final class DisplayTransport {
 
   public func pump(at now: UInt64) {
     guard !isShutDown, !isSuspended else { return }
+    retire(ledger.expire(at: now))
     if case .settle(let size) = debouncer.fire(at: now) {
+      retire(ledger.expireAll())
       viewport = relayout(size, viewport)
       damage.invalidateAll()
       onEvent(.settled(size))
@@ -246,7 +256,7 @@ public final class DisplayTransport {
     let ids = ledger.removeAll()
     if !ids.isEmpty { output.write(ids.map(Kitty.deleteImage).joined()) }
     stager.removeAll()
-    fallback?.removeAll()
+    for stager in fallbacks { stager.removeAll() }
     outstanding = []
     failures = [:]
     frameBitmap = nil
@@ -287,13 +297,23 @@ public final class DisplayTransport {
     let stagedAt = clock()
     let id = ledger.allocate()
     let fence = fences.allocate()
+    let cells = (columns: viewport.size.columns, rows: viewport.size.rows)
+    placedCells = placedCells.filter { ledger.live.contains($0.key) }
+    placedCells[id] = cells
+    let replaced = ledger.takeRelayered().compactMap { old in
+      placedCells[old].map {
+        Kitty.place(
+          id: old, placement: Self.placement, columns: $0.columns, rows: $0.rows, layer: ledger.layer(of: old),
+          quiet: .errorsOnly)
+      }
+    }
     output.write(
       Kitty.beginSynchronizedUpdate
         + Kitty.transmitRGBA(id: id, width: width, height: height, medium: staged.frame.medium, quiet: .errorsOnly)
-        + "\u{1b}[1;1H"
+        + "\u{1b}[1;1H" + replaced.joined()
         + Kitty.place(
-          id: id, placement: Self.placement, columns: viewport.size.columns, rows: viewport.size.rows,
-          quiet: .errorsOnly)
+          id: id, placement: Self.placement, columns: cells.columns, rows: cells.rows,
+          layer: ledger.layer(of: id), quiet: .errorsOnly)
         + Kitty.endSynchronizedUpdate + Kitty.fence(id: fence))
     let written = clock()
     let record = FrameRecord(
@@ -371,7 +391,7 @@ public final class DisplayTransport {
     do {
       return (try stager.stage(bitmap.bytes, at: now), false)
     } catch {
-      guard let replacement = fallback else {
+      guard let replacement = fallbacks.first else {
         fail(error.localizedDescription, at: now)
         return nil
       }
@@ -383,10 +403,10 @@ public final class DisplayTransport {
   }
 
   private func useFallback() {
-    guard let replacement = fallback else { return }
+    guard let replacement = fallbacks.first else { return }
     stager.removeAll()
     stager = replacement
-    fallback = nil
+    fallbacks.removeFirst()
   }
 
   private func timedOut(_ expired: FramePacer.InFlight, at now: UInt64) {
@@ -409,20 +429,17 @@ public final class DisplayTransport {
     for entry in settled {
       if let sequence = entry.stagedThrough { entry.stager.acknowledge(through: sequence) }
       onEvent(.acknowledged(entry.record, latency: now - entry.record.sentAt))
-      settle(entry.record, failure: failures.removeValue(forKey: entry.record.imageID), at: now)
+      settle(entry.record, failure: failures.removeValue(forKey: entry.record.imageID), from: entry.stager, at: now)
     }
     failures = failures.filter { ledger.live.contains($0.key) }
     if outstanding.isEmpty { lastTimedOutSentAt = nil }
   }
 
-  private func settle(_ record: FrameRecord, failure: String?, at now: UInt64) {
+  private func settle(_ record: FrameRecord, failure: String?, from source: FrameStager, at now: UInt64) {
     switch (record.kind, failure) {
     case (.full, nil) where ledger.live.contains(record.imageID):
-      let retired = ledger.confirm(record.imageID)
-      if !retired.isEmpty {
-        output.write(retired.map(Kitty.deleteImage).joined())
-        onEvent(.retired(retired))
-      }
+      retire(ledger.confirm(record.imageID, lingerUntil: max(record.sentAt, now) + ImageLedger.lingerNanoseconds))
+      retire(ledger.expire(at: now))
       succeeded()
     case (.full, nil):
       break
@@ -431,28 +448,35 @@ public final class DisplayTransport {
         ledger.discard(record.imageID)
         output.write(Kitty.deleteImage(id: record.imageID))
       }
-      rejected(message, at: now)
+      rejected(message, from: source, at: now)
     case (.patch, let message?):
       if !message.hasPrefix("ENOENT"), !Self.isLoadError(message) { patchesEnabled = false }
-      rejected(message, at: now)
+      rejected(message, from: source, at: now)
     case (.scroll, let message?):
       shiftScrolling = false
-      rejected(message, at: now)
+      rejected(message, from: source, at: now)
     case (.patch, nil), (.scroll, nil):
       succeeded()
     }
   }
 
+  private func retire(_ ids: [UInt32]) {
+    guard !ids.isEmpty else { return }
+    output.write(ids.map(Kitty.deleteImage).joined())
+    onEvent(.retired(ids))
+  }
+
   static func isLoadError(_ message: String) -> Bool {
     [
       "EINVAL: invalid data", "EINVAL: unsupported medium", "ENODATA", "EINVAL: temporary file",
-      "EINVAL: file path too long",
+      "EINVAL: file path too long", "EBADF",
     ].contains { message.hasPrefix($0) }
   }
 
-  private func rejected(_ message: String, at now: UInt64) {
-    onEvent(.failed("terminal rejected a frame from \(stager.name): \(message)"))
-    if Self.isLoadError(message) { useFallback() }
+  private func rejected(_ message: String, from source: FrameStager, at now: UInt64) {
+    onEvent(.failed("terminal rejected a frame from \(source.name): \(message)"))
+    // Only a rejection of the current medium moves on: frames still out from an earlier one say nothing new.
+    if Self.isLoadError(message), source === stager { useFallback() }
     damage.invalidateAll()
     registerFailure(at: now)
   }
