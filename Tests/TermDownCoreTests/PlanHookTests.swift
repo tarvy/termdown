@@ -311,3 +311,75 @@ final class PlanHookTests: XCTestCase {
     }
   }
 }
+
+final class PlanReviewPaneTests: XCTestCase {
+  func testThePaneRunsAPlanReviewBesideTheAgent() {
+    let arguments = PlanReviewPane.runArguments(
+      session: "s1", block: "b1", termdown: "/Users/sample/bin/termdown",
+      plan: URL(fileURLWithPath: "/Users/sample/plans/claude-x.md"),
+      result: URL(fileURLWithPath: "/Users/sample/plans/result-1.json"))
+    XCTAssertEqual(
+      arguments,
+      [
+        "run", "--json", "--session", "s1", "--block", "b1", "--split", "right", "--ratio", "50", "--focus=true",
+        "--shell=none", "--label", "termdown-plan", "--cwd", "/Users/sample/plans", "--", "/Users/sample/bin/termdown",
+        "view", "--theme-source-block", "b1", "--verdict-file", "/Users/sample/plans/result-1.json",
+        "/Users/sample/plans/claude-x.md",
+      ])
+    let view = ViewArguments(Array(arguments.drop { $0 != "view" }.dropFirst()))
+    XCTAssertEqual(view?.verdictFile, "/Users/sample/plans/result-1.json")
+    XCTAssertEqual(view?.file, "/Users/sample/plans/claude-x.md")
+  }
+}
+
+final class PlanReviewWaiterTests: XCTestCase {
+  var base: URL!
+  var result: URL { base.appendingPathComponent("result.json") }
+  var clock = Date(timeIntervalSince1970: 0)
+
+  override func setUpWithError() throws {
+    base = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+    try FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
+  }
+
+  override func tearDownWithError() throws {
+    try? FileManager.default.removeItem(at: base)
+  }
+
+  let verdict = PlanVerdict(verdict: .approve, pass: 1, draft: "/d.md", edits: "/e.json", marks: 0, handEdited: false)
+
+  func testAVerdictEndsTheWait() throws {
+    var sleeps = 0
+    let outcome = PlanReviewWaiter.wait(
+      for: result, paneGone: { false }, now: { self.clock },
+      sleep: { seconds in
+        sleeps += 1
+        self.clock += seconds
+        if sleeps == 3 { try? self.verdict.write(to: self.result) }
+      })
+    XCTAssertEqual(outcome, .verdict(verdict))
+  }
+
+  func testAPaneThatClosesWithoutAVerdictIsClosed() {
+    let outcome = PlanReviewWaiter.wait(
+      for: result, paneGone: { true }, now: { self.clock }, sleep: { self.clock += $0 })
+    XCTAssertEqual(outcome, .closed)
+    XCTAssertEqual(clock.timeIntervalSince1970, PlanReviewWaiter.paneCheck, accuracy: 0.01)
+  }
+
+  func testAVerdictWrittenAsThePaneClosesStillCounts() {
+    let outcome = PlanReviewWaiter.wait(
+      for: result,
+      paneGone: {
+        try? self.verdict.write(to: self.result)
+        return true
+      }, now: { self.clock }, sleep: { self.clock += $0 })
+    XCTAssertEqual(outcome, .verdict(verdict))
+  }
+
+  func testTheWaitGivesUp() {
+    let outcome = PlanReviewWaiter.wait(
+      for: result, wait: 10, paneGone: { false }, now: { self.clock }, sleep: { self.clock += $0 })
+    XCTAssertEqual(outcome, .timedOut)
+  }
+}

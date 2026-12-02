@@ -31,6 +31,12 @@ public let commandUsage = """
     agents <install|status|remove> [claude|codex|cursor ...]
                   Manage the coding-agent skill that opens previews, for every
                   agent found or only the ones named
+    hook <install|status|remove> [--settings FILE]
+                  Manage the Claude Code hook that opens each plan in termdown
+                  for review before Claude leaves plan mode. FILE defaults to
+                  Claude Code's settings.json.
+    hook plan     What that hook runs: reads Claude Code's hook input, opens
+                  the plan beside the agent's pane and prints the verdict
     agent-guide [review]
                   Print guidance for coding agents; `review` prints how to
                   start a review and apply a pass.

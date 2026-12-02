@@ -217,3 +217,44 @@ public enum PlanHookResponse {
       + " user's notes as you carry it out. " + reading(verdict)
   }
 }
+
+public let planReviewPaneLabel = "termdown-plan"
+
+/// The Rex pane a plan review runs in: a termdown viewer to the right of the agent's pane, focused, since the agent is
+/// waiting on the person. Its label keeps `termdown open` from reusing it as an ordinary preview.
+public enum PlanReviewPane {
+  public static func runArguments(session: String, block: String, termdown: String, plan: URL, result: URL) -> [String]
+  {
+    [
+      "run", "--json", "--session", session, "--block", block, "--split", "right", "--ratio", "50", "--focus=true",
+      "--shell=none", "--label", planReviewPaneLabel, "--cwd", plan.deletingLastPathComponent().path, "--", termdown,
+      "view", themeSourceBlockOption, block, verdictFileOption, result.path, plan.path,
+    ]
+  }
+}
+
+/// Waits for the review pane's verdict file. A pane that closes without writing one ended the review without a
+/// verdict; it is given one last look, since the viewer writes the file just before it quits. Past `wait`, the hook
+/// stops waiting so Claude Code is never stuck on it.
+public enum PlanReviewWaiter {
+  public static let poll: TimeInterval = 0.25
+  public static let paneCheck: TimeInterval = 2
+
+  public static func wait(
+    for result: URL, wait: TimeInterval = planReviewWait, paneGone: () -> Bool, now: () -> Date = Date.init,
+    sleep: (TimeInterval) -> Void = { Thread.sleep(forTimeInterval: $0) }
+  ) -> PlanReviewOutcome {
+    let start = now()
+    var checked = start
+    while true {
+      if let verdict = PlanVerdict.read(result) { return .verdict(verdict) }
+      let at = now()
+      if at.timeIntervalSince(start) >= wait { return .timedOut }
+      if at.timeIntervalSince(checked) >= paneCheck {
+        checked = at
+        if paneGone() { return PlanVerdict.read(result).map(PlanReviewOutcome.verdict) ?? .closed }
+      }
+      sleep(poll)
+    }
+  }
+}
