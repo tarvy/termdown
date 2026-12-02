@@ -59,71 +59,69 @@ final class ThemeWatchStateTests: XCTestCase {
   }
 }
 
-@MainActor
-final class FileChangeWatcherTests: XCTestCase {
-  func testWritesAndAtomicReplacesAreReported() throws {
-    let directory = try TestDirectory()
-    let file = directory.url.appendingPathComponent("com.superlogical.rex.plist")
-    try Data("a".utf8).write(to: file)
-    var changes = 0
-    let watcher = FileChangeWatcher(file: file) { changes += 1 }
-    defer { watcher.stop() }
-    try Data("b".utf8).write(to: file)
-    spin(until: { changes == 1 })
-    XCTAssertEqual(changes, 1)
-    let temporary = directory.url.appendingPathComponent("replacement.tmp")
-    try Data("c".utf8).write(to: temporary)
-    XCTAssertEqual(rename(temporary.path, file.path), 0)
-    spin(until: { changes == 2 })
-    XCTAssertEqual(changes, 2, "an atomic replace is seen")
-    spin(0.3)
-    try Data("d".utf8).write(to: file, options: [])
-    spin(until: { changes == 3 })
-    XCTAssertEqual(changes, 3, "the replaced file is watched again")
+final class FakeRexPreferences: PreferenceReading, @unchecked Sendable {
+  private let lock = NSLock()
+  private var values: [String: Any] = [:]
+
+  subscript(key: String) -> Any? {
+    get { lock.withLock { values[key] } }
+    set { lock.withLock { values[key] = newValue } }
   }
 
-  func testAFileCreatedLaterIsWatched() throws {
-    let directory = try TestDirectory()
-    let file = directory.url.appendingPathComponent("later.plist")
-    var changes = 0
-    let watcher = FileChangeWatcher(file: file) { changes += 1 }
-    defer { watcher.stop() }
-    try Data("a".utf8).write(to: file)
-    spin(until: { changes == 1 })
-    spin(0.3)
-    try Data("b".utf8).write(to: file, options: [])
-    spin(until: { changes == 2 })
-    XCTAssertEqual(changes, 2)
-  }
-
-  func testOtherFilesInTheDirectoryAreIgnored() throws {
-    let directory = try TestDirectory()
-    let file = directory.url.appendingPathComponent("com.superlogical.rex.plist")
-    try Data("a".utf8).write(to: file)
-    var changes = 0
-    let watcher = FileChangeWatcher(file: file) { changes += 1 }
-    defer { watcher.stop() }
-    for index in 0..<5 {
-      try Data("x".utf8).write(to: directory.url.appendingPathComponent("com.other.app\(index).plist"))
-      try Data("y".utf8).write(to: directory.url.appendingPathComponent("com.other.app\(index).plist"))
+  func value(forKey key: String, domain: String) -> Any? {
+    lock.withLock {
+      domain == ThemeResolver.preferencesDomain ? values[key] : nil
     }
-    spin(0.5)
-    XCTAssertEqual(changes, 0, "unrelated preference files do not count")
-    try Data("b".utf8).write(to: file)
-    spin(until: { changes == 1 })
-    XCTAssertEqual(changes, 1)
+  }
+}
+
+@MainActor
+final class PreferencePollerTests: XCTestCase {
+  private final class Counter: @unchecked Sendable {
+    private let lock = NSLock()
+    private var count = 0
+    var value: Int { lock.withLock { count } }
+    func increment() { lock.withLock { count += 1 } }
   }
 
-  func testStoppedWatchersStaySilent() throws {
-    let directory = try TestDirectory()
-    let file = directory.url.appendingPathComponent("x.plist")
-    try Data("a".utf8).write(to: file)
-    var changes = 0
-    let watcher = FileChangeWatcher(file: file) { changes += 1 }
-    watcher.stop()
-    try Data("b".utf8).write(to: file)
-    spin(0.4)
-    XCTAssertEqual(changes, 0)
+  func testReportsEachChangeToAWatchedKeyOnly() {
+    let preferences = FakeRexPreferences()
+    preferences["Workspace.appearance"] = "dark"
+    let changes = Counter()
+    let poller = PreferencePoller(
+      preferences: preferences, domain: ThemeResolver.preferencesDomain, keys: ThemeResolver.themePreferenceKeys,
+      interval: 0.02
+    ) { changes.increment() }
+    defer { poller.stop() }
+    spin(0.1)
+    XCTAssertEqual(changes.value, 0, "the values it starts with are not a change")
+
+    preferences["Workspace.appearance"] = "light"
+    spin(until: { changes.value == 1 })
+    XCTAssertEqual(changes.value, 1)
+
+    preferences["Workspace.sidebarCollapsed"] = true
+    spin(0.1)
+    XCTAssertEqual(changes.value, 1, "a key the theme does not use is ignored")
+
+    preferences["Workspace.customThemes"] = Data("[]".utf8)
+    spin(until: { changes.value == 2 })
+    preferences["Workspace.customThemes"] = nil
+    spin(until: { changes.value == 3 })
+    XCTAssertEqual(changes.value, 3, "a key that appears or goes away counts")
+  }
+
+  func testStoppedPollerStaysSilent() {
+    let preferences = FakeRexPreferences()
+    let changes = Counter()
+    let poller = PreferencePoller(
+      preferences: preferences, domain: ThemeResolver.preferencesDomain, keys: ["Workspace.darkThemeID"],
+      interval: 0.02
+    ) { changes.increment() }
+    poller.stop()
+    preferences["Workspace.darkThemeID"] = "other"
+    spin(0.15)
+    XCTAssertEqual(changes.value, 0)
   }
 }
 
@@ -137,10 +135,8 @@ final class ThemeWatchServiceTests: XCTestCase {
     let home = URL(fileURLWithPath: "/tmp/mdvt-\(UUID().uuidString.prefix(6))")
     defer { try? FileManager.default.removeItem(at: home) }
     let paths = SupportPaths(home: home)
-    let preferences = home.appendingPathComponent("Library/Preferences/com.superlogical.rex.plist")
-    try FileManager.default.createDirectory(
-      at: preferences.deletingLastPathComponent(), withIntermediateDirectories: true)
-    try Data("1".utf8).write(to: preferences)
+    let preferences = FakeRexPreferences()
+    preferences["Workspace.darkThemeID"] = "1"
     let own = paths.viewerSocket(block: "own")
     let peer = paths.viewerSocket(block: "peer")
     var ownMessages = 0
@@ -160,7 +156,8 @@ final class ThemeWatchServiceTests: XCTestCase {
     let appearance = NotificationCenter()
     let app = NSRunningApplication.current
     let service = ThemeWatchService(
-      paths: paths, ownSocket: own, preferencesFile: preferences, isRexRunning: { flags.rexRunning },
+      paths: paths, ownSocket: own, preferences: preferences, preferencePollInterval: 0.02,
+      isRexRunning: { flags.rexRunning },
       workspaceCenter: workspace, appearanceCenter: appearance, isRexApplication: { $0 === app })
     var local = 0
     service.onLocalChange = { local += 1 }
@@ -168,7 +165,7 @@ final class ThemeWatchServiceTests: XCTestCase {
     defer { service.stop() }
     XCTAssertTrue(service.state.watching)
 
-    try Data("2".utf8).write(to: preferences)
+    preferences["Workspace.darkThemeID"] = "2"
     spin(until: { peerMessages == 1 && local == 1 })
     XCTAssertEqual(peerMessages, 1)
     XCTAssertEqual(local, 1, "the leader re-resolves itself directly")
@@ -184,7 +181,7 @@ final class ThemeWatchServiceTests: XCTestCase {
       name: NSWorkspace.didTerminateApplicationNotification, object: nil,
       userInfo: [NSWorkspace.applicationUserInfoKey: app])
     XCTAssertFalse(service.state.watching, "paused while Rex is closed")
-    try Data("3".utf8).write(to: preferences)
+    preferences["Workspace.darkThemeID"] = "3"
     appearance.post(name: ThemeWatchService.appearanceNotification, object: nil)
     spin(0.5)
     XCTAssertEqual(peerMessages, 2)

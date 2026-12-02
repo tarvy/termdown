@@ -403,6 +403,46 @@ final class ViewerHostTests: XCTestCase {
     XCTAssertFalse(fixture.host.source.showsHelp)
   }
 
+  func testFollowingTheTerminalAsksAgainAndAppliesTheThemeOnceItAnswers() throws {
+    let light = ResolvedTheme(colors: RenderPalette.fallbackColors(dark: false), source: .terminalQuery)
+    let defaults = ResolvedTheme(
+      colors: TerminalColorSet(foreground: RGB(hex: 0xff0000), background: RGB(hex: 0x00ff00)), source: .terminalQuery)
+    let fixture = try HostFixture(document) { colors in
+      colors.background?.description == "#ffffff" ? light : defaults
+    }
+    let before = fixture.host.palette
+    fixture.acknowledgeFrames()
+    _ = fixture.output.take()
+    fixture.host.followTerminalTheme(every: 0.3)
+
+    // Before the showing app claims the pane, the background goes unanswered: a timeout changes nothing.
+    spin(until: { fixture.output.joined.contains("\u{1b}]11;?") }, timeout: 2)
+    spin(0.35)
+    XCTAssertTrue(fixture.themeCalls.colors.isEmpty, "a timed-out answer is not resolved")
+    XCTAssertEqual(fixture.host.palette, before)
+
+    // Nor does a finished answer that leaves the background out.
+    _ = fixture.output.take()
+    spin(until: { fixture.output.joined.contains("\u{1b}]11;?") }, timeout: 2)
+    fixture.host.receive(Array("\u{1b}]4;0;rgb:0000/0000/0000\u{1b}\\\u{1b}[?62;22c".utf8))
+    spin(0.2)
+    XCTAssertTrue(fixture.themeCalls.colors.isEmpty, "an answer without the background is not resolved")
+    XCTAssertEqual(fixture.host.palette, before)
+
+    _ = fixture.output.take()
+    spin(until: { fixture.output.joined.contains("\u{1b}]11;?") }, timeout: 2)
+    XCTAssertTrue(fixture.output.joined.contains("\u{1b}]11;?"), "asked again on the timer")
+    fixture.host.receive(Array("\u{1b}]11;rgb:ffff/ffff/ffff\u{1b}\\\u{1b}[?62;22c".utf8))
+    spin(until: { fixture.host.palette == light.palette }, timeout: 2)
+    XCTAssertEqual(fixture.host.palette, light.palette, "the app's theme is applied once the terminal answers")
+
+    fixture.host.shutdown()
+    spin(0.4)
+    _ = fixture.output.take()
+    spin(0.7)
+    XCTAssertFalse(fixture.output.joined.contains("\u{1b}]11;?"), "shutting down stops asking")
+  }
+
   func testThemeMessagesReresolveTheTheme() throws {
     let fixture = try HostFixture(document)
     _ = fixture.output.take()
