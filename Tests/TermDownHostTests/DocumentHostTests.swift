@@ -103,6 +103,18 @@ final class DocumentHostTests: XCTestCase {
     XCTAssertNil(session, "nothing keeps a closed session alive")
   }
 
+  func testAMissingPDFIsReportedOnItsOwnStatusBar() throws {
+    let fixture = try HostFixture(Self.markdown)
+    let host = fixture.host
+    let file = pdf(in: fixture.directory)
+    host.perform(.loadDocument(file))
+    let session = try pdfSession(host)
+    host.fileMissing(file)
+    XCTAssertEqual(session.status.message?.text, "report.pdf is missing; r to reload")
+    XCTAssertEqual(host.source.status?.message?.text, "report.pdf is missing; r to reload")
+    XCTAssertFalse(host.interaction.editConflict, "the hidden Markdown is left alone")
+  }
+
   func testOpeningTheSamePDFReloadsAndAMarkdownFileLeavesIt() throws {
     let fixture = try HostFixture(Self.markdown, files: ["other.md": "# Other\n"])
     let host = fixture.host

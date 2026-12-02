@@ -710,11 +710,19 @@ public final class ViewerHost {
     guard services.watchesFiles else { return }
     watcher = FileWatcher(
       url: url, onChange: { [unowned self] in fileChanged() },
-      onMissing: { [unowned self] in
-        perform(interaction.fileMissing(at: Self.now()))
-        perform(interaction.show("\(url.lastPathComponent) is missing; r to reload", kind: .error, at: Self.now()))
-        settle()
-      })
+      onMissing: { [unowned self] in fileMissing(url) })
+  }
+
+  func fileMissing(_ url: URL) {
+    let text = "\(url.lastPathComponent) is missing; r to reload"
+    if document != nil {
+      // The Markdown underneath is not the missing file; its edit session stays as it was.
+      showStatus(text, kind: .error)
+    } else {
+      perform(interaction.fileMissing(at: Self.now()))
+      perform(interaction.show(text, kind: .error, at: Self.now()))
+    }
+    settle()
   }
 
   static func cannotRead(_ url: URL) -> String { "Cannot read \(url.lastPathComponent)" }
