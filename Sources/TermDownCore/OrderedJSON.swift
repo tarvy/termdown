@@ -280,7 +280,10 @@ public indirect enum OrderedJSON: Equatable, Sendable {
               guard (0xDC00..<0xE000).contains(low) else { throw error("bad surrogate pair") }
               code = 0x10000 + ((code - 0xD800) << 10) + (low - 0xDC00)
             }
-            out.append(Unicode.Scalar(code) ?? "\u{FFFD}")
+            // A lone surrogate has no character to stand for. Refusing it leaves the file as it was, where a
+            // replacement character would change the user's text when the file is written back.
+            guard let character = Unicode.Scalar(code) else { throw error("unpaired surrogate") }
+            out.append(character)
           default: throw error("bad escape")
           }
         case _ where scalar.value < 0x20: throw error("control character in string")
