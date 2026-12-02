@@ -761,7 +761,7 @@ public final class ViewerHost {
       return
     }
     if !interaction.liveBuffer { liveBufferNoticeShown = false }
-    perform(interaction.fileChanged(source: source))
+    perform(interaction.fileChanged(source: source, ownEdit: true))
     perform(interaction.setLiveBuffer(true))
   }
 

@@ -77,7 +77,8 @@ public struct ViewerInteraction {
   public internal(set) var source = "" {
     didSet {
       if !review.marks.isEmpty, source != oldValue {
-        review.marks.remap(from: Array(oldValue.utf8), to: Array(source.utf8))
+        unmatchedMarks += review.marks.remap(
+          from: Array(oldValue.utf8), to: Array(source.utf8), followEdits: !sourceFromDisk)
       }
     }
   }
@@ -100,6 +101,11 @@ public struct ViewerInteraction {
   public internal(set) var agentPicker: AgentPickerContent?
 
   var generation = 0
+  /// Set while the text shown is replaced by the file's text from disk, which someone else may have changed: marks then
+  /// must still cover their own text, where the reviewer's typing carries them along.
+  var sourceFromDisk = false
+  /// Marks dropped because their text could not be found after a change from disk, not yet reported.
+  var unmatchedMarks = 0
   var pendingAnchor: PendingAnchor?
   var pendingNavigation: Navigation?
   /// The navigation a discard prompt is holding back until the person answers.
@@ -308,7 +314,9 @@ public struct ViewerInteraction {
       deferredNavigation = nil
     }
     file = url
+    sourceFromDisk = true
     self.source = source
+    sourceFromDisk = false
     overlay = RenderOverlay()
     focus = nil
     focusFromPointer = false
@@ -331,6 +339,7 @@ public struct ViewerInteraction {
     reapplyEditorCursor = false
     var effects = leaving + requestLayout(source: source, expanded: .some(nil), offsets: [:], fresh: true, anchor: anchor)
     effects.append(.redrawStatusBar)
+    effects += unmatchedMarksNotice(at: now)
     if let wanted = reviewAfterOpen {
       reviewAfterOpen = nil
       if wanted.standardizedFileURL.path == url.standardizedFileURL.path { effects += requestReview(at: now) }
@@ -338,7 +347,26 @@ public struct ViewerInteraction {
     return effects
   }
 
-  public mutating func fileChanged(source: String) -> [InteractionEffect] {
+  /// The file's text changed on disk, or (`ownEdit`) the reviewer's own editor sent its unsaved buffer.
+  public mutating func fileChanged(source: String, ownEdit: Bool = false) -> [InteractionEffect] {
+    sourceFromDisk = !ownEdit
+    let effects = applyFileChange(source: source)
+    sourceFromDisk = false
+    return effects + unmatchedMarksNotice(at: 0)
+  }
+
+  /// Says how many marks a change from disk dropped, once.
+  mutating func unmatchedMarksNotice(at now: UInt64) -> [InteractionEffect] {
+    guard unmatchedMarks > 0 else { return [] }
+    let count = unmatchedMarks
+    unmatchedMarks = 0
+    let text =
+      count == 1
+      ? "Removed 1 mark that no longer matches the text" : "Removed \(count) marks that no longer match the text"
+    return show(text, kind: .error, at: now)
+  }
+
+  private mutating func applyFileChange(source: String) -> [InteractionEffect] {
     guard file != nil else { return [] }
     if var session = edit {
       // Our own save coming back, or no real change.

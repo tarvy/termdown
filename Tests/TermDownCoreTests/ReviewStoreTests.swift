@@ -246,6 +246,22 @@ final class ReviewStoreTests: XCTestCase {
     review.clearMarks()
   }
 
+  func testMarksKeepTheirQuoteAndAFileWithoutQuotesStillLoads() throws {
+    let review = makeStore(try write("a\n", "d/draft.md"))
+    let quoted = SavedMark(
+      start: 4, end: 9, type: "delete", label: "Delete", note: nil, seq: 1, quote: "quick", prefix: "The ",
+      suffix: " — text\n")
+    try review.saveMarks([quoted], snapshot: "The quick — text\n")
+    XCTAssertEqual(try XCTUnwrap(review.loadMarks()).marks, [quoted])
+
+    // A file written before quotes were kept: no quote, prefix or suffix keys.
+    let old = #"{"snapshot":"The quick text\n","marks":[{"start":4,"end":9,"type":"delete","label":"Delete","seq":2}]}"#
+    try old.write(to: review.marksFile, atomically: true, encoding: .utf8)
+    let loaded = try XCTUnwrap(review.loadMarks())
+    XCTAssertEqual(loaded.marks, [SavedMark(start: 4, end: 9, type: "delete", label: "Delete", note: nil, seq: 2)])
+    XCTAssertNil(loaded.marks.first?.quote)
+  }
+
   func testAnUnreadableMarksFileLoadsAsNothing() throws {
     let review = makeStore(try write("a\n", "d/draft.md"))
     try FileManager.default.createDirectory(at: review.directory, withIntermediateDirectories: true)

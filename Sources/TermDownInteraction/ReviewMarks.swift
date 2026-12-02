@@ -46,22 +46,51 @@ public struct ReviewMarks: Equatable, Sendable {
 
   public init() {}
 
-  /// Marks read back from disk, in press order. Ranges that do not fit in `length` bytes (the text they were saved
-  /// against) are dropped.
-  public init(restoring saved: [SavedMark], within length: Int) {
-    marks = saved.compactMap { mark in
-      guard 0 <= mark.start, mark.start < mark.end, mark.end <= length else { return nil }
-      return ReviewMark(range: mark.start..<mark.end, type: mark.type, label: mark.label, note: mark.note, seq: mark.seq)
+  /// Marks read back from disk, moved from the text they were made on (`snapshot`) onto `current`, in press order. A
+  /// saved quote that no longer matches the snapshot at its range is looked for in the snapshot first; marks saved
+  /// before quotes were kept go by their range alone, which must fit in the snapshot. `orphaned` counts the marks whose
+  /// text could not be found again, which are left out.
+  public static func restore(_ saved: [SavedMark], snapshot: [UInt8], onto current: [UInt8]) -> (
+    marks: ReviewMarks, orphaned: Int
+  ) {
+    var orphaned = 0
+    var restored = ReviewMarks()
+    restored.marks = saved.compactMap { mark in
+      var range: Range<Int>? =
+        0 <= mark.start && mark.start < mark.end && mark.end <= snapshot.count ? mark.start..<mark.end : nil
+      let quote = mark.quote.map {
+        TextQuote(
+          exact: Array($0.utf8), prefix: Array((mark.prefix ?? "").utf8), suffix: Array((mark.suffix ?? "").utf8))
+      }
+      if let quote, range.map({ !snapshot[$0].elementsEqual(quote.exact) }) ?? true {
+        range = quote.locate(in: snapshot, near: mark.start)
+        if range == nil { orphaned += 1 }
+      }
+      guard let range else { return nil }
+      return ReviewMark(range: range, type: mark.type, label: mark.label, note: mark.note, seq: mark.seq)
     }
-    nextSeq = (marks.map(\.seq).max() ?? 0) + 1
+    restored.nextSeq = (restored.marks.map(\.seq).max() ?? 0) + 1
+    orphaned += restored.remap(from: snapshot, to: current, followEdits: false)
+    return (restored, orphaned)
   }
 
-  /// The marks as they are written between viewer runs.
-  public var saved: [SavedMark] {
-    marks.map {
-      SavedMark(
-        start: $0.range.lowerBound, end: $0.range.upperBound, type: $0.type, label: $0.label, note: $0.note,
-        seq: $0.seq)
+  /// The marks as they are written between viewer runs, with each one's quote from `source`, the text their ranges
+  /// refer to.
+  public func saved(in source: [UInt8]) -> [SavedMark] {
+    marks.map { mark in
+      var saved = SavedMark(
+        start: mark.range.lowerBound, end: mark.range.upperBound, type: mark.type, label: mark.label, note: mark.note,
+        seq: mark.seq)
+      if mark.range.upperBound <= source.count {
+        let quote = TextQuote(range: mark.range, in: source)
+        saved.quote = String(bytes: quote.exact, encoding: .utf8)
+        saved.prefix = String(bytes: quote.prefix, encoding: .utf8)
+        saved.suffix = String(bytes: quote.suffix, encoding: .utf8)
+        if saved.quote == nil || saved.prefix == nil || saved.suffix == nil {
+          (saved.quote, saved.prefix, saved.suffix) = (nil, nil, nil)
+        }
+      }
+      return saved
     }
   }
 
@@ -121,21 +150,68 @@ public struct ReviewMarks: Equatable, Sendable {
     marks[index].note = note
   }
 
-  /// Moves every mark across a change from `old` to `new`. An end before the changed span stays, an end after it
-  /// shifts by the length change, an end inside it clamps to the span's edge, and a mark left empty is dropped.
-  public mutating func remap(from old: [UInt8], to new: [UInt8]) {
-    guard let change = ByteChange(old: old, new: new) else { return }
-    let delta = change.newEnd - change.oldEnd
+  /// Moves every mark across a change from `old` to `new`, one changed run of lines at a time. A mark clear of every
+  /// changed run shifts by the runs before it. A mark whose lines changed is placed by the bytes that changed inside
+  /// them: an end before them stays, an end after them shifts, and an end inside them clamps to their edge.
+  ///
+  /// With `followEdits` (the reviewer's own typing) that placement stands, and a mark left empty is dropped. Without it
+  /// (a change from disk, such as an agent's rewrite) the mark must still cover its old text: if it does not, the text
+  /// is looked for by its quote and context near where it was, and a mark whose text is gone or repeats with nothing
+  /// to tell the copies apart is dropped rather than put on the wrong text. Returns how many marks that dropped.
+  @discardableResult
+  public mutating func remap(from old: [UInt8], to new: [UInt8], followEdits: Bool = true) -> Int {
+    let hunks = LineHunk.between(old, new)
+    guard !hunks.isEmpty else { return 0 }
+    var orphaned = 0
     marks = marks.compactMap { mark in
-      let start = mark.range.lowerBound
-      let end = mark.range.upperBound
-      let lower = start < change.prefix ? start : (start >= change.oldEnd ? start + delta : change.newEnd)
-      let upper = end <= change.prefix ? end : (end >= change.oldEnd ? end + delta : change.prefix)
-      guard lower < upper else { return nil }
+      guard mark.range.upperBound <= old.count else { return nil }
+      let placed = Self.place(mark.range, across: hunks, from: old, to: new)
       var moved = mark
-      moved.range = lower..<upper
+      if followEdits || placed.exact {
+        guard let range = placed.range else { return nil }
+        moved.range = range
+        return moved
+      }
+      if let range = placed.range, new[range].elementsEqual(old[mark.range]) {
+        moved.range = range
+        return moved
+      }
+      guard let range = TextQuote(range: mark.range, in: old).locate(in: new, near: placed.expected) else {
+        orphaned += 1
+        return nil
+      }
+      moved.range = range
       return moved
     }
+    return orphaned
+  }
+
+  /// Where `range` lands in the new text. `exact` when no changed line touches it, so its text is certainly the same;
+  /// `expected` is where its start would be, for the search when it is not.
+  static func place(_ range: Range<Int>, across hunks: [LineHunk], from old: [UInt8], to new: [UInt8]) -> (
+    range: Range<Int>?, exact: Bool, expected: Int
+  ) {
+    let start = range.lowerBound
+    let end = range.upperBound
+    guard let first = hunks.firstIndex(where: { $0.touches(range) }),
+      let last = hunks.lastIndex(where: { $0.touches(range) })
+    else {
+      let delta = hunks.lazy.filter { $0.old.upperBound <= start }.reduce(0) { $0 + $1.new.count - $1.old.count }
+      return ((start + delta)..<(end + delta), true, start + delta)
+    }
+    let oldSpan = hunks[first].old.lowerBound..<hunks[last].old.upperBound
+    let newSpan = hunks[first].new.lowerBound..<hunks[last].new.upperBound
+    let before = newSpan.lowerBound - oldSpan.lowerBound
+    guard let change = ByteChange(old: Array(old[oldSpan]), new: Array(new[newSpan])) else {
+      return ((start + before)..<(end + before), false, start + before)
+    }
+    let prefix = oldSpan.lowerBound + change.prefix
+    let oldEnd = oldSpan.lowerBound + change.oldEnd
+    let newEnd = newSpan.lowerBound + change.newEnd
+    let after = newEnd - oldEnd
+    let lower = start < prefix ? start + before : (start >= oldEnd ? start + after : newEnd)
+    let upper = end <= prefix ? end + before : (end >= oldEnd ? end + after : prefix + before)
+    return (lower < upper ? lower..<upper : nil, false, lower)
   }
 
   /// The marks as contract annotations against `source`, in press order.

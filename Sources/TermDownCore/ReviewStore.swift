@@ -56,7 +56,9 @@ public struct ReviewAnnotation: Equatable, Sendable, Encodable {
   }
 }
 
-/// One review mark as kept between viewer runs: a source byte range, its hotkey's type and label, press order.
+/// One review mark as kept between viewer runs: a source byte range, its hotkey's type and label, press order, and the
+/// text it covers with a little on each side (`quote`, `prefix`, `suffix`), so it can be found again when the draft
+/// changed. Files written before the quote was kept have none of the three, and those marks go by their range alone.
 public struct SavedMark: Codable, Equatable, Sendable {
   public var start: Int
   public var end: Int
@@ -64,14 +66,23 @@ public struct SavedMark: Codable, Equatable, Sendable {
   public var label: String
   public var note: String?
   public var seq: Int
+  public var quote: String?
+  public var prefix: String?
+  public var suffix: String?
 
-  public init(start: Int, end: Int, type: String, label: String, note: String?, seq: Int) {
+  public init(
+    start: Int, end: Int, type: String, label: String, note: String?, seq: Int, quote: String? = nil,
+    prefix: String? = nil, suffix: String? = nil
+  ) {
     self.start = start
     self.end = end
     self.type = type
     self.label = label
     self.note = note
     self.seq = seq
+    self.quote = quote
+    self.prefix = prefix
+    self.suffix = suffix
   }
 }
 
