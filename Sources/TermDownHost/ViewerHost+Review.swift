@@ -163,24 +163,42 @@ extension ViewerHost {
       perform(interaction.reviewSubmitted(pass: pass))
       let agent = (title ?? interaction.reviewAgent.title).map { " to \($0)" } ?? ""
       perform(interaction.show("Pass \(pass) sent\(agent)", kind: .success, at: Self.now()))
+      reportProgramStatus(.idle, "Pass \(pass) sent\(agent)")
     case .pasted(let dialog):
       // Never tell the person to press Enter: the pane may be showing a dialog that Enter would answer.
       perform(interaction.reviewSubmitted(pass: pass))
       let why = dialog ? "a dialog is open in the agent's pane" : "check the agent's pane"
       perform(interaction.show("Pass \(pass) written but not submitted: \(why)", kind: .info, at: Self.now()))
+      reportProgramStatus(.blocked, "Pass \(pass) is in the agent's prompt but not submitted: \(why)")
     case .unreachable:
       perform(
         interaction.show(
           "Could not reach the agent's pane: pass \(pass) is saved, press s to resend", kind: .error, at: Self.now()))
+      reportProgramStatus(.error, "Could not reach the agent's pane: pass \(pass) is saved")
     case .busy:
       perform(interaction.show(Self.agentBusyMessage, kind: .error, at: Self.now()))
+      reportProgramStatus(.error, "Pass not sent: the agent is busy")
     case .notFound(let miss):
       perform(interaction.show(miss.message, kind: .error, at: Self.now()))
+      reportProgramStatus(.error, "Pass not sent: can't find the agent's pane")
     case .unreadable:
       perform(interaction.show(Self.agentUnreadableMessage, kind: .error, at: Self.now()))
+      reportProgramStatus(.error, "Pass not sent: could not read the agent's pane")
     case .noAgent:
       perform(interaction.show(ViewerInteraction.noAgentMessage, kind: .info, at: Self.now()))
     }
+  }
+
+  /// Tells Rex, through OSC 7501, how the last pass went: its tab shows the state and message. Only inside Rex, and
+  /// only when the report differs from the last one, so a pass reports once. Quitting clears what was reported.
+  func reportProgramStatus(_ state: ProgramState, _ message: String = "") {
+    guard editor?.context.session != nil else { return }
+    if state == .clear, programStatus == nil { return }
+    let report = TerminalSequences.programStatus(state, message: message)
+    guard report != programStatus else { return }
+    programStatus = state == .clear ? nil : report
+    trace("program status \(state.rawValue) \(message)")
+    services.output.write(report)
   }
 
   static let agentBusyMessage = "Agent is busy or has unsent text: finish there, then press s again"
