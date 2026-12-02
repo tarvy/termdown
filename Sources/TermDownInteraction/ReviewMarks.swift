@@ -156,8 +156,10 @@ public struct ReviewMarks: Equatable, Sendable {
   ///
   /// With `followEdits` (the reviewer's own typing) that placement stands, and a mark left empty is dropped. Without it
   /// (a change from disk, such as an agent's rewrite) the mark must still cover its old text: if it does not, the text
-  /// is looked for by its quote and context near where it was, and a mark whose text is gone or repeats with nothing
-  /// to tell the copies apart is dropped rather than put on the wrong text. Returns how many marks that dropped.
+  /// is looked for by its quote and context near where it was. When the quote is nowhere but the change only took part
+  /// of the mark (a typo fixed in an editor), the placement stands, as with typing. A mark whose text is wholly gone, or
+  /// repeats with nothing to tell the copies apart, is dropped rather than put on the wrong text. Returns how many
+  /// marks that dropped.
   @discardableResult
   public mutating func remap(from old: [UInt8], to new: [UInt8], followEdits: Bool = true) -> Int {
     let hunks = LineHunk.between(old, new)
@@ -176,12 +178,17 @@ public struct ReviewMarks: Equatable, Sendable {
         moved.range = range
         return moved
       }
-      guard let range = TextQuote(range: mark.range, in: old).locate(in: new, near: placed.expected) else {
-        orphaned += 1
-        return nil
+      let quote = TextQuote(range: mark.range, in: old)
+      if let range = quote.locate(in: new, near: placed.expected) {
+        moved.range = range
+        return moved
       }
-      moved.range = range
-      return moved
+      if let range = placed.range, TextQuote.occurrences(of: quote.exact, in: new).isEmpty {
+        moved.range = range
+        return moved
+      }
+      orphaned += 1
+      return nil
     }
     return orphaned
   }
@@ -209,8 +216,12 @@ public struct ReviewMarks: Equatable, Sendable {
     let oldEnd = oldSpan.lowerBound + change.oldEnd
     let newEnd = newSpan.lowerBound + change.newEnd
     let after = newEnd - oldEnd
-    let lower = start < prefix ? start + before : (start >= oldEnd ? start + after : newEnd)
-    let upper = end <= prefix ? end + before : (end >= oldEnd ? end + after : prefix + before)
+    var lower = start < prefix ? start + before : (start >= oldEnd ? start + after : newEnd)
+    var upper = end <= prefix ? end + before : (end >= oldEnd ? end + after : prefix + before)
+    // A clamped end can fall inside a character, where the common bytes of two characters stop: pull it in to a whole
+    // character so the mark's text stays valid UTF-8.
+    while lower < new.count, TextQuote.isContinuation(new[lower]) { lower += 1 }
+    while upper > 0, upper < new.count, TextQuote.isContinuation(new[upper]) { upper -= 1 }
     return (lower < upper ? lower..<upper : nil, false, lower)
   }
 

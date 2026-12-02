@@ -64,8 +64,28 @@ final class ReviewStateTests: XCTestCase {
     mark("quick brown fox", in: &h)
     h.run(h.model.fileChanged(source: "Intro.\nThe quick red fox.\n", ownEdit: true))
     XCTAssertEqual(marked(h), ["quick red fox"], "the reviewer's own typing, not a change to check")
-    h.reload("Intro.\nThe slow red fox.\n")
-    XCTAssertEqual(marked(h), [], "a change from disk to the marked text drops it")
+    h.reload("Intro.\nThe end.\n")
+    XCTAssertEqual(marked(h), [], "a change from disk that takes all the marked text drops it")
+    XCTAssertEqual(h.model.status.message?.text, "Removed 1 mark that no longer matches the text")
+  }
+
+  func testATypoFixedInAnEditorOnSaveKeepsTheMark() {
+    var h = Harness("Intro.\nWe saw teh quick fox run.\n")
+    mark("teh quick fox", in: &h)
+    h.model.review.marks.setNote(seq: 1, "tighten this")
+    h.reload("Intro.\nWe saw the quick fox run.\n")
+    XCTAssertEqual(marked(h), ["the quick fox"], "part of the marked text is still there, so the mark stays")
+    XCTAssertEqual(h.model.review.marks.marks.first?.note, "tighten this")
+  }
+
+  func testCmdRTakingTheFilesVersionChecksMarksAgainstIt() {
+    var h = Harness("Intro.\nKeep this phrase.\nDrop that phrase.\n")
+    mark("this phrase", in: &h)
+    mark("Drop that phrase", in: &h)
+    h.key(.char("i"))
+    h.keys("x")
+    h.run(h.model.takeDiskVersion("Intro, changed.\nKeep this phrase.\nOther words.\n", at: 0))
+    XCTAssertEqual(marked(h), ["this phrase"], "another writer's text, not the reviewer's typing")
     XCTAssertEqual(h.model.status.message?.text, "Removed 1 mark that no longer matches the text")
   }
 

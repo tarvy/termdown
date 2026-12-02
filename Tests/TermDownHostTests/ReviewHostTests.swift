@@ -974,6 +974,26 @@ final class ReviewHostTests: XCTestCase {
     XCTAssertEqual(again.status, "1 mark from your last review no longer matches the text")
   }
 
+  func testReadingSavedMarksThatLostSomeWritesTheFileAgainSoTheyAreReportedOnce() throws {
+    let fixture = try EditorFixture(Self.draft, opener: "block:claude")
+    let review = ReviewStore(draft: fixture.file)
+    let snapshot = Self.draft.replacingOccurrences(of: "jumps", with: "leaps high")
+    let bytes = Array(snapshot.utf8)
+    var marks = ReviewMarks()
+    let brown = try XCTUnwrap(snapshot.range(of: "brown")).lowerBound.utf16Offset(in: snapshot)
+    let leaps = try XCTUnwrap(snapshot.range(of: "leaps high")).lowerBound.utf16Offset(in: snapshot)
+    marks.add(brown..<(brown + 5), type: "delete", label: "Delete")
+    marks.add(leaps..<(leaps + 10), type: "cringe", label: "Cringe")
+    try review.saveMarks(marks.saved(in: bytes), snapshot: snapshot)
+
+    let first = try XCTUnwrap(fixture.host.savedMarks(in: review))
+    XCTAssertEqual(first.unmatched, 1)
+    XCTAssertEqual(try XCTUnwrap(review.loadMarks()).snapshot, Self.draft, "written against the text now shown")
+    let second = try XCTUnwrap(fixture.host.savedMarks(in: review))
+    XCTAssertEqual(second.unmatched, 0, "not reported again")
+    XCTAssertEqual(second.marks.marks.count, 1)
+  }
+
   func testRestoredMarksSurviveEditsAtBothEndsAndOnesThatNoLongerMatchAreReportedOnce() throws {
     var first: EditorFixture? = try EditorFixture(Self.draft, opener: "block:claude")
     let file = try XCTUnwrap(first?.file)

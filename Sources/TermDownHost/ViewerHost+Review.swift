@@ -16,8 +16,7 @@ extension ViewerHost {
     interaction.setReviewPass(store.nextPass() - 1)
     pinReviewAgent()
     if let (marks, unmatched) = savedMarks(in: store) {
-      // With marks left behind, the file is written again so they are not reported a second time.
-      if unmatched == 0 { reviewSession?.saved = marks }
+      reviewSession?.saved = marks
       perform(interaction.restoreMarks(marks, unmatched: unmatched, at: Self.now()))
     }
     do {
@@ -32,12 +31,19 @@ extension ViewerHost {
   static let reviewLockedMessage = "Review is already running for this file in another preview"
 
   /// The marks an earlier viewer left for this draft, moved from the text they were made on to the text now shown, and
-  /// how many could not be found in it. A file with nothing left that fits is removed.
+  /// how many could not be found in it. A file with nothing left that fits is removed, and one that lost marks is
+  /// written again against the text now shown, so the lost ones are reported only once.
   func savedMarks(in store: ReviewStore) -> (marks: ReviewMarks, unmatched: Int)? {
     guard let saved = store.loadMarks() else { return nil }
-    let restored = ReviewMarks.restore(
-      saved.marks, snapshot: Array(saved.snapshot.utf8), onto: Array(interaction.source.utf8))
-    if restored.marks.isEmpty { store.clearMarks() }
+    let shown = Array(interaction.source.utf8)
+    let restored = ReviewMarks.restore(saved.marks, snapshot: Array(saved.snapshot.utf8), onto: shown)
+    if restored.marks.isEmpty {
+      store.clearMarks()
+    } else if restored.orphaned > 0,
+      (try? store.saveMarks(restored.marks.saved(in: shown), snapshot: interaction.source)) == nil
+    {
+      trace("review marks not saved \(store.marksFile.path)")
+    }
     guard !restored.marks.isEmpty || restored.orphaned > 0 else { return nil }
     return (restored.marks, restored.orphaned)
   }

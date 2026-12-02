@@ -288,6 +288,49 @@ final class ReviewMarksTests: XCTestCase {
     XCTAssertEqual(String(bytes: quote.suffix, encoding: .utf8), String(repeating: "ü", count: 16))
   }
 
+  func testAChangeFromDiskToPartOfAMarkKeepsTheRestOfIt() {
+    let source = "Intro.\nWe saw teh quick fox run.\nOutro.\n"
+    let edited = "Intro.\nWe saw the quick fox run.\nOutro.\n"
+    let result = agentChange(source, marking: ["teh quick fox"], to: edited)
+    XCTAssertEqual(result.texts, ["the quick fox"])
+    XCTAssertEqual(result.orphaned, 0)
+  }
+
+  func testAPartlyChangedMarkWhoseOldTextRepeatsElsewhereIsStillDropped() {
+    let source = "Intro.\nWe ship it fast.\nOutro: ship it. Ship it.\n"
+    let edited = "Intro.\nWe sheep it fast.\nOutro: ship it. ship it.\n"
+    let result = agentChange(source, marking: ["ship it"], to: edited)
+    XCTAssertTrue(result.texts.isEmpty, "the quote is elsewhere twice, so it is not clamped onto the edit")
+    XCTAssertEqual(result.orphaned, 1)
+  }
+
+  func testAClampedEndInsideAChangedCharacterIsPulledToAWholeCharacter() throws {
+    // é and è share their first byte, so the changed bytes start inside the character.
+    let source = "Intro.\nLe caféa noir.\n"
+    let edited = "Intro.\nLe cafèb noir.\n"
+    for followEdits in [true, false] {
+      var marks = ReviewMarks()
+      marks.add(range(of: "Le café", in: source), type: "awkward", label: "Awkward")
+      marks.remap(from: Array(source.utf8), to: Array(edited.utf8), followEdits: followEdits)
+      let mark = try XCTUnwrap(marks.marks.first)
+      XCTAssertEqual(slice(mark, edited), "Le caf")
+      XCTAssertEqual(marks.saved(in: Array(edited.utf8)).first?.quote, "Le caf", "the quote is still saved")
+    }
+  }
+
+  func testALargeRewriteSkipsTheLineDiffAndStillFindsMarksByQuote() {
+    let count = 6_000
+    let source = (0..<count).map { "Row \($0): the old words on this line.\n" }.joined()
+    let edited = (0..<count).map { "Row \($0): some new words on this line!\n" }.joined()
+    XCTAssertGreaterThan(count * count, LineHunk.maxDiffProduct)
+    let started = Date()
+    let result = agentChange(source, marking: ["Row 3000:", "Row 5999:"], to: edited)
+    XCTAssertLessThan(Date().timeIntervalSince(started), 1, "one hunk, not a quadratic line diff")
+    XCTAssertEqual(result.texts, ["Row 3000:", "Row 5999:"])
+    XCTAssertEqual(result.orphaned, 0)
+    XCTAssertEqual(LineHunk.between(Array(source.utf8), Array(edited.utf8)).count, 1)
+  }
+
   func testTheReviewersOwnEditInsideAMarkStillCarriesIt() {
     let source = "Intro.\nThe quick brown fox.\nOutro.\n"
     var marks = ReviewMarks()

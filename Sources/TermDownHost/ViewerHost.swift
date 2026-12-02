@@ -442,7 +442,7 @@ public final class ViewerHost {
     case .save(let request):
       save(request)
     case .reloadEdit(let url):
-      if let text = try? read(url) { perform(interaction.takeDiskVersion(text)) }
+      if let text = try? read(url) { perform(interaction.takeDiskVersion(text, at: Self.now())) }
     case .openAgentPicker:
       openAgentPicker()
     case .chooseReviewAgent:
