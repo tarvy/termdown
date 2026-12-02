@@ -2,13 +2,13 @@ import Foundation
 import UniformTypeIdentifiers
 
 public enum LinkAction: Equatable {
+  /// Opens the file in the viewer: Markdown, or another kind it shows itself (a PDF, which takes no fragment).
   case openMarkdown(URL, fragment: String?)
   case scrollToAnchor(String)
   case openExternal(URL)
   case ignore
 }
 
-private let markdownExtensions: Set<String> = ["md", "markdown", "mdown", "mkd", "mkdn", "mdwn"]
 private let externalSchemes: Set<String> = ["http", "https", "mailto"]
 
 public func linkAction(href: String, currentFile: URL, fileExists: (URL) -> Bool) -> LinkAction {
@@ -91,8 +91,10 @@ private func localAction(
   let absolute = path.hasPrefix("/") ? path : currentFile.deletingLastPathComponent().path + "/" + path
   let url = URL(fileURLWithPath: (absolute as NSString).standardizingPath)
   guard fileExists(url) else { return .ignore }
-  if markdownExtensions.contains(url.pathExtension.lowercased()) {
-    return .openMarkdown(url, fragment: fragment)
+  switch DocumentKind(url: url) {
+  case .markdown: return .openMarkdown(url, fragment: fragment)
+  case .pdf: return .openMarkdown(url, fragment: nil)
+  case nil: break
   }
   return .openExternal(url)
 }
