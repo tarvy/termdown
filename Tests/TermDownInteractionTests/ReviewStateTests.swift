@@ -49,6 +49,26 @@ final class ReviewStateTests: XCTestCase {
     XCTAssertEqual(marked(h), ["this phrase"])
   }
 
+  func testAnAgentsRewriteAtBothEndsKeepsTheMarksBetweenAndDropsOnesWhoseTextWentWithANotice() {
+    var h = Harness("# Title\n\nOne marked bit.\n\nTwo marked bit here.\n\nGone soon.\n\nLast line.\n")
+    mark("One marked", in: &h)
+    mark("Two marked bit", in: &h)
+    mark("Gone soon", in: &h)
+    h.reload("# New title\n\nOne marked bit.\n\nTwo marked bit here.\n\nReplaced.\n\nLast line, changed.\n")
+    XCTAssertEqual(marked(h), ["One marked", "Two marked bit"])
+    XCTAssertEqual(h.model.status.message?.text, "Removed 1 mark that no longer matches the text")
+  }
+
+  func testTheReviewersLiveBufferCarriesAMarkThroughAnEditInsideIt() {
+    var h = Harness("Intro.\nThe quick brown fox.\n")
+    mark("quick brown fox", in: &h)
+    h.run(h.model.fileChanged(source: "Intro.\nThe quick red fox.\n", ownEdit: true))
+    XCTAssertEqual(marked(h), ["quick red fox"], "the reviewer's own typing, not a change to check")
+    h.reload("Intro.\nThe slow red fox.\n")
+    XCTAssertEqual(marked(h), [], "a change from disk to the marked text drops it")
+    XCTAssertEqual(h.model.status.message?.text, "Removed 1 mark that no longer matches the text")
+  }
+
   func testAnOutsideChangeJoinsTheSnapshotSoOnlyHandEditsDiff() {
     var h = Harness("Intro line.\nThe target phrase here.\n")
     h.connectAgent()
