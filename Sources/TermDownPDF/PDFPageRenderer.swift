@@ -23,38 +23,73 @@ public final class PDFPageRenderer: @unchecked Sendable {
     var height: Int
   }
 
+  /// Bytes one page's bitmap may take. A taller or wider page is drawn smaller and stretched to fit when shown.
+  public static let defaultPageLimit = 48 * 1024 * 1024
+
   public let budget: Int
+  public let pageLimit: Int
   /// Called on the main thread when a page's bitmap arrives.
   public var onRendered: ((Int) -> Void)?
   private(set) var entries: [Int: Entry] = [:]
   private var inFlight: Set<Request> = []
+  /// Requests that drew nothing (a damaged page, a bitmap too big to allocate), not asked for again until a reset.
+  private var failed: Set<Request> = []
   private var generation = 0
   private let worker: Worker
   private let queue = DispatchQueue(label: "termdown.pdf.render", qos: .userInitiated)
+  /// The requests still wanted, read by the queue before each render so one scrolled past or resized away is skipped.
+  private let wantedLock = NSLock()
+  private var wanted: Set<Request> = []
 
-  public init(url: URL, budget: Int = PDFPageRenderer.defaultBudget) {
+  public init(url: URL, budget: Int = PDFPageRenderer.defaultBudget, pageLimit: Int = PDFPageRenderer.defaultPageLimit)
+  {
     self.budget = budget
+    self.pageLimit = pageLimit
     worker = Worker(url: url)
   }
 
   public var cachedBytes: Int { entries.values.reduce(0) { $0 + $1.bytes } }
 
-  /// The page's latest bitmap and the width it was drawn at, which may differ from the width shown after a resize.
+  /// Renders asked for and not yet back.
+  public var pending: Int { inFlight.count }
+
+  /// The page's latest bitmap and the width it stands for, which may differ from the width shown after a resize. The
+  /// bitmap itself is smaller when the page is over `pageLimit`.
   public func image(for page: Int) -> (image: CGImage, width: Int)? {
     entries[page].map { ($0.image, $0.width) }
   }
 
-  /// Asks for `page` drawn at `width` by `height` pixels, unless that bitmap is already kept or on its way.
+  /// The pixel size a page shown at `width` by `height` is drawn at: that size, or the largest of the same shape
+  /// within `pageLimit`.
+  func renderSize(width: Int, height: Int) -> (width: Int, height: Int) {
+    let bytes = Double(width) * Double(height) * 4
+    guard bytes > Double(pageLimit) else { return (width, height) }
+    let scale = (Double(pageLimit) / bytes).squareRoot()
+    return (max(Int(Double(width) * scale), 1), max(Int(Double(height) * scale), 1))
+  }
+
+  /// Asks for `page` shown at `width` by `height` pixels, unless that bitmap is already kept, on its way or failed. It
+  /// replaces any request for the page at another size.
   public func request(_ page: Int, width: Int, height: Int) {
     guard width > 0, height > 0 else { return }
     if let entry = entries[page], entry.width == width { return }
     let request = Request(page: page, width: width, height: height)
+    guard !failed.contains(request) else { return }
+    wantedLock.withLock {
+      wanted = wanted.filter { $0.page != page }
+      wanted.insert(request)
+    }
     guard !inFlight.contains(request) else { return }
     inFlight.insert(request)
     let generation = generation
     let worker = worker
+    let size = renderSize(width: width, height: height)
     queue.async { [weak self] in
-      let image = worker.render(page: page, width: width, height: height)
+      guard let self, self.isWanted(request) else {
+        DispatchQueue.main.async { [weak self] in self?.skipped(request) }
+        return
+      }
+      let image = worker.render(page: page, width: size.width, height: size.height)
       let box = ImageBox(image: image)
       DispatchQueue.main.async { [weak self] in
         self?.arrived(request, box.image, generation: generation)
@@ -62,11 +97,43 @@ public final class PDFPageRenderer: @unchecked Sendable {
     }
   }
 
+  /// Forgets requests for pages other than `pages`, so renders for pages scrolled past are skipped.
+  public func keepRequests(for pages: Set<Int>) {
+    wantedLock.withLock { wanted = wanted.filter { pages.contains($0.page) } }
+  }
+
+  /// The pages with a render still wanted.
+  var wantedPages: Set<Int> {
+    wantedLock.withLock { Set(wanted.map(\.page)) }
+  }
+
+  private func isWanted(_ request: Request) -> Bool {
+    wantedLock.withLock { wanted.contains(request) }
+  }
+
+  private func skipped(_ request: Request) {
+    inFlight.remove(request)
+  }
+
   private func arrived(_ request: Request, _ image: CGImage?, generation: Int) {
     inFlight.remove(request)
-    guard generation == self.generation, let image else { return }
+    guard generation == self.generation else { return }
+    wantedLock.withLock { _ = wanted.remove(request) }
+    guard let image else {
+      failed.insert(request)
+      return
+    }
     entries[request.page] = Entry(image: image, width: request.width, bytes: image.bytesPerRow * image.height)
     onRendered?(request.page)
+  }
+
+  /// Holds renders back until `resume` (tests).
+  func pause() {
+    queue.suspend()
+  }
+
+  func resume() {
+    queue.resume()
   }
 
   /// Drops bitmaps, farthest from `focus` first, until the kept ones fit the budget. Pages in `keep` stay.
@@ -85,6 +152,8 @@ public final class PDFPageRenderer: @unchecked Sendable {
     generation += 1
     entries = [:]
     inFlight = []
+    failed = []
+    wantedLock.withLock { wanted = [] }
     let worker = worker
     queue.async { worker.reopen() }
   }

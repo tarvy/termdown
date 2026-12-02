@@ -61,6 +61,67 @@ final class PDFRenderTests: XCTestCase {
     XCTAssertLessThanOrEqual(renderer.cachedBytes, renderer.budget)
   }
 
+  func testATallPageIsDrawnWithinThePerPageLimitAndShownStretched() throws {
+    let renderer = PDFPageRenderer(url: file, pageLimit: 100 * 150 * 4)
+    var arrived: [Int] = []
+    renderer.onRendered = { arrived.append($0) }
+    renderer.request(0, width: 600, height: 800)
+    wait(until: { !arrived.isEmpty })
+    let rendered = try XCTUnwrap(renderer.image(for: 0))
+    XCTAssertEqual(rendered.width, 600, "it stands for the width asked for")
+    XCTAssertLessThanOrEqual(rendered.image.width * rendered.image.height * 4, renderer.pageLimit)
+    XCTAssertEqual(
+      Double(rendered.image.width) / Double(rendered.image.height), 600.0 / 800.0, accuracy: 0.02,
+      "at the page's own shape")
+    XCTAssertGreaterThan(darkPixels(rendered.image), 5)
+  }
+
+  func testAPageThatFailsToRenderIsNotAskedForAgain() throws {
+    let renderer = PDFPageRenderer(url: file)
+    renderer.request(9, width: 100, height: 100)
+    wait(until: { renderer.pending == 0 })
+    XCTAssertEqual(renderer.pending, 0)
+    renderer.request(9, width: 100, height: 100)
+    XCTAssertEqual(renderer.pending, 0, "a failed page is not queued again")
+    renderer.reset()
+    renderer.request(9, width: 100, height: 100)
+    XCTAssertEqual(renderer.pending, 1, "until the file changes")
+  }
+
+  func testRendersNoLongerWantedAreSkipped() throws {
+    let renderer = PDFPageRenderer(url: file)
+    var arrived: [Int] = []
+    renderer.onRendered = { arrived.append($0) }
+    renderer.pause()
+    renderer.request(0, width: 300, height: 400)
+    renderer.request(1, width: 300, height: 400)
+    renderer.request(2, width: 300, height: 400)
+    renderer.request(2, width: 150, height: 200)
+    renderer.keepRequests(for: [2])
+    renderer.resume()
+    wait(until: { renderer.pending == 0 })
+    XCTAssertEqual(arrived, [2], "pages scrolled past and the old width are skipped")
+    XCTAssertEqual(renderer.image(for: 2)?.width, 150)
+    XCTAssertNil(renderer.image(for: 0))
+    renderer.request(0, width: 300, height: 400)
+    wait(until: { arrived.count == 2 })
+    XCTAssertEqual(arrived.last, 0, "a skipped page is drawn when it is asked for again")
+  }
+
+  func testScrollingAwayDropsTheRendersOfPagesLeftBehind() throws {
+    let session = try XCTUnwrap(
+      PDFSession(
+        url: file, geometry: ViewGeometry(width: 400, contentHeight: 200, rowHeight: 20), backingScale: 1,
+        palette: .fallback(dark: true), environment: .init(openURL: { _ in true }, copyOnSelect: { false })))
+    session.renderer.pause()
+    defer { session.renderer.resume() }
+    let bitmap = try XCTUnwrap(RasterBitmap(width: 400, height: 200))
+    session.canvas.draw(CGRect(x: 0, y: 0, width: 400, height: 200), into: bitmap, at: .zero)
+    XCTAssertTrue(session.renderer.wantedPages.contains(0))
+    _ = session.handle(.key(.char("G")), at: 1)
+    XCTAssertFalse(session.renderer.wantedPages.contains(0), "page 1 is far above the view now")
+  }
+
   func testAResetDropsBitmapsAndLateArrivals() throws {
     let renderer = PDFPageRenderer(url: file)
     var arrived = 0
