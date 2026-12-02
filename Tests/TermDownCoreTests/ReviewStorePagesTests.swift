@@ -44,6 +44,14 @@ final class ReviewStorePagesTests: XCTestCase {
     XCTAssertEqual(store.loadMarks()?.marks.count, 1, "and Markdown marks still load as before")
   }
 
+  func testAPDFIsNotReadForFrontmatter() throws {
+    let draft = base.appendingPathComponent("odd.pdf")
+    try Data("---\nclient: Sample Co\nabout: odd\n---\n%PDF-1.4\n".utf8).write(to: draft)
+    let about = ReviewAbout(draft: draft, pass: 1, home: base)
+    XCTAssertNil(about.client)
+    XCTAssertNil(about.pertainsTo)
+  }
+
   func testAPagedPassWritesTheEditsFileAndALogRecord() throws {
     let store = try makeStore("report.pdf")
     var marks = PageMarks(restoring: [mark])

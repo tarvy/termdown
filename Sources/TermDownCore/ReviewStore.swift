@@ -433,7 +433,8 @@ public struct ReviewAbout: Equatable, Sendable, Encodable {
     home: URL = FileManager.default.homeDirectoryForCurrentUser
   ) {
     let md = ReviewStore.resolved(draft)
-    let fm = Self.readFrontmatter(md)
+    // A paged kind (a PDF) is binary: it has no frontmatter to read.
+    let fm = DocumentKind(url: md)?.isPaged == true ? [:] : Self.readFrontmatter(md)
     var client = client
     var about = about
     var kind = "client"
