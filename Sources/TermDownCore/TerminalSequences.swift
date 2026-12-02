@@ -1,3 +1,5 @@
+import Foundation
+
 public enum PointerShape: String, Sendable {
   case `default`
   case pointer
@@ -31,4 +33,35 @@ public enum TerminalSequences {
   public static let restoreScreen = "\u{1b}[?1049l"
 
   public static let restore = restoreModes + restoreScreen
+}
+
+/// A state in the Program Status Protocol (OSC 7501), which Rex shows as a tab's activity dot and message.
+public enum ProgramState: String, Sendable {
+  case idle
+  case blocked
+  case error
+  /// Removes what termdown reported.
+  case clear
+}
+
+extension TerminalSequences {
+  /// The longest message termdown reports, in characters.
+  public static let programStatusMessageLimit = 180
+
+  /// `ESC ] 7501 ; state=S[:kind=question]:app=termdown[:msg=BASE64] ESC \`. The message loses its control characters
+  /// (the protocol refuses a report whose message holds one) and is cut to `programStatusMessageLimit` characters.
+  /// `blocked` is always a question for the person; `clear` carries no message.
+  public static func programStatus(_ state: ProgramState, message: String = "", app: String = "termdown") -> String {
+    var body = "state=\(state.rawValue)"
+    if state == .blocked { body += ":kind=question" }
+    body += ":app=\(app)"
+    let text = String(
+      String.UnicodeScalarView(message.unicodeScalars.filter { $0.properties.generalCategory != .control })
+    )
+    .trimmingCharacters(in: .whitespaces)
+    if state != .clear, !text.isEmpty {
+      body += ":msg=" + Data(String(text.prefix(programStatusMessageLimit)).utf8).base64EncodedString()
+    }
+    return "\u{1b}]7501;\(body)\u{1b}\\"
+  }
 }

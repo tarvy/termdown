@@ -122,6 +122,8 @@ public final class ViewerHost {
   var typedOverlay: (snapshot: String?, text: String, prepared: PreparedDocument, ranges: [Range<Int>])?
   /// The draft this viewer holds the review lock for, and the marks last written for it.
   var reviewSession: (store: ReviewStore, saved: ReviewMarks)?
+  /// The OSC 7501 report last written to the pane, so the same one is never written twice.
+  var programStatus: String?
   /// The Rex pane showing the changes since the last pass, while one is open.
   /// The Rex pane `D` opened, and the store of the draft it shows changes for.
   var changesPane: (block: String, store: ReviewStore)?
@@ -430,6 +432,7 @@ public final class ViewerHost {
       keepReviewSafe()
       releaseReviewLock()
       closeChanges()
+      reportProgramStatus(.clear)
       onQuit()
     case .edit(let request):
       editor?.edit(request)
