@@ -1,1 +1,1 @@
-public let termDownVersion = "0.5.6"
+public let termDownVersion = "0.5.7"
