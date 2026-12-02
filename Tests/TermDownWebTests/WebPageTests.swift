@@ -423,6 +423,38 @@ final class WebPageTests: XCTestCase {
     try await waitUntil("the reload") { loads > 1 }
   }
 
+  /// WebRTC would reach the network past the content rules (ICE sends STUN over UDP), so a page has no peer
+  /// connections at all, in its main frame or in a frame.
+  func testThePageHasNoPeerConnections() async throws {
+    try "<p>frame</p>".write(to: folder.appendingPathComponent("frame.html"), atomically: true, encoding: .utf8)
+    let html = """
+      <html><body><iframe id='inline' srcdoc='<p>inline</p>'></iframe><iframe id='file' src='frame.html'></iframe>
+      <script>
+      window.rtc = 'pending';
+      addEventListener('load', () => {
+        const inline = document.getElementById('inline').contentWindow;
+        window.rtc = [typeof RTCPeerConnection, typeof webkitRTCPeerConnection,
+          typeof inline.RTCPeerConnection, typeof inline.webkitRTCPeerConnection].join(',');
+      });
+      </script></body></html>
+      """
+    _ = try open(html)
+    try await waitUntil("load") { loads > 0 }
+    var rtc = "pending"
+    try await waitUntil("an answer") {
+      page.webView.evaluateJavaScript("window.rtc") { value, _ in rtc = value as? String ?? "" }
+      return rtc != "pending"
+    }
+    XCTAssertEqual(rtc, "undefined,undefined,undefined,undefined")
+    var framed: String?
+    page.webView.evaluateJavaScript(
+      "typeof document.getElementById('file').contentWindow.RTCPeerConnection"
+    ) { value, _ in framed = value as? String ?? "error" }
+    try await waitUntil("the file frame") { framed != nil }
+    XCTAssertNotEqual(framed, "function")
+    XCTAssertTrue(page.peerConnectionsOff, "this WebKit has the switch")
+  }
+
   func testKeysReachThePageWithTheirKeyCodes() async throws {
     let html = """
       <html><body><script>

@@ -86,6 +86,11 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
   public private(set) var isLoaded = false
   /// True from the web content process ending until the next reload.
   public private(set) var hasStopped = false
+  /// Whether WebKit's peer connections (WebRTC) could be switched off. Without the switch a script still removes
+  /// them from every frame.
+  public let peerConnectionsOff: Bool
+  /// Whether DNS prefetching could be switched off.
+  public let dnsPrefetchOff: Bool
 
   public var onSelection: (QuoteSelector?, String) -> Void = { _, _ in }
   public var onMetrics: (PageMetrics) -> Void = { _ in }
@@ -111,6 +116,12 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     let configuration = WKWebViewConfiguration()
     configuration.websiteDataStore = .nonPersistent()
     configuration.preferences.javaScriptCanOpenWindowsAutomatically = false
+    // WebRTC reaches the network over UDP (ICE, STUN), where content rules never apply: no peer connections. The
+    // switches are private WebKit API, used only when the preferences answer to them.
+    peerConnectionsOff = PrivateSwitch.set(configuration.preferences, "_setPeerConnectionEnabled:", to: false)
+    dnsPrefetchOff = PrivateSwitch.set(configuration.preferences, "_setDNSPrefetchingEnabled:", to: false)
+    configuration.userContentController.addUserScript(
+      WKUserScript(source: PageScript.offlineScript, injectionTime: .atDocumentStart, forMainFrameOnly: false))
     let world = WKContentWorld.world(name: PageScript.world)
     configuration.userContentController.addUserScript(
       WKUserScript(source: PageScript.source, injectionTime: .atDocumentStart, forMainFrameOnly: true, in: world))

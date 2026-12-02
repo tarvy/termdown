@@ -109,7 +109,9 @@ public final class HTMLViewerHost {
     page.load(file)
     page.surface.start()
     services.log(
-      "html: \(file.lastPathComponent), occlusion detection off: \(page.surface.keepsPainting ? "yes" : "no")")
+      "html: \(file.lastPathComponent), occlusion detection off: \(page.surface.keepsPainting ? "yes" : "no"),"
+        + " peer connections off: \(page.peerConnectionsOff ? "yes" : "no, removed by script"),"
+        + " DNS prefetch off: \(page.dnsPrefetchOff ? "yes" : "no, by meta tag")")
     onDocumentShown(file)
     watch(file)
     apply(sizeTracker.windowChanged(windowSize))

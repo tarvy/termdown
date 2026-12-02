@@ -73,10 +73,7 @@ public final class WebSurface {
   /// and slow the page's timers. The switch is private WebKit API (`_setWindowOcclusionDetectionEnabled:`), looked up
   /// by name and used only when the web view answers to it; without it the page still renders, just possibly slower.
   static func keepPainting(_ webView: WKWebView) -> Bool {
-    let selector = NSSelectorFromString("_setWindowOcclusionDetectionEnabled:")
-    guard webView.responds(to: selector) else { return false }
-    webView.perform(selector, with: false)
-    return true
+    PrivateSwitch.set(webView, "_setWindowOcclusionDetectionEnabled:", to: false)
   }
 
   /// The scale of the display the window lands on.

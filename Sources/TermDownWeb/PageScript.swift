@@ -12,6 +12,22 @@ public enum PageScript {
 
   public static var source: String { textSource + "\n" + pageSource }
 
+  /// Runs first in every frame, in the page's own world: removes WebRTC, which would reach the network past the
+  /// content rules, in case WebKit's switch for it is missing, and turns off DNS prefetching for the document.
+  public static let offlineScript = #"""
+    (() => {
+      for (const name of ['RTCPeerConnection', 'webkitRTCPeerConnection', 'RTCDataChannel', 'RTCIceCandidate']) {
+        try { delete window[name]; } catch (e) {}
+        try { Object.defineProperty(window, name, { value: undefined, configurable: false, writable: false }); }
+        catch (e) {}
+      }
+      const meta = document.createElement('meta');
+      meta.httpEquiv = 'x-dns-prefetch-control';
+      meta.content = 'off';
+      (document.head || document.documentElement || document).appendChild(meta);
+    })();
+    """#
+
   /// The text-quote functions, apart from the DOM so they can be tested on plain strings: `quote` makes a selector
   /// from a span of the page's normalized text, and `anchor` finds a selector's passage in it again.
   public static let textSource = #"""
