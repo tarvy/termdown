@@ -91,6 +91,16 @@ final class DocumentHostTests: XCTestCase {
     XCTAssertEqual(host.source.status?.fileName, "main.md")
   }
 
+  func testBackReadsTheMarkdownAgainWhenItChangedMeanwhile() throws {
+    let fixture = try HostFixture(Self.markdown)
+    let host = fixture.host
+    host.perform(.loadDocument(pdf(in: fixture.directory)))
+    try (Self.markdown + "\nAdded while the PDF was shown.\n").write(to: fixture.file, atomically: true, encoding: .utf8)
+    host.receive(Array("h".utf8))
+    XCTAssertNil(host.document)
+    XCTAssertTrue(host.interaction.source.contains("Added while the PDF was shown."))
+  }
+
   func testALeftSessionIsFreed() throws {
     let fixture = try HostFixture(Self.markdown)
     let host = fixture.host
