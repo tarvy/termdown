@@ -74,7 +74,7 @@ public final class HTMLViewerHost {
     source = WebFrameSource(palette: palette, backingScale: backingScale)
     transport = DisplayTransport(
       viewport: viewport, output: services.output, source: source, stager: services.stagers.primary,
-      fallback: services.stagers.fallback
+      fallbacks: services.stagers.fallbacks
     ) { _, viewport in viewport }
     driver = DisplayDriver(transport: transport)
     page = WebPage(geometry: Self.geometry(viewport, scale: backingScale), dark: palette.dark)
