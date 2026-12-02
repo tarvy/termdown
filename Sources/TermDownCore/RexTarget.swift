@@ -322,7 +322,11 @@ public func planOpen(
       return .reused(block: match.block, message: shown)
     }
   case .replace:
-    let reusable = previews.filter { !undeliverable.contains($0.block) }
+    // A pane showing an HTML page cannot show another file: it is never replaced.
+    let reusable = previews.filter { preview in
+      let shown = preview.state?.file.flatMap { DocumentKind(url: URL(fileURLWithPath: $0)) }
+      return !undeliverable.contains(preview.block) && shown != .html
+    }
     let opened = reusable.filter { target.block != nil && $0.state?.opener == target.block }
     if let preview = newest(opened) ?? newest(reusable) {
       return .reused(block: preview.block, message: file.path)
@@ -341,7 +345,8 @@ public func resolveOpen(
   target: PaneTarget, file: URL, previews: [PreviewPane], policy: OpenPolicy,
   deliver: (_ block: String, _ message: String) -> Bool
 ) -> OpenOutcome {
-  var previews = previews
+  // An HTML page has a viewer of its own, which a Markdown or PDF preview cannot become: it always gets a new pane.
+  var previews = DocumentKind(url: file) == .html ? [] : previews
   var undeliverable: Set<String> = []
   while true {
     let outcome = planOpen(

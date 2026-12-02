@@ -149,6 +149,18 @@ public final class DisplayTransport {
     scroll(to: viewport.offset + delta)
   }
 
+  /// Moves what the content area shows up by `delta` pixels (down when negative) without moving the viewport, for a
+  /// source that scrolls itself, such as a web page. The terminal shifts the image it has, and only the rows that
+  /// come into view are sent; without shifting, the whole frame is.
+  public func shiftContent(by delta: Int) {
+    guard delta != 0 else { return }
+    if shiftScrolling, patchesEnabled, ledger.newest != nil {
+      damage.scroll(by: delta, content: viewport.contentRect, statusBar: viewport.statusBarRect)
+    } else {
+      damage.invalidateAll()
+    }
+  }
+
   @discardableResult
   public func scroll(rows: Int) -> Bool {
     scroll(by: CGFloat(rows * viewport.cellHeight))

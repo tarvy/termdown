@@ -109,6 +109,17 @@ final class PaneNudgeTests: XCTestCase {
     XCTAssertFalse(PaneNudge.unsized(Data("not json".utf8)))
   }
 
+  /// Only the first size with pixels counts, and only Rex's placeholder asks for a nudge.
+  func testTheGateNudgesOnlyAFirstPlaceholderSize() {
+    var gate = PaneNudge.Gate()
+    XCTAssertFalse(gate.observe(PaneSize(columns: 80, rows: 24, pixelWidth: 0, pixelHeight: 0)), "no pixels yet")
+    XCTAssertTrue(gate.observe(PaneNudge.placeholder))
+    XCTAssertFalse(gate.observe(PaneNudge.placeholder), "once")
+    var sized = PaneNudge.Gate()
+    XCTAssertFalse(sized.observe(PaneSize(columns: 115, rows: 29, pixelWidth: 920, pixelHeight: 464)))
+    XCTAssertFalse(sized.observe(PaneNudge.placeholder), "a pane already sized is not nudged later")
+  }
+
   func testRunAsksRexForTheDerivedSize() {
     let runner = ScriptedRex([
       ["block", "call", "-b", "block:viewer", "size"]: size(columns: 80, rows: 24, owned: false),

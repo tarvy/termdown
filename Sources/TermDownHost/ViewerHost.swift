@@ -90,7 +90,7 @@ public final class ViewerHost {
   let worker = LayoutWorker()
   var backingScale: CGFloat
   var sizeTracker = PaneSizeTracker()
-  var paneSizeSeen = false
+  var paneNudge = PaneNudge.Gate()
   var parser = InputParser()
   var themeScheduler = ThemeRefreshScheduler()
   var themeReplies: TerminalColorReplyReader?
@@ -393,17 +393,8 @@ public final class ViewerHost {
   }
 
   func nudgeUnsizedPane(_ size: PaneSize) {
-    guard !paneSizeSeen, size.pixelWidth > 0, size.pixelHeight > 0 else { return }
-    paneSizeSeen = true
-    guard size == PaneNudge.placeholder, let context = editor?.context, let rexPath = context.rexPath,
-      let session = context.session, let block = context.block
-    else { return }
-    let log = services.log
-    DispatchQueue.global(qos: .utility).async {
-      PaneNudge.run(
-        rexPath: rexPath, session: session, block: block,
-        runner: ProcessRunner(timeout: EditorCoordinator.rexTimeout), log: log)
-    }
+    guard paneNudge.observe(size) else { return }
+    PaneNudge.nudgeInBackground(context: editor?.context, log: services.log)
   }
 
   // MARK: Effects

@@ -10,6 +10,8 @@ final class ViewerSocketTests: XCTestCase {
     XCTAssertEqual(validateOpenMessage("/tmp/a b.md\n", fileExists: ok)?.path, "/tmp/a b.md")
     XCTAssertNil(validateOpenMessage("relative.md", fileExists: ok))
     XCTAssertNil(validateOpenMessage("/tmp/a.txt", fileExists: ok))
+    XCTAssertNil(validateOpenMessage("/tmp/page.html", fileExists: ok), "a Markdown or PDF viewer cannot show HTML")
+    XCTAssertNil(parseViewerMessage("review /tmp/page.html", fileExists: ok))
     XCTAssertNil(validateOpenMessage("/tmp/a\u{0}.md", fileExists: ok))
     XCTAssertNil(validateOpenMessage("/tmp/a.md\u{0}", fileExists: ok))
     XCTAssertNil(validateOpenMessage("/tmp/missing.md", fileExists: { _ in false }))
@@ -108,6 +110,32 @@ final class ViewerSocketTests: XCTestCase {
     status.show(URL(fileURLWithPath: "/tmp/linked.md"))
     if case .answered(let state) = ViewerSocketClient.query(sock) {
       XCTAssertEqual(state.file, "/tmp/linked.md")
+    } else {
+      XCTFail("expected an answer")
+    }
+  }
+
+  /// The HTML viewer's socket only answers `state`: it takes no file to open or review, Markdown or HTML.
+  func testAPageViewerAnswersStateAndTakesNoFiles() throws {
+    let dir = try socketDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let sock = dir.appendingPathComponent("h.sock")
+    let page = dir.appendingPathComponent("page.html")
+    let markdown = dir.appendingPathComponent("a.md")
+    try Data("<p>x</p>".utf8).write(to: page)
+    try Data("# a".utf8).write(to: markdown)
+    let status = ViewerStatus(file: page, opener: "block:caller", openedAt: 3)
+    let server = try ViewerSocketServer.pageViewer(socket: sock, status: status)
+    defer { server.close() }
+    XCTAssertEqual(
+      ViewerSocketClient.query(sock),
+      .answered(ViewerState(file: page.path, openedAt: 3, opener: "block:caller", agents: [], agentPIDs: [])))
+    XCTAssertNil(parseViewerMessage(page.path, fileExists: { _ in true }), "an HTML page is never an open message")
+    XCTAssertNil(parseViewerMessage("review " + page.path, fileExists: { _ in true }))
+    _ = ViewerSocketClient.send(path: markdown.path, to: sock)
+    _ = ViewerSocketClient.sendReview(path: markdown.path, to: sock)
+    if case .answered(let state) = ViewerSocketClient.query(sock) {
+      XCTAssertEqual(state.file, page.path, "the page stays shown")
     } else {
       XCTFail("expected an answer")
     }

@@ -99,10 +99,13 @@ public struct StatusBar {
 
   public let palette: RenderPalette
   public let backingScale: CGFloat
+  /// The key hints, widest first; a viewer with other keys passes its own.
+  public let hintTiers: [String]
 
-  public init(palette: RenderPalette, backingScale: CGFloat) {
+  public init(palette: RenderPalette, backingScale: CGFloat, keyHintTiers: [String] = StatusBar.keyHintTiers) {
     self.palette = palette
     self.backingScale = min(max(backingScale.isFinite ? backingScale : 2, 1), 4)
+    hintTiers = keyHintTiers.isEmpty ? StatusBar.keyHintTiers : keyHintTiers
   }
 
   public static func height(cellPixelHeight: CGFloat, backingScale: CGFloat) -> CGFloat {
@@ -149,7 +152,7 @@ public struct StatusBar {
     let fontSize = min(max(body.height * 0.5, points(11)), points(13))
     let padding = points(10)
     let hintFont = NSFont.systemFont(ofSize: fontSize * 0.92, weight: .regular) as CTFont
-    let tiers = Self.keyHintTiers.map { TextLine($0, font: hintFont) }
+    let tiers = hintTiers.map { TextLine($0, font: hintFont) }
     let fitting = tiers.first { $0.width <= rect.width - padding * 2 - (reserve > 0 ? points(12) + reserve : 0) }
     let hints = fitting ?? tiers[tiers.count - 1]
     return Metrics(

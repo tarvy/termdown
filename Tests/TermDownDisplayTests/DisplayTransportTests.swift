@@ -240,6 +240,24 @@ final class DisplayTransportTests: XCTestCase {
     XCTAssertEqual(source.frames.count, 3)
   }
 
+  func testShiftingContentMovesTheImageWithoutMovingTheViewport() {
+    let transport = makeTransport()
+    transport.shiftContent(by: 7)
+    XCTAssertTrue(transport.damage.needsFullFrame, "nothing to shift before the first image")
+    transport.pump(at: 0)
+    acknowledge(transport, at: 1 * ms)
+    output.writes = []
+    transport.shiftContent(by: 0)
+    XCTAssertTrue(transport.damage.isEmpty)
+    transport.shiftContent(by: 7)
+    transport.pump(at: 20 * ms)
+    let sent = output.take().joined()
+    XCTAssertTrue(sent.contains("a=c,i=100,r=1,c=2,x=0,y=7,X=0,Y=7,w=100,h=73"))
+    XCTAssertTrue(sent.contains("a=c,i=100,r=2,c=1,x=0,y=0,X=0,Y=7,w=100,h=73"))
+    XCTAssertEqual(transport.viewport.offset, 0)
+    XCTAssertEqual(source.patches, [PixelRect(x: 0, y: 73, width: 100, height: 27)], "the new strip and the status bar")
+  }
+
   func testScrollsBeforeTheFirstImageAreFullFrames() {
     let transport = makeTransport()
     transport.scroll(rows: 1)

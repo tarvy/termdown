@@ -24,7 +24,7 @@ extension ViewerHost {
       session?.log = services.log
       session?.clock = { Self.now() }
       return session
-    case .markdown, nil:
+    case .markdown, .html, nil:
       return nil
     }
   }

@@ -57,7 +57,12 @@ public struct ReviewCheck: Equatable, Sendable {
     } else {
       verdict = .ready
       detail = "no review is open for this draft"
-      next = "run `termdown review \(file)` from your own shell, then end your turn"
+      next =
+        DocumentKind(url: URL(fileURLWithPath: file)) == .html
+        // `termdown review` does not take an HTML page: the user starts its review in the page.
+        ? "run `termdown open \(file)` from your own shell, tell the user to press m in the page to start the review, "
+          + "then end your turn"
+        : "run `termdown review \(file)` from your own shell, then end your turn"
     }
     if let staleBlock, verdict != .noFile, verdict != .noRex {
       detail += "; your $REX_BLOCK (\(staleBlock)) is not the pane you run in, so use the pane PANE names"

@@ -9,7 +9,8 @@ public enum LinkAction: Equatable {
   case ignore
 }
 
-private let externalSchemes: Set<String> = ["http", "https", "mailto"]
+/// The schemes a link may open in another app: the browser and mail, never a share, a remote login or an app.
+public let externalSchemes: Set<String> = ["http", "https", "mailto"]
 
 public func linkAction(href: String, currentFile: URL, fileExists: (URL) -> Bool) -> LinkAction {
   let trimmed = href.trimmingCharacters(in: .whitespacesAndNewlines)
@@ -94,7 +95,9 @@ private func localAction(
   switch DocumentKind(url: url) {
   case .markdown: return .openMarkdown(url, fragment: fragment)
   case .pdf: return .openMarkdown(url, fragment: nil)
-  case nil: break
+  // An HTML page is shown by a viewer of its own, not inside a Markdown preview: it goes where any other local file
+  // goes, as before HTML pages were shown.
+  case .html, nil: break
   }
   return .openExternal(url)
 }

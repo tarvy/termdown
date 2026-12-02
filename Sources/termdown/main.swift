@@ -60,8 +60,8 @@ case "view":
   await ViewCommand.run(view)
 case SVGRenderProcess.command:
   exit(SVGRenderProcess.serve(arguments: Array(arguments.dropFirst())))
-case let file? where arguments.count == 1 && DocumentKind(url: URL(fileURLWithPath: file)) == .pdf:
-  // `termdown file.pdf` views it here, as `termdown view file.pdf` does.
+case let file? where arguments.count == 1 && [.pdf, .html].contains(DocumentKind(url: URL(fileURLWithPath: file))):
+  // `termdown file.pdf` or `termdown page.html` views it here, as `termdown view` does.
   guard FileManager.default.fileExists(atPath: file) else { fail("no such file: \(file)", status: 66) }
   await ViewCommand.run(ViewArguments([file])!)
 case let command?:

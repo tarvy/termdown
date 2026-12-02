@@ -22,6 +22,17 @@ final class ReviewCheckTests: XCTestCase {
         + "NEXT: run `termdown review /d/draft.md` from your own shell, then end your turn\n")
   }
 
+  /// `termdown review` does not take an HTML page, so READY for one says to open it and have the user start the review.
+  func testReadyForAnHTMLPageSaysToOpenItAndHaveTheUserPressM() {
+    let result = ReviewCheck(file: "/d/page.HTML", fileExists: true, rexSession: "session:1", reviewIsLive: false)
+    XCTAssertEqual(result.verdict, .ready)
+    XCTAssertEqual(
+      result.next,
+      "run `termdown open /d/page.HTML` from your own shell, tell the user to press m in the page to start the "
+        + "review, then end your turn")
+    XCTAssertFalse(result.text.contains("termdown review"))
+  }
+
   func testALiveReviewInYourOwnTabIsOpen() {
     let result = check(live: true, here: true, connected: true)
     XCTAssertEqual(result.verdict, .open)
