@@ -64,6 +64,14 @@ public final class PDFSession: DocumentSession {
   let textReader = PDFTextReader()
   /// Every page's text is being read in the background.
   public internal(set) var isReadingText = false
+  /// The version of the file `document` was read from, so the text read in the background is of the same one.
+  var documentStamp: PDFTextReader.Stamp?
+  /// Reads tried again in a row after one came back unusable.
+  var textRetries = 0
+  static let textRetryLimit = 3
+  public static let readingTextMessage = "Reading the PDF\u{2026}"
+  public static let noTextMessage = "The PDF has no text yet: marks wait for it"
+
   /// The marks are not yet anchored to the document's current text: they are not drawn until they are.
   public internal(set) var marksAwaitText = false
   /// How many marks were restored from disk, while they wait for the text to be anchored to.
@@ -107,7 +115,9 @@ public final class PDFSession: DocumentSession {
     environment: InteractionEnvironment, hotkeys: [ReviewHotkey] = ReviewHotkeys.load(), returnTo: URL? = nil,
     budget: Int = PDFPageRenderer.defaultBudget
   ) {
+    let stamp = PDFTextReader.Stamp(url)
     guard let document = PDFDocument(url: url), !document.isLocked else { return nil }
+    documentStamp = stamp
     file = url
     self.document = document
     self.geometry = geometry
@@ -262,6 +272,7 @@ public final class PDFSession: DocumentSession {
   /// quote is gone is kept as unmatched and reported. A file that cannot be read, or has no pages, is one still being
   /// written: everything stays as it was until the next change.
   public func reload(at now: UInt64) -> [InteractionEffect] {
+    let stamp = PDFTextReader.Stamp(file)
     guard let fresh = PDFDocument(url: file), !fresh.isLocked else {
       return show("Cannot read \(file.lastPathComponent)", kind: .error, at: now)
     }
@@ -270,6 +281,8 @@ public final class PDFSession: DocumentSession {
     }
     let anchor = layout.anchor(at: offset)
     document = fresh
+    documentStamp = stamp
+    textRetries = 0
     texts = Array(repeating: nil, count: fresh.pageCount)
     lineRects = [:]
     layout = PDFPageLayout(pages: Self.geometries(of: fresh), width: geometry.width, backingScale: backingScale)
@@ -292,13 +305,21 @@ public final class PDFSession: DocumentSession {
   /// Starts reading every page's text in the background; `textRead` takes it from there.
   func readAllText() {
     isReadingText = true
-    textReader.read(file) { [weak self] pages in self?.textRead(pages) }
+    textReader.read(file, expecting: documentStamp) { [weak self] pages in self?.textRead(pages) }
   }
 
   func textRead(_ pages: [String]?) {
     isReadingText = false
-    // Nil or another page count: the file changed again under the reader, and its reload reads it again.
-    guard let pages, pages.count == pageCount else { return }
+    // Nil or another page count: the file changed under the reader. Its reload reads it again; in case none comes,
+    // read again a few times while marks or find wait for the text.
+    guard let pages, pages.count == pageCount else {
+      if marksAwaitText || findIsPartial, textRetries < Self.textRetryLimit {
+        textRetries += 1
+        readAllText()
+      }
+      return
+    }
+    textRetries = 0
     for (index, text) in pages.enumerated() where texts[index] == nil { texts[index] = text }
     var effects: [InteractionEffect] = []
     if findIsPartial, let query = findQuery, !query.isEmpty {
@@ -307,6 +328,12 @@ public final class PDFSession: DocumentSession {
     }
     effects += anchorMarks(to: pages, at: clock())
     if !effects.isEmpty { onEffects?(effects) }
+  }
+
+  /// Why marks cannot change while they wait for the text, or nil when they can.
+  func waitingForText(at now: UInt64) -> [InteractionEffect]? {
+    guard marksAwaitText else { return nil }
+    return show(isReadingText ? Self.readingTextMessage : Self.noTextMessage, kind: .info, at: now)
   }
 
   /// Moves the marks waiting for the text to where their quotes are in `pages`, and says which no longer match.

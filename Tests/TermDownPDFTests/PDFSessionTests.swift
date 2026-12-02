@@ -412,6 +412,58 @@ final class PDFSessionTests: XCTestCase {
     XCTAssertEqual(session.status.message?.text, "Cannot read doc.pdf")
   }
 
+  func testMarkingClearingAndSendingWaitForTheReloadedText() throws {
+    let session = try makeSession()
+    connect(session)
+    _ = key("m", session)
+    readText(session)
+    _ = session.select(page: 0, range: try range(of: "quick", page: 0, in: session))
+    _ = key("1", session)
+    PDFFixture.write([["A new first line.", "The quick brown fox jumps."]] + Array(Self.pages.dropFirst()), to: file)
+    _ = session.reload(at: 10)
+    XCTAssertTrue(session.marksAwaitText)
+    _ = session.select(page: 0, range: try range(of: "quick", page: 0, in: session))
+    for character: Character in ["2", "x", "s"] {
+      let effects = key(character, session)
+      XCTAssertFalse(effects.contains(.submitReview))
+      XCTAssertEqual(session.status.message?.text, PDFSession.readingTextMessage, "\(character)")
+    }
+    XCTAssertEqual(session.marks.count, 1, "nothing added or cleared against the old places")
+    readText(session)
+    XCTAssertEqual(key("s", session).last, .submitReview, "and all of it works once the text is in")
+  }
+
+  func testAFailedTextReadIsTriedAgainWhileMarksWait() throws {
+    let session = try makeSession()
+    connect(session)
+    _ = key("m", session)
+    readText(session)
+    _ = session.select(page: 0, range: try range(of: "quick", page: 0, in: session))
+    _ = key("1", session)
+    _ = session.reload(at: 10)
+    readText(session)
+    session.marksAwaitText = true
+    session.textRead(nil)
+    XCTAssertTrue(session.isReadingText, "read again rather than leaving the marks hidden")
+    readText(session)
+    XCTAssertFalse(session.marksAwaitText)
+  }
+
+  func testTheTextReaderDiscardsAReadOfAnotherVersionOfTheFile() throws {
+    let reader = PDFTextReader()
+    let shown = try XCTUnwrap(PDFTextReader.Stamp(file))
+    PDFFixture.write([["Another version entirely, same page count."], ["Two."], ["Three."]], to: file)
+    var result: [String]?? = .none
+    reader.read(file, expecting: shown) { result = .some($0) }
+    let deadline = Date().addingTimeInterval(3)
+    while result == nil, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    XCTAssertEqual(result, .some(nil), "the text of another version is not mixed in")
+    var current: [String]?? = .none
+    reader.read(file, expecting: PDFTextReader.Stamp(file)) { current = .some($0) }
+    while current == nil, Date() < deadline { RunLoop.main.run(until: Date().addingTimeInterval(0.01)) }
+    XCTAssertEqual(current??.count, 3)
+  }
+
   func testAReloadClosesTheNoteDialog() throws {
     let session = try makeSession()
     connect(session)
