@@ -10,6 +10,9 @@ import TermDownRender
 /// draws the page area; the host keeps doing the rest (display, theme, agents, review files) as it does for Markdown.
 /// The Markdown interaction stays as it was underneath, so `h` goes back to it unchanged.
 extension ViewerHost {
+  /// What an editor request says while a document that cannot be edited is shown.
+  static let pdfEditRefusal = "A PDF is shown as it is: leave it to edit the Markdown"
+
   /// The session for a paged kind, or nil when the file cannot be read as one.
   func makeDocument(_ url: URL, returnTo: URL?) -> DocumentSession? {
     switch DocumentKind(url: url) {

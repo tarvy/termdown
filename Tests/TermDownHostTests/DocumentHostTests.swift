@@ -115,6 +115,30 @@ final class DocumentHostTests: XCTestCase {
     XCTAssertFalse(host.interaction.editConflict, "the hidden Markdown is left alone")
   }
 
+  func testAnEditRequestWhileAPDFIsShownIsRefused() throws {
+    let fixture = try EditorFixture(Self.markdown)
+    let host = fixture.host
+    let file = pdf(in: fixture.hostFixture.directory)
+    host.perform(.loadDocument(file))
+    let session = try pdfSession(host)
+    host.receiveEditor(.edit(mode: .configured, line: 3))
+    fixture.waitIdle()
+    XCTAssertTrue(fixture.handoffs.isEmpty, "the hidden Markdown is not opened in an editor")
+    XCTAssertEqual(session.status.message?.text, ViewerHost.pdfEditRefusal)
+    XCTAssertTrue(host.document === session)
+  }
+
+  func testAHandoffEndingWhileAPDFIsShownKeepsWatchingThePDF() throws {
+    let fixture = try HostFixture(Self.markdown)
+    let host = fixture.host
+    let file = pdf(in: fixture.directory)
+    host.perform(.loadDocument(file))
+    let session = try pdfSession(host)
+    host.endHandoff(block: nil)
+    XCTAssertEqual(host.watchedFile, file)
+    XCTAssertTrue(host.document === session)
+  }
+
   func testOpeningTheSamePDFReloadsAndAMarkdownFileLeavesIt() throws {
     let fixture = try HostFixture(Self.markdown, files: ["other.md": "# Other\n"])
     let host = fixture.host
