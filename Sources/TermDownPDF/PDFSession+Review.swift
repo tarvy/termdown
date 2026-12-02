@@ -21,6 +21,7 @@ extension PDFSession {
   /// A digit with review on marks the selection with that hotkey; a hotkey that takes a note asks for it first.
   func markSelection(digit: Character, at now: UInt64) -> [InteractionEffect] {
     guard reviewIsOn, let hotkey = hotkeys.first(where: { $0.key == String(digit) }) else { return [] }
+    if let waiting = waitingForText(at: now) { return waiting }
     let runs = markableSelection
     guard !runs.isEmpty else { return show("Select text to mark", kind: .info, at: now) }
     if Self.looksNumeric(plainText(runs)) { return [] }
@@ -87,6 +88,7 @@ extension PDFSession {
   func removeSelectedMarks(at now: UInt64) -> [InteractionEffect] {
     guard reviewIsOn else { return [] }
     guard !selection.isEmpty else { return show("Select text to clear its marks", kind: .info, at: now) }
+    if let waiting = waitingForText(at: now) { return waiting }
     var removed: [PageMark] = []
     for run in selection { removed += marks.remove(page: run.page, overlapping: run.range) }
     guard !removed.isEmpty else { return show("No marks in the selection", kind: .info, at: now) }
@@ -211,6 +213,7 @@ extension PDFSession {
   func submitReview(at now: UInt64) -> [InteractionEffect] {
     guard reviewIsOn else { return show("Review is off: m starts it", kind: .info, at: now) }
     if marks.isEmpty { return show("Nothing to send: mark text first", kind: .info, at: now) }
+    if let waiting = waitingForText(at: now) { return waiting }
     if reviewAgent.connected == 0 { return show(ViewerInteraction.noAgentMessage, kind: .info, at: now) }
     if reviewAgent.outsideRex { return show(ViewerInteraction.outsideRexMessage, kind: .info, at: now) }
     if !reviewAgent.chosen { return show("Choose one agent for the review: press A", kind: .info, at: now) }
