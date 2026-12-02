@@ -32,7 +32,8 @@ extension ViewerHost {
   /// Shows a paged document, replacing one already shown. False (with a message) when it cannot be read.
   @discardableResult
   func showDocument(_ url: URL) -> Bool {
-    let returnTo = document?.returnTo ?? interaction.file
+    // Back goes to Markdown only; the interaction holds a paged file when it stood in for one that could not be read.
+    let returnTo = document?.returnTo ?? interaction.file.flatMap { DocumentKind(url: $0)?.isPaged == true ? nil : $0 }
     guard let session = makeDocument(url, returnTo: returnTo) else {
       showStatus(Self.cannotRead(url), kind: .error)
       return false
@@ -84,6 +85,14 @@ extension ViewerHost {
     syncFrameSource()
     transport.invalidateAll()
     if let file = interaction.file { watch(file) } else { watcher?.stop() }
+  }
+
+  /// The file shown is a paged kind that could not be read when it was opened: try it again. True when it is one (shown
+  /// now, or still unreadable), so its bytes are never read as Markdown.
+  func retryDocument() -> Bool {
+    guard document == nil, let file = interaction.file, DocumentKind(url: file)?.isPaged == true else { return false }
+    if showDocument(file) { onDocumentShown(file) }
+    return true
   }
 
   /// `load` for a paged kind, and for the Markdown file a paged document was opened from. True when handled here.

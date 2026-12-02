@@ -178,8 +178,17 @@ public final class ViewerHost {
   // MARK: Entry points
 
   public func start(file: URL, windowSize: PaneSize) {
-    if DocumentKind(url: file)?.isPaged == true, showDocument(file) {
-      onDocumentShown(file)
+    if DocumentKind(url: file)?.isPaged == true {
+      if showDocument(file) {
+        onDocumentShown(file)
+      } else {
+        // Still being written, or damaged: say so and show it once a change makes it readable.
+        perform(interaction.open(file: file, source: Self.unreadableDocument(file), at: Self.now()))
+        interaction.setEditRefusal("\(file.lastPathComponent) could not be read, so it cannot be edited")
+        perform(interaction.show(Self.cannotRead(file), kind: .error, at: Self.now()))
+        onDocumentShown(file)
+        watch(file)
+      }
       apply(sizeTracker.windowChanged(windowSize))
       settle()
       return
@@ -247,6 +256,7 @@ public final class ViewerHost {
       performDocument(document.reload(at: Self.now()))
       return settle()
     }
+    if retryDocument() { return settle() }
     if interaction.liveBuffer {
       scheduleDiskChangeNotice()
     } else {
@@ -695,6 +705,7 @@ public final class ViewerHost {
 
   func reloadFile() {
     if let document { return performDocument(document.reload(at: Self.now())) }
+    if retryDocument() { return }
     guard let url = interaction.file else { return }
     services.images.forgetFailures()
     do {
