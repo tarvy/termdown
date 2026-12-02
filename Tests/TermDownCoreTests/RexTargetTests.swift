@@ -210,6 +210,9 @@ final class RexTargetTests: XCTestCase {
   }
 
   func testViewArgumentsAcceptOptionalThemeSourceAndOpenerBlocks() {
+    XCTAssertNil(ViewArguments(["/tmp/a.md"])?.verdictFile)
+    XCTAssertEqual(ViewArguments(["--verdict-file", "/tmp/r.json", "/tmp/a.md"])?.verdictFile, "/tmp/r.json")
+    XCTAssertNil(ViewArguments(["--verdict-file", "/tmp/r.json", "--verdict-file", "/tmp/s.json", "/tmp/a.md"]))
     XCTAssertEqual(ViewArguments(["/tmp/a.md"])?.file, "/tmp/a.md")
     XCTAssertEqual(ViewArguments(["/tmp/a.md"])?.origin, ViewerOrigin())
     let withBlock = ViewArguments(["--theme-source-block", "block:7", "/tmp/a.md"])

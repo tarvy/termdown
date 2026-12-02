@@ -104,6 +104,20 @@ enum ViewCommand {
     control.onEditorMessage = { host.receiveEditor($0) }
     control.onLiveFollow = { editor.liveFollow(token: $0, file: $1) }
     host.start(file: url, windowSize: size)
+    if let verdictFile = arguments.verdictFile {
+      host.startPlanReview(result: URL(fileURLWithPath: verdictFile).standardizedFileURL)
+    }
+    // A plan review belongs to the hook waiting on it. If that hook ends, killed or not, nobody reads the verdict, so
+    // the review closes with it and takes its pane along.
+    if let hook = arguments.hookPID {
+      retained.append(
+        watchProcessExit(hook, queue: .main) {
+          MainActor.assumeIsolated {
+            log.write("plan review: the waiting hook ended; closing")
+            quit(host)
+          }
+        })
+    }
     // Asked after the first frame, since rex can take a while to say. Another machine's Rex app holds the pane's theme,
     // so the terminal is followed from then on, asking every few seconds.
     Terminal.paneDisplay.detectInBackground { display in

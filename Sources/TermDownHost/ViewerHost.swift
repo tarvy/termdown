@@ -138,6 +138,8 @@ public final class ViewerHost {
   var document: DocumentSession?
   /// The paged document this viewer holds the review lock for, and the marks last written for it.
   var documentReview: (store: ReviewStore, saved: [PageMark])?
+  /// Set for `termdown hook plan`: the plan under review and the file its verdict goes to.
+  public internal(set) var planVerdict: (file: URL, result: URL)?
 
   public init(size: PaneSize, theme: ResolvedTheme, themeQueryTimedOut: Bool = false, services: HostServices) {
     self.services = services
@@ -237,6 +239,14 @@ public final class ViewerHost {
     leaveLiveBuffer()
     perform(interaction.clearEditorCursor())
     perform(interaction.open(url))
+    settle()
+  }
+
+  /// `termdown hook plan`: the plan is shown, so review it at once. Its verdict goes to `result`, not to an agent.
+  public func startPlanReview(result: URL) {
+    guard let file = interaction.file else { return }
+    planVerdict = (file, result)
+    perform(interaction.startPlanReview(at: Self.now()))
     settle()
   }
 
@@ -490,8 +500,8 @@ public final class ViewerHost {
       askAgent(request, file: file)
     case .reviewLaunched:
       launchReview()
-    case .submitReview:
-      submitReview()
+    case .submitReview(let verdict):
+      submitReview(verdict: verdict)
     case .showChanges:
       showChanges()
     }
