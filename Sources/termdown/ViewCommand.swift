@@ -45,12 +45,14 @@ enum ViewCommand {
     }
     let media = ([stagers.primary] + stagers.fallbacks).map(\.name)
     log.write("display: frames go by \(media.joined(separator: ", then "))")
+    // Built once: it loads the config and searches PATH for rex, and it is used on every theme check.
+    nonisolated(unsafe) let resolver = Terminal.themeResolver()
     let services = HostServices(
       output: gate, stagers: stagers,
       environment: InteractionEnvironment(openURL: { NSWorkspace.shared.open($0) }),
       highlighter: SyntaxHighlighter(), mermaid: MermaidRenderer(),
-      resolveTheme: { Terminal.themeResolver().resolve(inBand: $0, sourceBlock: source) },
-      crossCheck: { $0.note(for: Terminal.themeResolver().crossCheck($0, sourceBlock: source)) },
+      resolveTheme: { resolver.resolve(inBand: $0, sourceBlock: source) },
+      crossCheck: { $0.note(for: resolver.crossCheck($0, sourceBlock: source)) },
       log: { log.write($0) },
       trace: trace,
       screenScale: NSScreen.main?.backingScaleFactor,
@@ -101,9 +103,17 @@ enum ViewCommand {
     control.onEditorMessage = { host.receiveEditor($0) }
     control.onLiveFollow = { editor.liveFollow(token: $0, file: $1) }
     host.start(file: url, windowSize: size)
-    if Terminal.paneDisplay.display() == .elsewhere {
-      log.write("theme: another machine's Rex app shows this pane; following the terminal's colors")
-      host.followTerminalTheme(every: 1)
+    // Asked after the first frame, since rex can take a while to say. Another machine's Rex app holds the pane's theme,
+    // so the terminal is followed from then on, asking every few seconds.
+    Terminal.paneDisplay.detectInBackground { display in
+      guard display == .elsewhere else { return }
+      DispatchQueue.main.async {
+        MainActor.assumeIsolated {
+          log.write("theme: another machine's Rex app shows this pane; following the terminal's colors")
+          host.followTerminalTheme(every: 2)
+          host.themeChanged()
+        }
+      }
     }
     control.attach(host)
     let input = startInput(host)

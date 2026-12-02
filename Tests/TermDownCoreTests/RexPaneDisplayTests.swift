@@ -126,4 +126,91 @@ final class RexPaneDisplayTests: XCTestCase {
     XCTAssertEqual(probe(outside, environment: ["REX_SESSION": "", "REX_BLOCK": "block:1"]).display(), .local)
     XCTAssertTrue(outside.calls.isEmpty, "outside Rex nothing is asked")
   }
+
+  func testMissingFieldsCountAsLocalWithoutWaiting() {
+    let rex = FakeRex()
+    rex.clients = [
+      "clients": [
+        ["client_id": "client:app", "info": ["kind": "app"], "principal": [:]],
+        client("client:mac-app", kind: "app", transport: "tailscale"),
+      ]
+    ]
+    rex.blockAnswers = [["blocks": [["block_id": "block:mine", "window_id": "window:w"]]]]
+    XCTAssertEqual(probe(rex).display(), .local, "a Rex that gives no owner field can't say, so this Mac's holds")
+    XCTAssertEqual(rex.calls.filter { $0.starts(with: ["block", "ls"]) }.count, 1)
+
+    rex.blockAnswers = [blocks([("block:mine", "window:w", "client:app")])]
+    XCTAssertEqual(probe(rex).display(), .local, "an owner without a transport counts as local")
+    rex.blockAnswers = [blocks([("block:mine", "window:w", "client:gone")])]
+    XCTAssertEqual(probe(rex).display(), .local, "an owner Rex doesn't list counts as local")
+    rex.blockAnswers = [blocks([("block:other", "window:w", nil)])]
+    XCTAssertEqual(probe(rex).display(), .local, "a pane Rex doesn't list counts as local")
+
+    rex.clients = ["clients": [["client_id": "client:app", "info": ["kind": "app"]]]]
+    rex.calls = []
+    XCTAssertEqual(probe(rex).display(), .local)
+    XCTAssertEqual(rex.calls.count, 1, "an app without a transport is not remote, so blocks aren't asked")
+  }
+
+  /// A rex that takes `delay` to answer `block ls`, and is cut off at the call's timeout like ProcessRunner does.
+  private final class SlowRex: ProcessRunning, @unchecked Sendable {
+    let delay: TimeInterval
+    let clients: [String: Any]
+    private let lock = NSLock()
+    private var recorded: [TimeInterval?] = []
+    var timeouts: [TimeInterval?] { lock.withLock { recorded } }
+
+    init(delay: TimeInterval, clients: [String: Any]) {
+      self.delay = delay
+      self.clients = clients
+    }
+
+    func run(_ executable: String, _ arguments: [String], timeout: TimeInterval?) throws -> (
+      status: Int32, stdout: Data, stderr: Data
+    ) {
+      lock.withLock { recorded.append(timeout) }
+      if arguments.starts(with: ["client", "ls"]) {
+        return (0, try JSONSerialization.data(withJSONObject: clients), Data())
+      }
+      let limit = timeout ?? .infinity
+      Thread.sleep(forTimeInterval: min(delay, limit))
+      if delay > limit { throw ProcessRunnerError(message: "timed out") }
+      let unclaimed = ["blocks": [["block_id": "block:mine", "window_id": NSNull(), "owner": NSNull()]]]
+      return (0, try JSONSerialization.data(withJSONObject: unclaimed), Data())
+    }
+  }
+
+  func testEachCallIsCutOffAtTheClaimDeadline() {
+    let rex = SlowRex(delay: 5, clients: bothApps)
+    let probe = RexPaneDisplayProbe(runner: rex, rexPath: "/opt/rex", environment: environment)
+    probe.claimWait = 0.2
+    let started = Date()
+    XCTAssertEqual(probe.display(), .local, "a rex that can't answer in time leaves this Mac's settings")
+    XCTAssertLessThan(Date().timeIntervalSince(started), 1, "the wait is bounded by the claim deadline")
+    XCTAssertEqual(rex.timeouts.first, 1)
+    XCTAssertLessThanOrEqual(try XCTUnwrap(rex.timeouts.last ?? nil), 0.201)
+
+    let unclaimed = SlowRex(delay: 0.05, clients: bothApps)
+    let waiting = RexPaneDisplayProbe(runner: unclaimed, rexPath: "/opt/rex", environment: environment)
+    waiting.claimWait = 0.3
+    let start = Date()
+    XCTAssertEqual(waiting.display(), .elsewhere)
+    XCTAssertLessThan(Date().timeIntervalSince(start), 0.8)
+  }
+
+  func testBackgroundDetectionNeverBlocksTheCaller() {
+    let rex = SlowRex(delay: 0.3, clients: bothApps)
+    let probe = RexPaneDisplayProbe(runner: rex, rexPath: "/opt/rex", environment: environment)
+    probe.claimWait = 2
+    let done = expectation(description: "answered")
+    let started = Date()
+    probe.detectInBackground { display in
+      XCTAssertEqual(display, .elsewhere)
+      done.fulfill()
+    }
+    XCTAssertNil(probe.known, "nothing is known while rex is being asked")
+    XCTAssertLessThan(Date().timeIntervalSince(started), 0.05, "the caller doesn't wait for rex")
+    wait(for: [done], timeout: 5)
+    XCTAssertEqual(probe.known, .elsewhere)
+  }
 }
