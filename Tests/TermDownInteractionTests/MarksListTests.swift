@@ -184,7 +184,7 @@ final class MarksListTests: XCTestCase {
     h.key(.char("M"))
     h.key(.char("n"))
     XCTAssertEqual(h.model.noteField, "first", "the field starts with the current note")
-    XCTAssertEqual(h.model.status.message?.text, "Instruction for this passage:")
+    XCTAssertEqual(h.model.noteDialog?.prompt, "Instruction for this passage:", "the dialog asks for the note")
     h.keys(" second")
     h.key(.enter)
     XCTAssertEqual(h.model.review.marks.marks.first?.note, "first second")
