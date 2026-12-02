@@ -38,8 +38,6 @@ case "uninstall":
   await SetupCommand.uninstall()
 case "agents":
   AgentsCommand.run(Array(arguments.dropFirst()))
-case "hook":
-  HookCommand.run(Array(arguments.dropFirst()))
 case "claude":
   ClaudeCommand.run(Array(arguments.dropFirst()))
 case PaneFilesCommand.command:
