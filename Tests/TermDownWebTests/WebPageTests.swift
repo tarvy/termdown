@@ -455,6 +455,39 @@ final class WebPageTests: XCTestCase {
     XCTAssertTrue(page.peerConnectionsOff, "this WebKit has the switch")
   }
 
+  /// After the page has rested at one frame a second, input brings the next capture forward instead of waiting out
+  /// the pending second.
+  func testInputBringsTheNextCaptureForward() async throws {
+    _ = try open()
+    try await waitUntil("load") { loads > 0 && !frames.isEmpty }
+    try await Task.sleep(nanoseconds: UInt64((CapturePacing.inputHold + 0.1) * 1e9))
+    page.surface.loaded()
+    for _ in 0..<CapturePacing.restAfter { page.surface.frameChanged(false) }
+    page.surface.tick()
+    let resting = try XCTUnwrap(page.surface.nextCapture)
+    XCTAssertGreaterThan(resting.timeIntervalSinceNow, 0.5, "resting at the slow rate")
+    page.surface.busy()
+    let next = try XCTUnwrap(page.surface.nextCapture)
+    XCTAssertLessThanOrEqual(next.timeIntervalSinceNow, CapturePacing.inputInterval + 0.005)
+
+    for _ in 0..<CapturePacing.restAfter { page.surface.frameChanged(false) }
+    page.surface.tick()
+    page.surface.loading()
+    XCTAssertLessThanOrEqual(
+      try XCTUnwrap(page.surface.nextCapture).timeIntervalSinceNow, CapturePacing.inputInterval + 0.005)
+
+    // A stopped transport pauses capture; when it takes frames again, the next capture comes soon.
+    try await Task.sleep(nanoseconds: UInt64((CapturePacing.loadHold + 0.1) * 1e9))
+    var paused = true
+    page.surface.isPaused = { paused }
+    page.surface.tick()
+    XCTAssertGreaterThan(try XCTUnwrap(page.surface.nextCapture).timeIntervalSinceNow, 0.5)
+    paused = false
+    page.surface.resumed()
+    XCTAssertLessThanOrEqual(
+      try XCTUnwrap(page.surface.nextCapture).timeIntervalSinceNow, CapturePacing.idleInterval + 0.005)
+  }
+
   func testKeysReachThePageWithTheirKeyCodes() async throws {
     let html = """
       <html><body><script>

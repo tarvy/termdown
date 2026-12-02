@@ -230,6 +230,8 @@ public final class HTMLViewerHost {
 
   func displayEvent(_ event: DisplayEvent) {
     if services.trace != nil { trace(ViewerHost.describe(event)) }
+    // An acknowledged frame can end a stop: capture again soon instead of after the paused second.
+    if case .acknowledged = event, !transport.isStopped { page.surface.resumed() }
     guard case .failed(let message) = event else { return }
     services.log("display: \(message)")
   }
@@ -289,10 +291,12 @@ public final class HTMLViewerHost {
     switch event {
     case .key(let key):
       if transport.isStopped { transport.resume() }
+      page.surface.resumed()
       page.surface.busy()
       handleKey(key)
     case .mouse(let mouse):
       if transport.isStopped { transport.resume() }
+      page.surface.resumed()
       page.surface.busy()
       handleMouse(mouse)
     case .paste(let text):

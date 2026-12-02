@@ -125,9 +125,9 @@ public final class WebSurface {
     timer.setEventHandler { [weak self] in
       MainActor.assumeIsolated { self?.tick() }
     }
-    timer.schedule(deadline: .now() + CapturePacing.inputInterval)
     timer.resume()
     self.timer = timer
+    schedule(after: CapturePacing.inputInterval)
     busy()
   }
 
@@ -144,11 +144,30 @@ public final class WebSurface {
   /// The reviewer did something: capture at the fast rate for a while.
   public func busy() {
     pacing.input()
+    hurry()
   }
 
   /// The reviewer asked for a load: the fast rate, then the changing rate while it runs.
   public func loading() {
     pacing.loading()
+    hurry()
+  }
+
+  /// When the next capture is due; nil before `start`.
+  private(set) var nextCapture: Date?
+
+  func schedule(after interval: TimeInterval) {
+    guard let timer else { return }
+    timer.schedule(deadline: .now() + interval)
+    nextCapture = Date().addingTimeInterval(interval)
+  }
+
+  /// Brings a capture due later (the slow rate's second) forward to the rate the pacing asks for now, so the frame
+  /// after input is not held back by the wait the idle page was on.
+  func hurry() {
+    let interval = pacing.interval()
+    guard let nextCapture, nextCapture.timeIntervalSinceNow > interval else { return }
+    schedule(after: interval)
   }
 
   public func loaded() {
@@ -169,7 +188,14 @@ public final class WebSurface {
   func tick() {
     pacing.paused = isPaused()
     if pacing.shouldCapture, !capturing { capture() }
-    timer?.schedule(deadline: .now() + pacing.interval())
+    schedule(after: pacing.interval())
+  }
+
+  /// The terminal takes frames again: capture soon rather than after the paused second.
+  public func resumed() {
+    guard pacing.paused else { return }
+    pacing.paused = false
+    hurry()
   }
 
   /// A frame of the current size with `image` drawn in: the spare one when there is one.
