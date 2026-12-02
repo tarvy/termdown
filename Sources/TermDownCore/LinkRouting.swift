@@ -9,7 +9,8 @@ public enum LinkAction: Equatable {
   case ignore
 }
 
-private let externalSchemes: Set<String> = ["http", "https", "mailto"]
+/// The schemes a link may open in another app: the browser and mail, never a share, a remote login or an app.
+public let externalSchemes: Set<String> = ["http", "https", "mailto"]
 
 public func linkAction(href: String, currentFile: URL, fileExists: (URL) -> Bool) -> LinkAction {
   let trimmed = href.trimmingCharacters(in: .whitespacesAndNewlines)

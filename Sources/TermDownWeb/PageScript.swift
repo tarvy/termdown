@@ -466,6 +466,14 @@ public enum PageScript {
         try { getSelection().setBaseAndExtent(drag.anchor.node, drag.anchor.offset, at.node, at.offset); } catch (e) {}
       }
 
+      // The link a release at (x, y) would click: only for a press that has not moved, so a drag is never a click.
+      function clickTarget(x, y) {
+        if (!drag || drag.moved || Math.abs(x - drag.x) >= 3 || Math.abs(y - drag.y) >= 3) return null;
+        const target = document.elementFromPoint(x, y);
+        const link = target && target.closest && target.closest('a[href], area[href]');
+        return link && typeof link.href === 'string' ? link.href : null;
+      }
+
       // Ends a press: a press that did not move is a click, which clears the selection and goes to the page.
       function up(x, y) {
         const pressed = drag;
@@ -473,7 +481,9 @@ public enum PageScript {
         fire('pointerup', x, y, window.PointerEvent);
         fire('mouseup', x, y);
         reportSelection();
-        if (!pressed || pressed.moved) return { clicked: false };
+        if (!pressed || pressed.moved || Math.abs(x - pressed.x) >= 3 || Math.abs(y - pressed.y) >= 3) {
+          return { clicked: false };
+        }
         getSelection().removeAllRanges();
         const target = fire('click', x, y);
         const link = target && target.closest && target.closest('a[href]');
@@ -535,7 +545,7 @@ public enum PageScript {
 
       window.__termdown = {
         collect, quote, anchor, offsets, toRange, cssPath, selector, setMarks, marksInSelection, scrollBy, scrollAt,
-        scrollToEdge, scrollTo, metrics, down, move, up, wheel, selectAll,
+        scrollToEdge, scrollTo, metrics, down, move, clickTarget, up, wheel, selectAll,
         selectionText: () => String(getSelection() || ''),
         clearSelection: () => getSelection().removeAllRanges()
       };

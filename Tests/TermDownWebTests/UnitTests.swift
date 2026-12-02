@@ -141,11 +141,12 @@ final class FrameDiffTests: XCTestCase {
 
 final class NavigationPolicyTests: XCTestCase {
   let current = URL(fileURLWithPath: "/docs/report.html")
+  let root = URL(fileURLWithPath: "/docs", isDirectory: true)
 
   func decide(_ address: String, main: Bool = true, user: Bool = true, canLeave: Bool = true) -> NavigationDecision {
     NavigationPolicy.decide(
-      URL(string: address), isMainFrame: main, current: current, userInitiated: user, canLeave: canLeave,
-      isSafeLocalFile: { $0.pathExtension == "pdf" })
+      URL(string: address), isMainFrame: main, current: current, root: root, userInitiated: user,
+      canLeave: canLeave, isSafeLocalFile: { $0.pathExtension == "pdf" })
   }
 
   func testThePageItselfAndItsAnchorsLoad() {
@@ -154,10 +155,19 @@ final class NavigationPolicyTests: XCTestCase {
     XCTAssertEqual(decide("about:blank"), .allow)
   }
 
-  func testOtherLocalPagesLoadUnlessReviewHoldsThisOne() {
+  func testOtherPagesInTheFolderLoadOnlyFromAClickAndNotDuringReview() {
     XCTAssertEqual(decide("file:///docs/appendix.html"), .allow)
+    XCTAssertEqual(decide("file:///docs/more/appendix.html"), .allow)
+    XCTAssertEqual(decide("file:///docs/appendix.html", user: false), .cancel, "a script or refresh cannot move it")
     XCTAssertEqual(decide("file:///docs/appendix.html", canLeave: false), .refuse(NavigationPolicy.leaveReviewMessage))
     XCTAssertEqual(decide("file:///docs/appendix.html", user: false, canLeave: false), .cancel)
+  }
+
+  func testPagesOutsideTheFolderNeverLoad() {
+    XCTAssertEqual(decide("file:///etc/other.html"), .refuse(NavigationPolicy.outsideFolderMessage))
+    XCTAssertEqual(decide("file:///docs-old/other.html"), .refuse(NavigationPolicy.outsideFolderMessage))
+    XCTAssertEqual(decide("file:///docs/../etc/other.html"), .refuse(NavigationPolicy.outsideFolderMessage))
+    XCTAssertEqual(decide("file:///etc/other.html", user: false), .cancel)
   }
 
   func testWebLinksOpenInTheirOwnAppOnlyWhenClicked() {
@@ -165,7 +175,23 @@ final class NavigationPolicyTests: XCTestCase {
     XCTAssertEqual(decide("https://example.com/x"), .openExternally(url))
     XCTAssertEqual(decide("https://example.com/x", user: false), .cancel)
     XCTAssertEqual(decide("mailto:a@example.com"), .openExternally(URL(string: "mailto:a@example.com")!))
-    XCTAssertEqual(decide("https://example.com/x", main: false, user: false), .allow, "frames load their own pages")
+  }
+
+  /// Only the browser and mail schemes leave termdown, even from a click: never a share, a remote login or an app.
+  func testOtherSchemesNeverOpen() {
+    for address in ["smb://server/share", "ssh://host", "vnc://host", "x-apple.systempreferences:x", "myapp://go"] {
+      XCTAssertEqual(decide(address), .refuse(NavigationPolicy.unsupportedLinkMessage), address)
+      XCTAssertEqual(decide(address, user: false), .cancel, address)
+    }
+  }
+
+  func testFramesLoadOnlyLocalFilesInTheFolder() {
+    XCTAssertEqual(decide("about:blank", main: false, user: false), .allow)
+    XCTAssertEqual(decide("about:srcdoc", main: false, user: false), .allow)
+    XCTAssertEqual(decide("file:///docs/frame.html", main: false, user: false), .allow)
+    XCTAssertEqual(decide("file:///etc/frame.html", main: false, user: false), .cancel)
+    XCTAssertEqual(decide("https://example.com/x", main: false, user: false), .cancel)
+    XCTAssertEqual(decide("smb://server/share", main: false), .cancel)
   }
 
   func testLocalFilesOpenOnlyWhenSafe() {

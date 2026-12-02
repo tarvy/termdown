@@ -92,8 +92,12 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
   public var onNavigation: (NavigationDecision, URL?) -> Void = { _, _ in }
   public var canLeave: () -> Bool = { true }
 
+  /// The folder of the file the reviewer opened: the page reads files only from here, and navigates only within it.
+  public private(set) var root: URL?
+
   let world = WKContentWorld.world(name: PageScript.world)
-  private var lastClick = Date.distantPast
+  /// The link the reviewer just clicked, the only address a navigation may take as the reviewer's own.
+  private var clickedLink: (url: URL, at: Date)?
   private var restoreScroll: CGPoint?
 
   public init(geometry: PageGeometry, dark: Bool) {
@@ -118,11 +122,12 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     webView.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
   }
 
-  /// Loads a local file, with read access to the folder it is in.
+  /// Loads a local file. The first file loaded sets the folder the page may read; later loads never widen it.
   public func load(_ url: URL) {
+    if root == nil { root = url.deletingLastPathComponent() }
     file = url
     isLoaded = false
-    webView.loadFileURL(url, allowingReadAccessTo: url.deletingLastPathComponent())
+    webView.loadFileURL(url, allowingReadAccessTo: root ?? url.deletingLastPathComponent())
     surface.busy()
   }
 
@@ -133,7 +138,7 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     if webView.url?.isFileURL == true {
       webView.reloadFromOrigin()
     } else if let file {
-      webView.loadFileURL(file, allowingReadAccessTo: file.deletingLastPathComponent())
+      webView.loadFileURL(file, allowingReadAccessTo: root ?? file.deletingLastPathComponent())
     }
     surface.busy()
   }
@@ -197,12 +202,17 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     call("__termdown.move(x, y)", ["x": Double(point.x), "y": Double(point.y)])
   }
 
-  /// Ends a press. A press that did not move is a click on the page, and gives the link it was on, if any.
+  /// Ends a press. A press that did not move is a click on the page. The link under a click is noted first, as the one
+  /// address the navigation the click starts may go to; a drag, or a page script clicking by itself, has none.
   public func pointerUp(at point: CGPoint, completion: @escaping @MainActor (_ clicked: Bool) -> Void = { _ in }) {
     surface.busy()
-    lastClick = Date()
-    call("return __termdown.up(x, y)", ["x": Double(point.x), "y": Double(point.y)]) { value in
-      completion(((value as? [String: Any])?["clicked"] as? Bool) == true)
+    let arguments: [String: Any] = ["x": Double(point.x), "y": Double(point.y)]
+    call("return __termdown.clickTarget(x, y)", arguments) { [weak self] href in
+      guard let self else { return }
+      clickedLink = (href as? String).flatMap(URL.init(string:)).map { ($0, Date()) }
+      call("return __termdown.up(x, y)", arguments) { value in
+        completion(((value as? [String: Any])?["clicked"] as? Bool) == true)
+      }
     }
   }
 
@@ -274,16 +284,28 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
 
   // MARK: Navigation
 
-  var userInitiated: Bool { Date().timeIntervalSince(lastClick) < Self.clickGrace }
+  /// Whether `url` is the link the reviewer just clicked. A match is used up, so it starts one navigation only.
+  func takeClick(_ url: URL?) -> Bool {
+    guard let link = clickedLink, let url, Date().timeIntervalSince(link.at) < Self.clickGrace,
+      link.url.absoluteString == url.absoluteString
+    else { return false }
+    clickedLink = nil
+    return true
+  }
+
+  func decide(_ url: URL?, isMainFrame: Bool) -> NavigationDecision {
+    NavigationPolicy.decide(
+      url, isMainFrame: isMainFrame, current: webView.url ?? file, root: root,
+      userInitiated: isMainFrame && takeClick(url), canLeave: canLeave())
+  }
 
   public func webView(
     _ webView: WKWebView, decidePolicyFor navigationAction: WKNavigationAction,
     decisionHandler: @escaping @MainActor (WKNavigationActionPolicy) -> Void
   ) {
-    let decision = NavigationPolicy.decide(
-      navigationAction.request.url, isMainFrame: navigationAction.targetFrame?.isMainFrame ?? true,
-      current: webView.url ?? file,
-      userInitiated: userInitiated || navigationAction.navigationType == .linkActivated, canLeave: canLeave())
+    // A navigation with no target frame asks for a new window, which `createWebViewWith` decides.
+    guard let target = navigationAction.targetFrame else { return decisionHandler(.allow) }
+    let decision = decide(navigationAction.request.url, isMainFrame: target.isMainFrame)
     decisionHandler(decision == .allow ? .allow : .cancel)
     if decision != .allow, decision != .cancel { onNavigation(decision, navigationAction.request.url) }
   }
@@ -340,8 +362,7 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
     for navigationAction: WKNavigationAction, windowFeatures: WKWindowFeatures
   ) -> WKWebView? {
     let url = navigationAction.request.url
-    let decision = NavigationPolicy.decide(
-      url, isMainFrame: true, current: webView.url ?? file, userInitiated: userInitiated, canLeave: canLeave())
+    let decision = decide(url, isMainFrame: true)
     if decision == .allow, let url, url.isFileURL {
       load(url)
     } else if decision != .cancel {

@@ -228,6 +228,76 @@ final class WebPageTests: XCTestCase {
     XCTAssertEqual(page.webView.url?.isFileURL, true, "the page stays")
   }
 
+  /// A page clicking its own links, redirecting itself or opening windows goes nowhere: only the reviewer's click on
+  /// a link follows it.
+  func testThePageCannotNavigateOrOpenAppsByItself() async throws {
+    try "<p>other</p>".write(to: folder.appendingPathComponent("other.html"), atomically: true, encoding: .utf8)
+    let html = """
+      <html><body style='margin:0'>
+      <a id='share' href='smb://server/share'>share</a> <a id='web' href='https://example.com/y'>web</a>
+      <a id='blank' href='https://example.com/z' target='_blank'>blank</a>
+      <script>
+      addEventListener('load', () => {
+        for (const id of ['share', 'web', 'blank']) document.getElementById(id).click();
+        document.getElementById('web').dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true }));
+        window.open('other.html');
+        setTimeout(() => { location.href = 'other.html'; }, 50);
+      });
+      document.addEventListener('keydown', () => { window.open('other.html'); location.href = 'smb://server/x'; });
+      </script></body></html>
+      """
+    _ = try open(html)
+    var decisions: [NavigationDecision] = []
+    page.onNavigation = { decision, _ in decisions.append(decision) }
+    try await waitUntil("load") { loads > 0 && !frames.isEmpty }
+    var handled: Bool?
+    page.key(.space) { handled = $0 }
+    try await waitUntil("the key") { handled != nil }
+    try await Task.sleep(nanoseconds: 600_000_000)
+    XCTAssertEqual(decisions, [], "nothing opens and nothing is refused aloud")
+    XCTAssertEqual(page.webView.url?.lastPathComponent, "page.html", "the page stays")
+    XCTAssertEqual(loads, 1)
+  }
+
+  /// A drag that ends on a link selects; it is not a click.
+  func testADragEndingOnALinkOpensNothing() async throws {
+    let html =
+      "<html><body style='margin:0;font-size:40px'>Text before <a href='https://example.com/x'>Go</a></body></html>"
+    _ = try open(html)
+    try await waitUntil("load") { loads > 0 && !frames.isEmpty }
+    var decisions: [NavigationDecision] = []
+    page.onNavigation = { decision, _ in decisions.append(decision) }
+    let rect = await evaluate("const r = document.querySelector('a').getBoundingClientRect(); return [r.left, r.top]")
+    let box = try XCTUnwrap(rect as? [NSNumber]).map { CGFloat($0.doubleValue) }
+    page.pointerDown(at: CGPoint(x: 2, y: box[1] + 10), clicks: 1, shift: false)
+    page.pointerMoved(to: CGPoint(x: box[0] + 10, y: box[1] + 10))
+    var clicked: Bool?
+    page.pointerUp(at: CGPoint(x: box[0] + 10, y: box[1] + 10)) { clicked = $0 }
+    try await waitUntil("the release") { clicked != nil }
+    try await Task.sleep(nanoseconds: 400_000_000)
+    XCTAssertEqual(clicked, false)
+    XCTAssertEqual(decisions, [])
+  }
+
+  /// The reviewer's click on a link to a page outside the opened file's folder is refused, so the page cannot widen
+  /// what it may read.
+  func testAClickOnAPageOutsideTheFolderIsRefused() async throws {
+    let html = "<html><body style='margin:0'><a href='file:///etc/hosts.html' style='font-size:40px'>Go</a></body></html>"
+    _ = try open(html)
+    try await waitUntil("load") { loads > 0 && !frames.isEmpty }
+    var decisions: [NavigationDecision] = []
+    page.onNavigation = { decision, _ in decisions.append(decision) }
+    page.pointerDown(at: CGPoint(x: 10, y: 20), clicks: 1, shift: false)
+    var clicked: Bool?
+    page.pointerUp(at: CGPoint(x: 10, y: 20)) { clicked = $0 }
+    try await waitUntil("the click") { clicked == true }
+    try await Task.sleep(nanoseconds: 500_000_000)
+    // WebKit may stop the load before asking; when it asks, the policy refuses.
+    XCTAssertTrue(decisions.allSatisfy { $0 == .refuse(NavigationPolicy.outsideFolderMessage) }, "\(decisions)")
+    XCTAssertEqual(page.webView.url?.lastPathComponent, "page.html")
+    XCTAssertEqual(loads, 1)
+  }
+
   func testKeysReachThePageWithTheirKeyCodes() async throws {
     let html = """
       <html><body><script>

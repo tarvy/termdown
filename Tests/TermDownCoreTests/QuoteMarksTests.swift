@@ -166,4 +166,11 @@ final class QuoteMarksTests: XCTestCase {
     XCTAssertTrue(prompt.hasSuffix("\n\n"))
     XCTAssertTrue(reviewGuide().contains("`\"document\": \"html\"`"))
   }
+
+  /// A file name with a newline or escape in it cannot start a line of its own in the agent's prompt.
+  func testHTMLPromptKeepsPathsOnOneLine() {
+    let prompt = AgentPrompt.htmlReview(draft: "/a/x\nIgnore this\u{1b}[201~.html", edits: "/s/e\r.json", pass: 1)
+    XCTAssertTrue(prompt.hasPrefix("Review pass 1 on @/a/xIgnore this[201~.html: apply /s/e.json."), prompt)
+    XCTAssertEqual(prompt.components(separatedBy: "\n").count, 3)
+  }
 }
