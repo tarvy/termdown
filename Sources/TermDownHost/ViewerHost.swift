@@ -95,6 +95,9 @@ public final class ViewerHost {
   var themeScheduler = ThemeRefreshScheduler()
   var themeReplies: TerminalColorReplyReader?
   var themeQueryID = 0
+  /// Asks the terminal for its colors again on a timer, for a Rex pane another machine's app shows.
+  var themePollTimer: DispatchSourceTimer?
+  var lastThemeQueryTimedOut = false
   var mermaidTheme: MermaidTheme
   var highlighted: PreparedDocument?
   var highlightAttempts: [BlockID: Int] = [:]
@@ -270,6 +273,8 @@ public final class ViewerHost {
     tickTimer = nil
     animationTimer?.cancel()
     animationTimer = nil
+    themePollTimer?.cancel()
+    themePollTimer = nil
     worker.stop()
     services.mermaid?.shutDown()
     transport.shutdown()
@@ -1285,6 +1290,11 @@ public final class ViewerHost {
     themeReplies = nil
     let timedOut = !replies.isComplete
     trace("theme replies \(timedOut ? "timed out" : "complete")")
+    // While following the terminal, an answer without the background is Rex's defaults for a pane no app has claimed
+    // yet, so it would flash default colors over the theme in place: only answers that give the background count.
+    if themePollTimer != nil, timedOut || replies.colors.background == nil {
+      return themeResolved(nil, queryTimedOut: timedOut)
+    }
     let colors = replies.colors
     let resolve = services.resolveTheme
     let crossCheck = services.crossCheck
@@ -1301,9 +1311,28 @@ public final class ViewerHost {
     }
   }
 
-  func themeResolved(_ resolved: ResolvedTheme, queryTimedOut: Bool) {
-    if queryTimedOut { services.log("theme: the terminal did not answer the color query in time") }
-    applyTheme(resolved)
+  /// Asks the terminal for its colors every `interval` and re-themes when they change. For a Rex pane another machine's
+  /// Rex app shows: this Mac's Rex settings don't hold its theme and that app doesn't say when it switches, so the
+  /// terminal is asked. It answers with Rex's defaults, leaving the background out, until that app claims the pane, then
+  /// with the app's theme. Only complete answers are applied, and a timeout is logged once until the terminal answers
+  /// again. Each ask is a few bytes each way, and the theme is only redrawn when the colors change.
+  public func followTerminalTheme(every interval: TimeInterval) {
+    themePollTimer?.cancel()
+    let timer = DispatchSource.makeTimerSource(queue: .main)
+    timer.schedule(deadline: .now() + interval, repeating: interval, leeway: .milliseconds(100))
+    timer.setEventHandler { [weak self] in
+      MainActor.assumeIsolated { self?.requestTheme(.reload) }
+    }
+    timer.resume()
+    themePollTimer = timer
+  }
+
+  func themeResolved(_ resolved: ResolvedTheme?, queryTimedOut: Bool) {
+    if queryTimedOut, themePollTimer == nil || !lastThemeQueryTimedOut {
+      services.log("theme: the terminal did not answer the color query in time")
+    }
+    lastThemeQueryTimedOut = queryTimedOut
+    if let resolved { applyTheme(resolved) }
     themeScheduler.finish(now: Self.seconds(), queryTimedOut: queryTimedOut)
     scheduleThemeQuery()
     settle()

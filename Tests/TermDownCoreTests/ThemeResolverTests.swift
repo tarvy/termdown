@@ -58,6 +58,7 @@ final class ThemeResolverTests: XCTestCase {
   private let otherApp = URL(fileURLWithPath: "/Applications/Old Rex.app")
   private let environment = ["REX_SESSION": "session:1", "REX_BLOCK": "block:2"]
   private let rexPrefs: [String: Any] = [
+    "com.superlogical.rex Workspace.appearance": "dark",
     "com.superlogical.rex Workspace.darkThemeID": "charcoal-atelier",
     "com.superlogical.rex Workspace.lightThemeID": "merino-light",
   ]
@@ -223,7 +224,9 @@ final class ThemeResolverTests: XCTestCase {
     var exhausted = try resolver(runner: cli, prefs: prefs)
     exhausted.budget = 0
     cli.calls = []
-    XCTAssertEqual(exhausted.resolve(inBand: inBandDark, sourceBlock: "block:source").source, .terminalQuery)
+    XCTAssertEqual(
+      exhausted.resolve(inBand: inBandDark, sourceBlock: "block:source").source,
+      .rexAppearanceDefault("charcoal-atelier"))
     XCTAssertTrue(cli.calls.isEmpty)
   }
 
@@ -252,25 +255,88 @@ final class ThemeResolverTests: XCTestCase {
 
   func testLightSchemeSelectsLightThemeID() throws {
     let merinoLight = try lightTheme()
-    var inBand = inBandDark
-    inBand.colorScheme = .light
-    let resolved = try resolver(runner: FakeRexCLI()).resolve(inBand: inBand, sourceBlock: nil)
+    var prefs = rexPrefs
+    prefs["com.superlogical.rex Workspace.appearance"] = "light"
+    let resolved = try resolver(runner: FakeRexCLI(), prefs: prefs).resolve(inBand: inBandDark, sourceBlock: nil)
     XCTAssertEqual(resolved.source, .rexTheme("merino-light"))
     XCTAssertEqual(resolved.colors.background, merinoLight.background)
     XCTAssertEqual(resolved.colors.palette.map { $0! }, merinoLight.ansi)
     XCTAssertFalse(resolved.palette.dark)
   }
 
+  func testRexSettingsChooseTheSchemeOverTheTerminalsDefaultAnswer() throws {
+    // A fresh pane answers light from Rex's built-in defaults while the Rex app is set to dark.
+    var inBand = inBandDark
+    inBand.colorScheme = .light
+    let dark = try resolver(runner: FakeRexCLI()).resolve(inBand: inBand, sourceBlock: nil)
+    XCTAssertEqual(dark.source, .rexTheme("charcoal-atelier"))
+
+    // Following the system: its dark style holds over the terminal's light answer.
+    var prefs = rexPrefs
+    prefs["com.superlogical.rex Workspace.appearance"] = "system"
+    prefs["\(kCFPreferencesAnyApplication as String) AppleInterfaceStyle"] = "Dark"
+    XCTAssertEqual(
+      try resolver(runner: FakeRexCLI(), prefs: prefs).resolve(inBand: inBand, sourceBlock: nil).source,
+      .rexTheme("charcoal-atelier"))
+    prefs["\(kCFPreferencesAnyApplication as String) AppleInterfaceStyle"] = nil
+    XCTAssertEqual(
+      try resolver(runner: FakeRexCLI(), prefs: prefs).resolve(inBand: inBandDark, sourceBlock: nil).source,
+      .rexTheme("merino-light"), "without the dark style, the system is light")
+  }
+
+  func testWithoutAThemeForTheSettingTheSchemeStillHoldsWithADefaultTheme() throws {
+    var prefs = rexPrefs
+    prefs["com.superlogical.rex Workspace.appearance"] = "light"
+    prefs["com.superlogical.rex Workspace.lightThemeID"] = nil
+    let resolved = try resolver(runner: FakeRexCLI(), prefs: prefs).resolve(inBand: inBandDark, sourceBlock: nil)
+    XCTAssertEqual(resolved.source, .rexAppearanceDefault("merino-light"), "the pane's dark answer doesn't count")
+    XCTAssertFalse(resolved.palette.dark)
+  }
+
+  func testMissingOrUnknownThemeIDsKeepTheSettingsScheme() throws {
+    var prefs = rexPrefs
+    prefs["com.superlogical.rex Workspace.appearance"] = "light"
+    prefs["com.superlogical.rex Workspace.lightThemeID"] = "deleted-theme"
+    // The pane shows a dark theme's palette, as a fresh pane can with Rex's defaults; it is not taken for a light one.
+    let cli = try commandPaneCLI()
+    let unknown = try resolver(runner: cli, prefs: prefs).resolve(inBand: inBandDark, sourceBlock: "block:source")
+    XCTAssertEqual(unknown.source, .rexAppearanceDefault("merino-light"))
+
+    prefs["com.superlogical.rex Workspace.lightThemeID"] = nil
+    prefs["com.superlogical.rex Workspace.darkThemeID"] = nil
+    prefs["com.superlogical.rex Workspace.appearance"] = "dark"
+    let missing = try resolver(runner: cli, prefs: prefs).resolve(inBand: inBandDark, sourceBlock: "block:source")
+    XCTAssertEqual(missing.source, .rexPaletteMatch("charcoal-atelier"), "a theme of that appearance matching the pane")
+
+    // Nothing with that appearance: only then does the terminal's answer stand.
+    let noApp = try files(running: [], installed: nil)
+    let none = try resolver(runner: FakeRexCLI(), prefs: prefs, files: noApp)
+      .resolve(inBand: inBandDark, sourceBlock: nil)
+    XCTAssertEqual(none, ResolvedTheme(colors: inBandDark, source: .terminalQuery))
+  }
+
+  func testPaneShownByAnotherMachineFollowsTheTerminal() throws {
+    let cli = try commandPaneCLI()
+    var resolver = try resolver(runner: cli)
+    resolver.paneDisplay = { .elsewhere }
+    var inBand = inBandDark
+    inBand.background = RGB(hex: 0xfafafa)
+    inBand.colorScheme = .light
+    let resolved = resolver.resolve(inBand: inBand, sourceBlock: "block:source")
+    XCTAssertEqual(resolved, ResolvedTheme(colors: inBand, source: .terminalQuery))
+    XCTAssertEqual(resolver.crossCheck(resolved, sourceBlock: "block:source"), .skipped)
+    XCTAssertTrue(cli.calls.isEmpty, "this Mac's Rex settings and panes are not asked")
+  }
+
   func testSchemeFallsBackToRexAppearanceThenSystemAppearance() throws {
     let cli = FakeRexCLI()
     var prefs: [String: Any] = rexPrefs
-    XCTAssertEqual(try resolver(runner: cli, prefs: prefs).colorScheme(inBand: TerminalColorSet()), .light)
+    prefs["com.superlogical.rex Workspace.appearance"] = nil
+    XCTAssertEqual(try resolver(runner: cli, prefs: prefs).preferredColorScheme(), .light)
     prefs["\(kCFPreferencesAnyApplication as String) AppleInterfaceStyle"] = "Dark"
-    XCTAssertEqual(try resolver(runner: cli, prefs: prefs).colorScheme(inBand: TerminalColorSet()), .dark)
+    XCTAssertEqual(try resolver(runner: cli, prefs: prefs).preferredColorScheme(), .dark)
     prefs["com.superlogical.rex Workspace.appearance"] = "light"
-    XCTAssertEqual(try resolver(runner: cli, prefs: prefs).colorScheme(inBand: TerminalColorSet()), .light)
-    XCTAssertEqual(
-      try resolver(runner: cli, prefs: prefs).colorScheme(inBand: TerminalColorSet(colorScheme: .dark)), .dark)
+    XCTAssertEqual(try resolver(runner: cli, prefs: prefs).preferredColorScheme(), .light)
   }
 
   func testUnknownThemeIDFallsBackToPaletteMatch() throws {
@@ -289,7 +355,9 @@ final class ThemeResolverTests: XCTestCase {
     cli.palettes["block:source"] = formatOutput(palette: palette)
     var inBand = inBandDark
     inBand.background = RGB(hex: 0x101010)
-    let resolved = try resolver(runner: cli, prefs: [:]).resolve(inBand: inBand, sourceBlock: "block:source")
+    let noApp = try files(running: [], installed: nil)
+    let resolved = try resolver(runner: cli, prefs: [:], files: noApp)
+      .resolve(inBand: inBand, sourceBlock: "block:source")
     XCTAssertEqual(resolved.source, .rexPalette)
     XCTAssertEqual(resolved.colors.palette[3], RGB(hex: 0x123456))
     XCTAssertEqual(resolved.colors.background, RGB(hex: 0x101010))
@@ -318,7 +386,9 @@ final class ThemeResolverTests: XCTestCase {
     XCTAssertEqual(empty.palette, RenderPalette.fallback(dark: true))
 
     cli.palettes["block:source"] = Data("{\"content\":\"\\u001b]4;0;rgb:22/22/22\\u001b\\\\\"}".utf8)
-    let incomplete = try resolver(runner: cli, prefs: [:]).resolve(inBand: inBandDark, sourceBlock: "block:source")
+    let noApp = try files(running: [], installed: nil)
+    let incomplete = try resolver(runner: cli, prefs: [:], files: noApp)
+      .resolve(inBand: inBandDark, sourceBlock: "block:source")
     XCTAssertEqual(incomplete.source, .terminalQuery)
   }
 
@@ -344,6 +414,51 @@ final class ThemeResolverTests: XCTestCase {
     XCTAssertEqual(resolver.crossCheck(resolved, sourceBlock: "block:source"), .confirmed(block: "block:source"))
     XCTAssertEqual(resolved.colors.background, RGB(hex: 0x0b0c0d))
     XCTAssertEqual(resolved.colors.selectionBackground, RGB(hex: 0x334455))
+  }
+
+  func testCustomThemeStoredAsColorComponentsTakesItsOverridesAndLeavesDisplayP3() throws {
+    func color(_ red: Double, _ green: Double, _ blue: Double, _ space: String = "srgb") -> [String: Any] {
+      ["red": red, "green": green, "blue": blue, "alpha": 1, "colorSpace": space]
+    }
+    var ansi = (0..<16).map { color(Double($0) / 15, Double($0) / 15, Double($0) / 15) }
+    ansi[4] = color(0.8, 0.4, 0.2, "display-p3")
+    let custom: [[String: Any]] = [
+      [
+        "id": "imported", "name": "Imported", "appearance": "dark", "source": ["ghosttyFile": ["fileName": "x"]],
+        "palette": [
+          "background": color(0.2, 0.2, 0.2), "foreground": color(1, 1, 1, "display-p3"),
+          "cursor": color(1, 0, 0, "display-p3"), "selectionBackground": color(0, 0, 1),
+          "ansi": ansi, "paletteOverrides": ["2": color(0, 1, 0), "3": ["red": "bad"]],
+        ],
+      ]
+    ]
+    var prefs: [String: Any] = rexPrefs
+    prefs["com.superlogical.rex Workspace.customThemes"] = try JSONSerialization.data(withJSONObject: custom)
+    prefs["com.superlogical.rex Workspace.darkThemeID"] = "imported"
+    let resolved = try resolver(runner: FakeRexCLI(), prefs: prefs).resolve(inBand: inBandDark, sourceBlock: nil)
+    XCTAssertEqual(resolved.source, .rexTheme("imported"))
+    XCTAssertEqual(resolved.colors.background, RGB(hex: 0x333333))
+    XCTAssertEqual(resolved.colors.foreground, RGB(hex: 0xffffff), "white is white in both spaces")
+    XCTAssertEqual(resolved.colors.cursor, RGB(hex: 0xff0000), "a Display P3 red is clipped to sRGB's")
+    XCTAssertEqual(resolved.colors.selectionBackground, RGB(hex: 0x0000ff))
+    XCTAssertEqual(resolved.colors.palette[2], RGB(hex: 0x00ff00), "the override replaces the generated color")
+    XCTAssertEqual(resolved.colors.palette[3], RGB(hex: 0x333333), "an unreadable override keeps the base color")
+    XCTAssertEqual(resolved.colors.palette[4], RGB(hex: 0xdb5e1f), "Display P3 is converted to sRGB")
+    XCTAssertEqual(resolved.colors.palette[15], RGB(hex: 0xffffff))
+    XCTAssertEqual(resolved.colors.colorScheme, .dark)
+
+    XCTAssertNil(parseStoredColor(["red": 0.5]))
+    XCTAssertEqual(parseStoredColor("#102030"), RGB(hex: 0x102030))
+    var short = custom[0]
+    short["palette"] = ["background": color(0, 0, 0), "foreground": color(1, 1, 1), "ansi": [color(0, 0, 0)]]
+    XCTAssertTrue(parseRexThemes([short]).isEmpty, "a palette without all 16 colors is skipped")
+  }
+
+  func testPreferencesReadTogetherLeaveOutMissingKeys() {
+    let fake = FakePreferences(values: rexPrefs)
+    let values = fake.values(forKeys: ["Workspace.appearance", "Workspace.missing"], domain: "com.superlogical.rex")
+    XCTAssertEqual(values.keys.sorted(), ["Workspace.appearance"])
+    XCTAssertTrue(SystemPreferenceReader().values(forKeys: ["nothing"], domain: "invalid.termdown.no-such-app").isEmpty)
   }
 
   func testThemeParsingAcceptsSeveralShapes() throws {
