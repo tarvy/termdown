@@ -18,6 +18,12 @@ public final class RasterFrameSource: FrameSource {
   var palette: RenderPalette { canvas?.palette ?? rasterizer.palette }
   var backingScale: CGFloat { canvas?.backingScale ?? rasterizer.layout.prepared.typography.backingScale }
 
+  /// The help overlay for what is shown: the Markdown keys, or the document kind's own.
+  public var helpOverlay: HelpOverlay {
+    guard let canvas else { return HelpOverlay(palette: palette, backingScale: backingScale, editMode: editMode) }
+    return HelpOverlay(palette: palette, backingScale: backingScale, entries: canvas.helpEntries)
+  }
+
   public init(rasterizer: Rasterizer, overlay: RenderOverlay = RenderOverlay(), status: StatusBarContent? = nil) {
     self.rasterizer = rasterizer
     self.overlay = overlay
@@ -40,7 +46,7 @@ public final class RasterFrameSource: FrameSource {
       }
       let origin = CGPoint(x: rect.x, y: rect.y)
       if showsHelp {
-        HelpOverlay(palette: palette, backingScale: backingScale, editMode: editMode).draw(
+        helpOverlay.draw(
           in: viewport.contentRect.cgRect, clip: content.cgRect, origin: origin, bitmap: bitmap)
       }
       if let editorPicker {
