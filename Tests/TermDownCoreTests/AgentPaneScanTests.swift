@@ -27,8 +27,28 @@ final class AgentPaneScanTests: XCTestCase {
     XCTAssertEqual(AgentPaneScan.agent(processJSON: try fixture("process-claude-native.json")), "claude")
   }
 
-  func testTheStartedProcessCountsWhenAToolRunsInTheForeground() throws {
-    XCTAssertEqual(AgentPaneScan.agent(processJSON: try fixture("process-aider-tool.json")), "aider")
+  func testAPythonAgentCountsByItsScript() throws {
+    XCTAssertEqual(AgentPaneScan.agent(processJSON: try fixture("process-aider.json")), "aider")
+  }
+
+  /// An agent that started a program (git here; a pager, an editor or a REPL alike) has given it the keyboard, so the
+  /// pane is not an agent prompt until the program ends.
+  func testAnAgentOnlyAsTheStartedProcessOrAnAncestorDoesNotCount() throws {
+    XCTAssertNil(AgentPaneScan.agent(processJSON: try fixture("process-aider-tool.json")))
+  }
+
+  func testASharedNameNeedsTheAgentsPackage() throws {
+    let npm = ["/opt/homebrew/bin/amp": "/opt/homebrew/lib/node_modules/@sourcegraph/amp/dist/main.js"]
+    let resolve: (String) -> String = { npm[$0] ?? $0 }
+    XCTAssertNil(
+      AgentPaneScan.agent(processJSON: try fixture("process-amp-editor.json"), resolve: resolve), "the editor")
+    XCTAssertEqual(AgentPaneScan.agent(processJSON: try fixture("process-amp-agent.json"), resolve: resolve), "amp")
+    XCTAssertNil(
+      AgentPaneScan.agent(processJSON: try fixture("process-amp-agent.json"), resolve: { $0 }),
+      "a bare name is not enough")
+    XCTAssertNil(AgentPaneScan.agentName("goose"))
+    XCTAssertNil(AgentPaneScan.agentName("windsurf"))
+    XCTAssertNil(AgentPaneScan.agentName("pi"), "pi counts only by its package")
   }
 
   func testAShellIsNoAgent() throws {
@@ -60,11 +80,22 @@ final class AgentPaneScanTests: XCTestCase {
     var replies: [String: Data] = [:]
     var calls: [[String]] = []
 
-    func run(_ arguments: [String]) -> (status: Int32, stdout: Data, stderr: Data)? {
+    var timeouts: [TimeInterval] = []
+    /// Seconds each call takes on the fake clock.
+    var cost: TimeInterval = 0
+    var now: TimeInterval = 100
+
+    func run(_ arguments: [String], timeout: TimeInterval) -> (status: Int32, stdout: Data, stderr: Data)? {
       calls.append(arguments)
+      timeouts.append(timeout)
+      now += cost
       guard let data = replies[arguments.joined(separator: " ")] else { return (1, Data(), Data("no such".utf8)) }
       return (0, data, Data())
     }
+  }
+
+  func scan(_ rex: FakeRex, own: String? = "block:preview") -> ScannedAgentPane? {
+    AgentPaneScan.find(session: "session:1", ownBlock: own, clock: { rex.now }, resolve: { $0 }, run: rex.run)
   }
 
   func rex(withClaude: Bool = true) throws -> FakeRex {
@@ -81,7 +112,7 @@ final class AgentPaneScanTests: XCTestCase {
 
   func testScanPrefersTheFocusedAgentAndSkipsTheViewerAndNonTerminals() throws {
     let rex = try rex()
-    let found = AgentPaneScan.find(session: "session:1", ownBlock: "block:preview", run: rex.run)
+    let found = scan(rex)
     XCTAssertEqual(found, ScannedAgentPane(block: "block:claude", window: "window:two", command: "claude"))
     let asked = rex.calls.filter { $0.prefix(2) == ["block", "call"] }.map { $0[5] }
     XCTAssertEqual(asked, ["block:shell", "block:codex", "block:claude"], "never the viewer's own pane or a browser")
@@ -89,22 +120,35 @@ final class AgentPaneScanTests: XCTestCase {
 
   func testAPaneRexCannotDescribeIsSkipped() throws {
     let rex = try rex(withClaude: false)
-    let found = AgentPaneScan.find(session: "session:1", ownBlock: "block:preview", run: rex.run)
+    let found = scan(rex)
     XCTAssertEqual(found?.block, "block:codex")
     XCTAssertFalse(rex.calls.contains { $0.first == "session" }, "one agent needs no focus lookup")
   }
 
   func testNoListingOrNoAgentFindsNothing() throws {
-    XCTAssertNil(AgentPaneScan.find(session: "session:1", ownBlock: nil, run: FakeRex().run))
+    XCTAssertNil(scan(FakeRex(), own: nil))
     let rex = try rex()
     rex.replies["block call -s session:1 -b block:codex process"] = try fixture("process-shell.json")
     rex.replies["block call -s session:1 -b block:claude process"] = try fixture("process-shell.json")
-    XCTAssertNil(AgentPaneScan.find(session: "session:1", ownBlock: "block:preview", run: rex.run))
+    XCTAssertNil(scan(rex))
+  }
+
+  func testEachCallGetsASecondAndTheScanStopsWhenItsBudgetRunsOut() throws {
+    let rex = try rex()
+    XCTAssertNotNil(scan(rex))
+    XCTAssertEqual(Set(rex.timeouts), [AgentPaneScan.callTimeout])
+
+    let slow = try self.rex()
+    slow.cost = 1.45
+    XCTAssertEqual(scan(slow)?.block, "block:codex", "the budget ran out before the focused agent's pane was asked")
+    XCTAssertEqual(slow.calls.count, 3, "the list and two panes fit in the 3s budget; nothing after them")
+    XCTAssertEqual(slow.timeouts.last ?? 0, 0.1, accuracy: 0.001, "the last call gets only what is left")
   }
 
   func testFixturesNameNoRealHome() throws {
     for name in [
       "process-shell.json", "process-codex-node.json", "process-claude-native.json", "process-aider-tool.json",
+      "process-aider.json", "process-amp-editor.json", "process-amp-agent.json",
     ] {
       let text = String(decoding: try fixture(name), as: UTF8.self)
       XCTAssertFalse(text.range(of: #"/Users/(?!sample\b)"#, options: .regularExpression) != nil, name)

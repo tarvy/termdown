@@ -28,16 +28,62 @@ final class AgentScanHostTests: XCTestCase {
     let fixture = try EditorFixture()
     try scanReplies(fixture)
     fixture.host.perform(.askAgent(request))
+    XCTAssertEqual(fixture.status, ViewerHost.lookingForAgentMessage)
     spin(until: { fixture.status?.hasPrefix("Added to") == true || fixture.status?.hasPrefix("No agent") == true })
 
     XCTAssertEqual(fixture.status, "Added to codex's prompt")
     let send = try XCTUnwrap(fixture.runner.rexCalls.first { $0.first == "send" })
     XCTAssertEqual(Array(send.prefix(5)), ["send", "-b", "block:codex", "-s", EditorFixture.session])
     XCTAssertTrue(send.last?.contains("In @\(fixture.file.path) line 1") == true)
-    let scan = fixture.runner.calls.filter { ["block", "session", "send"].contains($0.arguments.first) }
+    let scan = fixture.runner.calls.filter { ["block", "session"].contains($0.arguments.first) }
     XCTAssertFalse(scan.isEmpty)
     XCTAssertFalse(scan.contains { $0.onMainThread }, "the scan never blocks the UI")
     XCTAssertTrue(fixture.hostFixture.pasteboard.writes.isEmpty)
+  }
+
+  /// Holds the scan at its first Rex call until `release` is signalled.
+  func holdScan(_ fixture: EditorFixture) -> (started: DispatchSemaphore, release: DispatchSemaphore) {
+    let started = DispatchSemaphore(value: 0)
+    let release = DispatchSemaphore(value: 0)
+    fixture.runner.onCall = { arguments in
+      guard arguments.prefix(2) == ["block", "ls"] else { return }
+      started.signal()
+      release.wait()
+    }
+    return (started, release)
+  }
+
+  func testAnotherAskWhileTheScanRunsIsIgnored() throws {
+    let fixture = try EditorFixture()
+    try scanReplies(fixture)
+    let (started, release) = holdScan(fixture)
+    fixture.host.perform(.askAgent(request))
+    XCTAssertEqual(started.wait(timeout: .now() + 5), .success)
+    fixture.host.perform(.askAgent(request))
+    XCTAssertEqual(fixture.status, ViewerHost.lookingForAgentMessage)
+    release.signal()
+    spin(until: { fixture.status?.hasPrefix("Added to") == true })
+    spin(0.1)
+
+    XCTAssertEqual(fixture.runner.rexCalls.filter { $0.prefix(2) == ["block", "ls"] }.count, 1)
+    XCTAssertEqual(fixture.runner.rexCalls.filter { $0.first == "send" }.count, 1)
+  }
+
+  func testAnAgentThatPairsDuringTheScanGetsTheQuestion() throws {
+    let fixture = try EditorFixture()
+    try scanReplies(fixture)
+    let (started, release) = holdScan(fixture)
+    fixture.host.perform(.askAgent(request))
+    XCTAssertEqual(started.wait(timeout: .now() + 5), .success)
+    let ide = IDEBridge(workspaceFolders: [], file: fixture.file)
+    ide.standIns = [ConnectedAgent(id: 1, block: "block:paired")]
+    fixture.host.ide = ide
+    release.signal()
+    spin(until: { fixture.status?.hasPrefix("Added to") == true })
+
+    XCTAssertEqual(fixture.status, "Added to the agent's prompt")
+    let sends = fixture.runner.rexCalls.filter { $0.first == "send" }
+    XCTAssertEqual(sends.map { $0[2] }, ["block:paired"])
   }
 
   func testAskWithNoAgentPaneFallsBackToTheClipboard() throws {
