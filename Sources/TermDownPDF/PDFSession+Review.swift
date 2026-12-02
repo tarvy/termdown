@@ -197,6 +197,7 @@ extension PDFSession {
       case .discardAndStop: return stopReview(at: now)
       case .discardAndQuit: return endReview() + [.quit]
       case .discardAndOpen(let url): return endReview() + [.loadDocument(url)]
+      case .send, .leaveWithoutVerdict: return []
       }
     case .char("n"), .escape:
       confirm = nil
@@ -217,7 +218,7 @@ extension PDFSession {
     if reviewAgent.connected == 0 { return show(ViewerInteraction.noAgentMessage, kind: .info, at: now) }
     if reviewAgent.outsideRex { return show(ViewerInteraction.outsideRexMessage, kind: .info, at: now) }
     if !reviewAgent.chosen { return show("Choose one agent for the review: press A", kind: .info, at: now) }
-    return [.submitReview]
+    return [.submitReview(nil)]
   }
 
   public var savedMarks: [PageMark] { marks.marks }

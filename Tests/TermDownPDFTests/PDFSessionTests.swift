@@ -268,7 +268,7 @@ final class PDFSessionTests: XCTestCase {
     XCTAssertTrue(session.marks.isEmpty)
     _ = session.select(page: 0, range: try range(of: "fox", page: 0, in: session))
     _ = key("1", session)
-    XCTAssertEqual(key("s", session), [.submitReview])
+    XCTAssertEqual(key("s", session), [.submitReview(nil)])
     _ = session.reviewSubmitted(pass: 1)
     XCTAssertFalse(session.reviewIsOn)
     XCTAssertTrue(session.marks.isEmpty)
@@ -425,12 +425,12 @@ final class PDFSessionTests: XCTestCase {
     _ = session.select(page: 0, range: try range(of: "quick", page: 0, in: session))
     for character: Character in ["2", "x", "s"] {
       let effects = key(character, session)
-      XCTAssertFalse(effects.contains(.submitReview))
+      XCTAssertFalse(effects.contains(.submitReview(nil)))
       XCTAssertEqual(session.status.message?.text, PDFSession.readingTextMessage, "\(character)")
     }
     XCTAssertEqual(session.marks.count, 1, "nothing added or cleared against the old places")
     readText(session)
-    XCTAssertEqual(key("s", session).last, .submitReview, "and all of it works once the text is in")
+    XCTAssertEqual(key("s", session).last, .submitReview(nil), "and all of it works once the text is in")
   }
 
   func testAFailedTextReadIsTriedAgainWhileMarksWait() throws {
