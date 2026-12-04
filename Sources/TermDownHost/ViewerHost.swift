@@ -499,6 +499,8 @@ public final class ViewerHost {
       launchReview()
     case .submitReview:
       submitReview()
+    case .sendMark(let seq):
+      sendMark(seq)
     case .showChanges:
       showChanges()
     }

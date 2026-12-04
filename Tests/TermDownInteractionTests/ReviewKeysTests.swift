@@ -19,6 +19,12 @@ final class ReviewKeysTests: XCTestCase {
     return h
   }
 
+  private func speedy(_ markdown: String) -> Harness {
+    var h = reviewing(markdown)
+    h.run(h.model.applyReviewStyle(.speedy, at: 0))
+    return h
+  }
+
   private func select(_ needle: String, in h: inout Harness) {
     h.run(h.model.setSelection(h.range(of: needle)))
   }
@@ -370,5 +376,53 @@ final class ReviewKeysTests: XCTestCase {
     h.run(h.model.applyReviewStyle(.standard, at: 0))
     XCTAssertEqual(h.model.review.style, .speedy, "termdown review --speedy wins over the setting for that review")
     XCTAssertNil(h.model.reviewStyleRequest, "the request is spent")
+  }
+
+  func testWSendsTheMarkInTheSelectionElseTheLastMade() {
+    var h = speedy("One two three four.\n")
+    select("One", in: &h)
+    h.key(.char("1"))
+    select("three", in: &h)
+    h.key(.char("2"))
+    let seqs = h.model.review.marks.marks.map(\.seq)
+    XCTAssertEqual(h.key(.char("w")), [.sendMark(seq: seqs[1])], "no selection: the mark made last")
+    select("One two", in: &h)
+    XCTAssertEqual(h.key(.char("w")), [.sendMark(seq: seqs[0])], "the mark in the selection")
+    XCTAssertEqual(h.model.review.marks.count, 2, "the host drops a mark only once it is sent")
+  }
+
+  func testWOutsideSpeedyReviewOrWithNoMarksSaysSo() {
+    var h = reviewing("Some text here.\n")
+    h.key(.char("w"))
+    XCTAssertEqual(h.model.status.message?.text, "w sends one mark in speedy review; s sends the pass")
+    h.run(h.model.applyReviewStyle(.speedy, at: 0))
+    h.key(.char("w"))
+    XCTAssertEqual(h.model.status.message?.text, "No marks to send: select text, then 1-9")
+  }
+
+  func testASentMarkLeavesAndReviewStaysOnWithTheRest() {
+    var h = speedy("One two three.\n")
+    select("One", in: &h)
+    h.key(.char("1"))
+    select("three", in: &h)
+    h.key(.char("2"))
+    let snapshot = h.model.review.snapshot
+    h.run(h.model.reviewMarkSent(seq: h.model.review.marks.marks[0].seq, pass: 4))
+    XCTAssertTrue(h.model.review.isOn)
+    XCTAssertEqual(marked(h), ["three"])
+    XCTAssertEqual(h.model.review.pass, 4)
+    XCTAssertEqual(h.model.review.snapshot, snapshot, "the snapshot stays")
+  }
+
+  func testWInTheMarksListSendsTheListedMarkAndTheListStays() {
+    var h = speedy("One two three.\n")
+    select("three", in: &h)
+    h.key(.char("2"))
+    select("One", in: &h)
+    h.key(.char("1"))
+    h.key(.char("M"))
+    let first = h.model.review.marks.marks.first { $0.type == "delete" }!.seq
+    XCTAssertEqual(h.key(.char("w")), [.sendMark(seq: first)], "row 0 is the first mark in document order")
+    XCTAssertNotNil(h.model.marksList)
   }
 }

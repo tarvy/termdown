@@ -141,6 +141,7 @@ extension ViewerInteraction {
     case .char("U"): return removeLastMark(at: now)
     case .char("x"): return removeSelectedMarks(at: now)
     case .char("s"): return submitReview(at: now)
+    case .char("w"): return sendOneMark(at: now)
     case .char("D"): return showChanges(at: now)
     default: return []
     }

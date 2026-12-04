@@ -38,6 +38,9 @@ public enum InteractionEffect: Equatable {
   case reviewLaunched
   /// `s`: write the edits file and the log record, then hand the pass to the agent.
   case submitReview
+  /// `w` in speedy review (or Ctrl+Enter in the note dialog): send the mark with this press order now. The host drops
+  /// it from the marks once it is sent; review stays on.
+  case sendMark(seq: Int)
   /// `D` while reviewing: the host works out what changed since the last pass and shows it in a pane beside the preview.
   case showChanges
 }
