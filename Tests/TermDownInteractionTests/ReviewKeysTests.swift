@@ -292,4 +292,24 @@ final class ReviewKeysTests: XCTestCase {
     XCTAssertEqual(h.key(.char("D")), [.showChanges], "the changes since a pass are worth seeing after review ends")
     XCTAssertFalse(h.model.review.isOn)
   }
+
+  func testTheStyleIsTheSettingUnlessTheRequestAskedForSpeedy() {
+    var h = Harness("Some text here.\n")
+    h.connectAgent()
+    h.key(.char("m"))
+    XCTAssertEqual(h.model.review.style, .standard)
+    h.run(h.model.applyReviewStyle(.speedy, at: 0))
+    XCTAssertEqual(h.model.review.style, .speedy)
+    XCTAssertEqual(
+      h.model.status.message?.text, "Speedy review on: select text, then 1-9 to mark, w sends one, s sends all")
+    h.key(.char("m"))
+    XCTAssertFalse(h.model.review.isOn)
+    XCTAssertEqual(h.model.review.style, .standard, "the style ends with the review")
+
+    h.run(h.model.requestReview(style: .speedy, at: 0))
+    XCTAssertTrue(h.model.review.isOn)
+    h.run(h.model.applyReviewStyle(.standard, at: 0))
+    XCTAssertEqual(h.model.review.style, .speedy, "termdown review --speedy wins over the setting for that review")
+    XCTAssertNil(h.model.reviewStyleRequest, "the request is spent")
+  }
 }

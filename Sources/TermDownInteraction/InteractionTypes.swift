@@ -49,6 +49,8 @@ public struct ReviewState: Equatable, Sendable {
   public var marks = ReviewMarks()
   public var snapshot: String?
   public var pass = 0
+  /// Fixed when review turns on: the setting, or speedy when termdown review --speedy asked.
+  public var style = ReviewStyle.standard
 
   public init() {}
 }

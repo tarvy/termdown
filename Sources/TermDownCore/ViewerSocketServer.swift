@@ -81,7 +81,7 @@ public final class ViewerSocketServer: @unchecked Sendable {
   private let status: ViewerStatus?
   private let onOpen: (URL) -> Void
   private let onTheme: () -> Void
-  private let onReview: (URL) -> Void
+  private let onReview: (URL, ReviewStyle?) -> Void
   private let onEditor: (EditorMessage) -> Void
   private let buffersDirectory: URL?
   private let descriptor: Int32
@@ -96,7 +96,7 @@ public final class ViewerSocketServer: @unchecked Sendable {
 
   public init(
     socket: URL, status: ViewerStatus? = nil, buffersDirectory: URL? = nil, onOpen: @escaping (URL) -> Void,
-    onTheme: @escaping () -> Void = {}, onReview: @escaping (URL) -> Void = { _ in },
+    onTheme: @escaping () -> Void = {}, onReview: @escaping (URL, ReviewStyle?) -> Void = { _, _ in },
     onEditor: @escaping (EditorMessage) -> Void = { _ in }
   ) throws {
     socketURL = socket
@@ -177,7 +177,7 @@ public final class ViewerSocketServer: @unchecked Sendable {
     switch parseViewerMessage(line, fileExists: isRegularFile) {
     case .open(let url): onOpen(url)
     case .theme: onTheme()
-    case .review(let url): onReview(url)
+    case .review(let url, let style): onReview(url, style)
     case .state: reply(client)
     case nil: break
     }

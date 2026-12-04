@@ -159,6 +159,8 @@ public struct ViewerInteraction {
   public internal(set) var reviewAgent = ReviewAgentStatus(connected: 0, title: nil, chosen: false)
   /// `termdown review` asked for review while no agent was chosen: it starts when one is.
   public internal(set) var reviewPending = false
+  /// `termdown review --speedy` asked for this review's style; spent when review turns on.
+  public internal(set) var reviewStyleRequest: ReviewStyle?
   /// The file `termdown review` is switching to; review is requested once it loads.
   var reviewAfterOpen: URL?
   /// A pending discard question; it takes the next key.

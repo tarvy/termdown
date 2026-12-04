@@ -18,21 +18,28 @@ public enum ViewerMessage: Equatable, Sendable {
   public static let themeCommand = "theme"
   public static let stateQuery = "state"
   public static let reviewCommand = "review"
+  public static let speedyReviewCommand = "review-speedy"
 
   case open(URL)
   case theme
   case state
-  /// Show the file and turn review on, as `termdown review` asks: the line is `review <absolute path>`.
-  case review(URL)
+  /// Show the file and turn review on, as `termdown review` asks: the line is `review <absolute path>`, or
+  /// `review-speedy <absolute path>` for a review in speedy style.
+  case review(URL, style: ReviewStyle? = nil)
 }
 
 public func parseViewerMessage(_ line: String, fileExists: (String) -> Bool) -> ViewerMessage? {
   if line == ViewerMessage.themeCommand { return .theme }
   if line == ViewerMessage.stateQuery { return .state }
+  let speedyPrefix = ViewerMessage.speedyReviewCommand + " "
+  if line.hasPrefix(speedyPrefix) {
+    return validateOpenMessage(String(line.dropFirst(speedyPrefix.count)), fileExists: fileExists)
+      .map { .review($0, style: .speedy) }
+  }
   let reviewPrefix = ViewerMessage.reviewCommand + " "
   if line.hasPrefix(reviewPrefix) {
     return validateOpenMessage(String(line.dropFirst(reviewPrefix.count)), fileExists: fileExists)
-      .map(ViewerMessage.review)
+      .map { .review($0) }
   }
   return validateOpenMessage(line, fileExists: fileExists).map(ViewerMessage.open)
 }
@@ -246,8 +253,8 @@ public enum ViewerSocketClient {
     sendLine(path, to: socket)
   }
 
-  public static func sendReview(path: String, to socket: URL) -> Bool {
-    sendLine("\(ViewerMessage.reviewCommand) \(path)", to: socket)
+  public static func sendReview(path: String, speedy: Bool = false, to socket: URL) -> Bool {
+    sendLine("\(speedy ? ViewerMessage.speedyReviewCommand : ViewerMessage.reviewCommand) \(path)", to: socket)
   }
 
   public static func sendEdit(mode: EditRequestMode, line: Int, to socket: URL) -> Bool {

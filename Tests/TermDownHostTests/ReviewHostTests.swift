@@ -1483,4 +1483,22 @@ final class ReviewHostTests: XCTestCase {
     XCTAssertEqual(runs(fixture), [])
     XCTAssertFalse(exists(review.changesFile), "nothing is left behind for a pane that never opened")
   }
+
+  func testTheHostReadsTheStyleSettingEachTimeReviewTurnsOnAndASpeedyRequestWins() throws {
+    let fixture = try EditorFixture(Self.draft, opener: "block:claude")
+    let host = fixture.host
+    var style = ReviewStyle.standard
+    host.reviewStyleSetting = { style }
+    connectAgent(host)
+    type("m", into: host)
+    XCTAssertEqual(host.interaction.review.style, .standard)
+    type("m", into: host)
+    style = .speedy
+    type("m", into: host)
+    XCTAssertEqual(host.interaction.review.style, .speedy, "a changed setting applies without a restart")
+    type("m", into: host)
+    style = .standard
+    host.review(fixture.file, style: .speedy)
+    XCTAssertEqual(host.interaction.review.style, .speedy)
+  }
 }

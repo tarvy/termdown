@@ -3,7 +3,7 @@ import TermDownCore
 
 public enum ViewerControlEvent: Equatable, Sendable {
   case open(URL)
-  case review(URL)
+  case review(URL, style: ReviewStyle? = nil)
   case theme
   case editor(EditorMessage)
 }
@@ -30,8 +30,8 @@ public final class ViewerControl {
     receive(.open(url))
   }
 
-  public func review(_ url: URL) {
-    receive(.review(url))
+  public func review(_ url: URL, style: ReviewStyle? = nil) {
+    receive(.review(url, style: style))
   }
 
   public func themeChanged() {
@@ -95,9 +95,9 @@ public final class ViewerControl {
           MainActor.assumeIsolated { self.themeChanged() }
         }
       },
-      onReview: { url in
+      onReview: { url, style in
         DispatchQueue.main.async {
-          MainActor.assumeIsolated { self.review(url) }
+          MainActor.assumeIsolated { self.review(url, style: style) }
         }
       },
       onEditor: { message in
@@ -136,7 +136,7 @@ public final class ViewerControl {
   private func deliver(_ event: ViewerControlEvent) {
     switch event {
     case .open(let url): host?.open(url)
-    case .review(let url): host?.review(url)
+    case .review(let url, let style): host?.review(url, style: style)
     case .theme: host?.themeChanged()
     case .editor(let message): onEditorMessage?(message)
     }

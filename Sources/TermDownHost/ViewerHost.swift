@@ -240,14 +240,15 @@ public final class ViewerHost {
     settle()
   }
 
-  /// `termdown review`: show the file and turn review on, now or when an agent connects.
-  public func review(_ url: URL) {
+  /// `termdown review`: show the file and turn review on, now or when an agent connects. `style` is speedy when
+  /// `termdown review --speedy` asked; a paged document ignores it.
+  public func review(_ url: URL, style: ReviewStyle? = nil) {
     if reviewDocument(url) { return settle() }
     if url.standardizedFileURL.path != interaction.file?.standardizedFileURL.path {
       leaveLiveBuffer()
       perform(interaction.clearEditorCursor())
     }
-    perform(interaction.openForReview(url, at: Self.now()))
+    perform(interaction.openForReview(url, style: style, at: Self.now()))
     settle()
   }
 
@@ -318,6 +319,8 @@ public final class ViewerHost {
   public var onRestart: (() -> Void)?
   /// The command "Start a new agent" runs (the `agent` setting).
   public var agentCommand = Settings.defaultAgent
+  /// The `review-style` setting, read each time review turns on so a changed setting needs no restart.
+  public var reviewStyleSetting: () -> ReviewStyle = { .standard }
   /// A pane started from the agent picker; the selection goes to its agent once it connects.
   var pendingAgentPane: String?
   /// Counts `refreshReviewAgent` calls, so a pane describe that lands after a newer refresh is dropped.
