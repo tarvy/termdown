@@ -156,7 +156,7 @@ final class ReviewStoreTests: XCTestCase {
       "annotations",
     ]
     let submitKeys: Set = [
-      "pass", "ts", "format", "about", "action", "draft_snapshot", "manual_edit_diff", "annotations",
+      "pass", "ts", "format", "about", "action", "style", "scope", "draft_snapshot", "manual_edit_diff", "annotations",
     ]
     XCTAssertEqual(Set(records[0].keys), launchKeys)
     XCTAssertEqual(Set(records[1].keys), submitKeys)
@@ -178,6 +178,25 @@ final class ReviewStoreTests: XCTestCase {
     let edits = try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: store.editsFile)) as? [String: Any])
     XCTAssertEqual(edits["action"] as? String, "finish")
     XCTAssertEqual(edits["manual_edits"] as? NSNull, NSNull())
+    XCTAssertEqual(records[1]["style"] as? String, "standard")
+    XCTAssertEqual(records[1]["scope"] as? String, "batch")
+  }
+
+  func testASpeedySingleSendIsAPassThatSaysSo() throws {
+    let draft = try write("one\n", "draft.md")
+    let store = makeStore(draft)
+    try store.submit(
+      action: .finish, annotations: [annotation("note", "one", note: "why?", seq: 3)], launchText: "one\n",
+      finalText: "one\n", about: nil, style: .speedy, scope: .single)
+    try store.submit(action: .finish, annotations: [], launchText: "one\n", finalText: "one\n", about: nil)
+    let records = try logRecords(store)
+    XCTAssertEqual(records.map { $0["pass"] as? Int }, [1, 2])
+    XCTAssertEqual(records.map { $0["style"] as? String }, ["speedy", "standard"])
+    XCTAssertEqual(records.map { $0["scope"] as? String }, ["single", "batch"])
+    let edits = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(contentsOf: store.passEditsFile(1))) as? [String: Any])
+    XCTAssertEqual(Set(edits.keys), ["draft", "action", "annotations", "manual_edits"], "the edits file keeps its keys")
+    XCTAssertEqual((edits["annotations"] as? [[String: Any]])?.first?["seq"] as? Int, 3)
   }
 
   func testSubmitWritesPassFileAndLatest() throws {
