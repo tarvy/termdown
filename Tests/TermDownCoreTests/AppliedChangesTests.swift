@@ -26,11 +26,12 @@ final class AppliedChangesTests: XCTestCase {
   func text(_ name: String) throws -> String { try String(contentsOf: fixture(name, "current.md"), encoding: .utf8) }
 
   /// A log holding one submitted pass, shaped like the records TermDown writes.
-  func submitted(_ snapshot: String, asks: [[String: Any]] = [], pass: Int = 1) throws -> URL {
-    let record: [String: Any] = [
+  func submitted(_ snapshot: String, asks: [[String: Any]] = [], pass: Int = 1, style: String? = nil) throws -> URL {
+    var record: [String: Any] = [
       "pass": pass, "ts": "2026-09-09T10:00:00", "format": "viewer", "action": "go", "draft_snapshot": snapshot,
       "annotations": asks,
     ]
+    if let style { record["style"] = style }
     let url = base.appendingPathComponent(UUID().uuidString + ".review.jsonl")
     try (String(decoding: JSONSerialization.data(withJSONObject: record), as: UTF8.self) + "\n")
       .write(to: url, atomically: true, encoding: .utf8)
@@ -144,6 +145,32 @@ final class AppliedChangesTests: XCTestCase {
     XCTAssertEqual(changes.unanswered.map(\.type), ["source"])
     XCTAssertEqual(changes.unanswered[0].text, "First paragraph.")
     XCTAssertEqual(changes.unanswered[0].note, "where is this from?")
+  }
+
+  func testASpeedyNoteThatChangedNothingWasAnsweredInTheReply() throws {
+    let old = "# Draft\n\nFirst paragraph.\n\nSecond paragraph.\n"
+    let new = "# Draft\n\nFirst paragraph.\n\nSecond paragraph, rewritten.\n"
+    let question = ask("note", "First paragraph.", line: 3, note: "is this the right opener?", seq: 1)
+    let dropped = ask("awkward", "First paragraph.", line: 3, seq: 2)
+    let changes = try XCTUnwrap(
+      AppliedChanges.compute(log: try submitted(old, asks: [question, dropped], style: "speedy"), current: new))
+    XCTAssertEqual(changes.answered.map(\.type), ["note"])
+    XCTAssertEqual(changes.unanswered.map(\.type), ["awkward"], "a mark with no note still asked for a change")
+    let page = changes.markdown(hotkeys: hotkeys)
+    XCTAssertTrue(
+      page.contains(
+        "## Answered without an edit\n\n- L3 9 Note...: First paragraph. (note: is this the right opener?)\n"))
+    XCTAssertTrue(page.contains("## Asked for, no change found\n\n- L3 2 Awkward: First paragraph.\n"))
+    XCTAssertLessThan(
+      try XCTUnwrap(page.range(of: "## Answered")).lowerBound, try XCTUnwrap(page.range(of: "## Asked for")).lowerBound)
+  }
+
+  func testAStandardPassKeepsEveryUnchangedAskUnanswered() throws {
+    let old = "# Draft\n\nFirst paragraph.\n"
+    let question = ask("note", "First paragraph.", line: 3, note: "why?", seq: 1)
+    let changes = try XCTUnwrap(AppliedChanges.compute(log: try submitted(old, asks: [question]), current: old))
+    XCTAssertEqual(changes.answered, [])
+    XCTAssertEqual(changes.unanswered.map(\.type), ["note"])
   }
 
   func testADeletedPassageHasNoLineToMarkButIsStillListed() throws {
