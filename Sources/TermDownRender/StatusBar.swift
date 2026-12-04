@@ -56,11 +56,14 @@ public struct ReviewBarContent: Hashable, Sendable {
   public var marks: Int
   /// A send is on its way to the agent's pane.
   public var sending: Bool
+  /// The review runs in speedy style: the badge says so and `w` joins the review keys.
+  public var speedy: Bool
 
-  public init(legend: [LegendEntry], marks: Int, sending: Bool = false) {
+  public init(legend: [LegendEntry], marks: Int, sending: Bool = false, speedy: Bool = false) {
     self.legend = legend
     self.marks = marks
     self.sending = sending
+    self.speedy = speedy
   }
 }
 
@@ -217,21 +220,31 @@ public struct StatusBar {
 
   /// The pill at the left of the bar that says review is on.
   static let reviewBadgeText = "IR"
+  /// The same pill while a speedy review is on.
+  static let speedyBadgeText = "Speedy"
 
-  func reviewBadge(fontSize: CGFloat) -> (line: TextLine, width: CGFloat, height: CGFloat) {
+  func reviewBadge(fontSize: CGFloat, speedy: Bool) -> (line: TextLine, width: CGFloat, height: CGFloat) {
     let line = TextLine(
-      Self.reviewBadgeText, font: NSFont.systemFont(ofSize: fontSize * 0.78, weight: .bold) as CTFont)
+      speedy ? Self.speedyBadgeText : Self.reviewBadgeText,
+      font: NSFont.systemFont(ofSize: fontSize * 0.78, weight: .bold) as CTFont)
     return (line, line.width + points(6) * 2, fontSize * 1.25)
   }
 
   /// The review keys after the legend, widest first; the count of marks leads each, after `sending…` while a send is
-  /// on its way.
-  static func reviewTrailers(marks: Int, sending: Bool = false) -> [String] {
+  /// on its way. Speedy review adds `w`, which sends one mark.
+  static func reviewTrailers(marks: Int, speedy: Bool = false, sending: Bool = false) -> [String] {
     let count = marks == 1 ? "1 mark" : "\(marks) marks"
-    let trailers = [
-      "\(count)   M list   U undo   x clear   D changes   s send", "\(marks)   M list   U undo   D changes   s send",
-      "\(marks)   M list   s send", "\(marks)   s send", "\(marks)   s",
-    ]
+    let trailers =
+      speedy
+      ? [
+        "\(count)   M list   U undo   x clear   D changes   w send one   s send all",
+        "\(marks)   M list   U undo   D changes   w one   s all", "\(marks)   M list   w one   s all",
+        "\(marks)   w one   s all", "\(marks)   w   s",
+      ]
+      : [
+        "\(count)   M list   U undo   x clear   D changes   s send", "\(marks)   M list   U undo   D changes   s send",
+        "\(marks)   M list   s send", "\(marks)   s send", "\(marks)   s",
+      ]
     return sending ? trailers.map { "sending…   " + $0 } : trailers
   }
 
@@ -243,14 +256,14 @@ public struct StatusBar {
     let nameFont = NSFont.systemFont(ofSize: metrics.fontSize, weight: .semibold) as CTFont
     let folderFont = NSFont.systemFont(ofSize: metrics.fontSize, weight: .regular) as CTFont
     var essentials = min(TextLine(content.fileName, font: nameFont).width, points(48))
-    essentials += reviewBadge(fontSize: metrics.fontSize).width + points(8)
+    essentials += reviewBadge(fontSize: metrics.fontSize, speedy: review.speedy).width + points(8)
     if let client = content.client, !client.isEmpty {
       essentials += TextLine(client + Self.clientSeparator, font: folderFont).width
     }
     if content.agent != nil { essentials += points(8) + plugIconSize(metrics.fontSize) }
     let digitFont = NSFont.systemFont(ofSize: metrics.fontSize * 0.92, weight: .semibold) as CTFont
     let digitGap = points(5)
-    let trailers = Self.reviewTrailers(marks: review.marks, sending: review.sending)
+    let trailers = Self.reviewTrailers(marks: review.marks, speedy: review.speedy, sending: review.sending)
     let labels = review.legend.map(\.label)
     let fallback = Self.shortLabels(labels)
     let short = review.legend.enumerated().map { $0.element.short ?? fallback[$0.offset] }
@@ -415,7 +428,7 @@ public struct StatusBar {
     // Review on: a badge at the far left says so; it is reserved before anything else on the left.
     var badgePill: (line: TextLine, width: CGFloat, height: CGFloat)?
     if content.review != nil {
-      let pill = reviewBadge(fontSize: fontSize)
+      let pill = reviewBadge(fontSize: fontSize, speedy: content.review?.speedy == true)
       if available >= pill.width + points(8) {
         badgePill = pill
         available -= pill.width + points(8)

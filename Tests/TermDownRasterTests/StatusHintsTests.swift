@@ -181,14 +181,14 @@ final class StatusHintsTests: XCTestCase {
 
   func testHelpOverlayKeepsOneColumnWhenItFits() throws {
     let overlay = HelpOverlay(palette: palette, backingScale: 2)
-    let area = CGRect(x: 0, y: 0, width: 1400, height: 2400)
+    let area = CGRect(x: 0, y: 0, width: 1400, height: 2600)
     let layout = overlay.layout(in: area)
     XCTAssertEqual(layout.columns.count, 1)
     XCTAssertEqual(layout.columns[0].map(\.keys), overlay.entries.map(\.keys))
     let panel = overlay.panel(in: area)
     XCTAssertEqual(panel.height, overlay.contentHeight(layout.columns))
     XCTAssertTrue(area.contains(panel))
-    let bitmap = try XCTUnwrap(RasterBitmap(width: 1400, height: 2400))
+    let bitmap = try XCTUnwrap(RasterBitmap(width: 1400, height: 2600))
     overlay.draw(in: area, clip: area, bitmap: bitmap)
     XCTAssertGreaterThan(footerPixels(bitmap, in: panel), 0)
   }
@@ -536,5 +536,20 @@ final class StatusHintsTests: XCTestCase {
       "sending…   2 marks   M list   U undo   x clear   D changes   s send")
     XCTAssertEqual(
       StatusBar.reviewTrailers(marks: 2).first, "2 marks   M list   U undo   x clear   D changes   s send")
+  }
+
+  func testSpeedyReviewShowsItsTagAndTheSendOneKey() {
+    XCTAssertEqual(StatusBar.reviewBadgeText, "IR")
+    XCTAssertEqual(StatusBar.speedyBadgeText, "Speedy")
+    let speedy = StatusBar.reviewTrailers(marks: 2, speedy: true)
+    XCTAssertEqual(speedy.first, "2 marks   M list   U undo   x clear   D changes   w send one   s send all")
+    XCTAssertEqual(speedy.last, "2   w   s")
+    XCTAssertEqual(StatusBar.reviewTrailers(marks: 2, speedy: true, sending: true).last, "sending…   2   w   s")
+    XCTAssertEqual(
+      HelpOverlay.entries(editMode: .split).first { $0.keys == "w" }?.action,
+      "Speedy review: send one mark now, the one in the selection or else the last made; review stays on")
+    XCTAssertTrue(
+      HelpOverlay.entries(editMode: .split).first { $0.keys == "9" }?.action.contains("Ctrl-Enter records and sends")
+        == true)
   }
 }

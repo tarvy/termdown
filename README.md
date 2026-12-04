@@ -57,7 +57,7 @@ Coding agents can open Markdown deliverables in a Rex preview pane. Run:
 termdown agents install
 ```
 
-This writes two small skills, `termdown` and `termdown-review`, into each supported agent's skills directory, only where that agent is already installed:
+This writes three small skills, `termdown`, `termdown-review` and `termdown-speedy-review`, into each supported agent's skills directory, only where that agent is already installed:
 
 | Directory | Agents |
 | --- | --- |
@@ -69,7 +69,9 @@ This writes two small skills, `termdown` and `termdown-review`, into each suppor
 
 `termdown-review` starts an interactive review of a draft and applies each pass you send. In Claude Code, `/termdown-review path/to/draft.md` starts one directly; asking to review or mark up a draft in TermDown works too. The skill holds the steps to start a review, so it doesn't depend on the agent picking the right guide, and it tells the agent not to open a browser reviewer instead.
 
-Both skills are personal skills in your home folder, so they work in every project and directory with nothing to add per repository. A new Claude Code session picks them up, or run `/reload-skills` in one that is already open. The detailed guidance ships in the binary (`termdown agent-guide`, `termdown agent-guide review`), so upgrading TermDown updates it without rewriting the skills.
+`termdown-speedy-review` starts a review in speedy style (below) when you ask for a speedy or quick review.
+
+The skills are personal skills in your home folder, so they work in every project and directory with nothing to add per repository. A new Claude Code session picks them up, or run `/reload-skills` in one that is already open. The detailed guidance ships in the binary (`termdown agent-guide`, `termdown agent-guide review`), so upgrading TermDown updates it without rewriting the skills.
 
 When you ask an agent to change how TermDown edits, it runs `termdown config set editor <command>` or `termdown config set edit-mode split|here` instead of editing `config.json`. Agents do not open editor panes or run `termdown edit` unless you ask. If you save a file an agent is also writing, the agent's next write is refused because the file changed, and it re-reads the file rather than overwriting your saved changes.
 
@@ -194,6 +196,8 @@ Review turns a preview into a markup surface for a draft you are working on with
 
 **Sending.** `s` sends the marks, and anything you typed, as one pass and ends review. Each pass stands alone: the agent applies it and carries on with the conversation, so you can keep talking to it, or press `m` to mark the revision as the next pass. Pass numbers carry on for the same draft. TermDown pastes the pass into the agent's prompt and presses Enter, but only when that pane is at an idle, empty prompt. An agent that is still working with an empty prompt gets the pass queued, as Claude Code queues any message. A pass is refused only when the agent's pane shows a dialog or holds text you have started typing there (a link on screen, such as the `[Image #1]` Claude Code shows for a pasted screenshot, does not count): then nothing is written and the bar says `Agent is busy or has unsent text: finish there, then press s again`. Review stays on with your marks, and you press `s` again when the agent is ready. If the paste does not show in the prompt, or a dialog opens just as it arrives, Enter is not pressed and the bar says the pass was written but not submitted. Review never falls back to the clipboard.
 
+**Speedy review.** `termdown config set review-style speedy`, or `termdown review --speedy FILE` for one review, sends the marks themselves instead of a pass file. The agent gets one short message with each mark's type, line, note and quoted passage, and nothing else to read: it answers a question in its reply without editing, and makes only the edits the marks ask for. `w` sends one mark right away, the one in the selection or else the last you made, and review stays on with the rest; another `w` while one is on its way waits its turn. In the note dialog, Ctrl-Enter adds the note and sends it. `s` still sends every mark at once and ends review. Each send is logged as a pass, so `D` and the review log work as before, and a send the agent's pane refuses keeps its marks and writes nothing. The badge reads `Speedy`, and the bar says `sending…` while a send is on its way; the preview keeps scrolling meanwhile. Speedy review is for Markdown drafts; PDFs and HTML pages use passes.
+
 **Changes since the last pass.** `D`, with review on or off, writes what changed in the draft since the last pass you sent, with the mark that asked for each change and the marks that got no change, and shows it in a pane to the right of the preview at 40% width. On a first pass it says `No earlier pass to compare against`. Press `D` again to refresh the pane in place; it closes, and its file is removed, when the preview quits or shows another file.
 
 **Marks you have not sent are kept.** They are saved as you make them. If the preview closes or restarts, they come back the next time review starts on that file. `m`, `q` and opening another file would drop them, so the bar asks `Discard 2 marks? y / n` first. Only one preview at a time can review a given file.
@@ -292,6 +296,7 @@ Change settings with `termdown config`, the editor picker (`,`) or `termdown set
 | `editor-kind` | `neovim`, `vim`, `helix`, `emacs`, `nano`, `micro`, `kakoune`, `vscode`, `cursor`, `zed`, `sublime`, `terminal` | detected | Overrides how TermDown treats the editor, for a wrapper script or an unusual command name. |
 | `agent-pairing` | `opener`, `all`, `ask` | `opener` | Which connected Claude Code sessions get a preview's highlights: the one in the pane that opened it (every session when none is), all of them, or ask when a second connects. `A` overrides it for one preview. See [Pairing agents with a preview](#pairing-agents-with-a-preview). |
 | `agent` | a command | `claude` | What `termdown claude` and Start a new agent run. |
+| `review-style` | `standard`, `speedy` | `standard` | How a review sends: `standard` sends each pass as a file for the agent to read; `speedy` sends the marks themselves in one short message, and `w` sends one mark at a time (see Speedy review). |
 
 ```
 termdown config set editor nvim
@@ -354,6 +359,7 @@ termdown config unset editor
 | U | Remove the last mark |
 | x | Clear the marks inside the selection |
 | M | List the marks: Up and Down (or j and k), Enter, x, 1-9, n, Esc or M |
+| w | In speedy review, send one mark now: the one in the selection, or else the last made; review stays on |
 | s | Send the marks to the agent as one pass and end review |
 | D | Show what changed since the last pass sent, in a pane to the right |
 | r | Refresh: reload the file and re-read the theme |
