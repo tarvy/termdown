@@ -331,6 +331,8 @@ extension ViewerInteraction {
   mutating func submitReview(at now: UInt64) -> [InteractionEffect] {
     guard review.isOn else { return show("Review is off: m starts it", kind: .info, at: now) }
     if review.sending != .idle { return show(Self.stillSendingMessage, kind: .info, at: now) }
+    // Speedy sends only the marks, so typed edits alone give it nothing to send.
+    if review.style == .speedy, review.marks.isEmpty { return show(Self.noMarksToSendMessage, kind: .info, at: now) }
     // A pass with no marks and no typed edits would send the agent nothing.
     if review.marks.isEmpty, (edit?.source ?? source) == review.snapshot {
       return show("Nothing to send: mark text or edit the draft first", kind: .info, at: now)
@@ -350,6 +352,7 @@ extension ViewerInteraction {
 
   static let sendingMessage = "Sending…"
   static let stillSendingMessage = "Still sending: press s again in a moment"
+  public static let noMarksToSendMessage = "No marks to send: select text, then 1-9"
 
   /// The host's report that a send started or came back; the review legend says `sending…` meanwhile.
   public mutating func setReviewSending(_ sending: ReviewSendState) -> [InteractionEffect] {

@@ -230,6 +230,11 @@ public struct ReviewMarks: Equatable, Sendable {
     marks.compactMap { annotation(for: $0, in: source) }
   }
 
+  /// The marks with these press orders as contract annotations against `source`, in press order.
+  public func annotations(in source: [UInt8], seqs: Set<Int>) -> [ReviewAnnotation] {
+    marks.filter { seqs.contains($0.seq) }.compactMap { annotation(for: $0, in: source) }
+  }
+
   func annotation(for mark: ReviewMark, in source: [UInt8]) -> ReviewAnnotation? {
     guard mark.range.upperBound <= source.count else { return nil }
     let start = mark.range.lowerBound
