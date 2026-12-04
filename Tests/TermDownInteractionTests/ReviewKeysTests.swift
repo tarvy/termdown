@@ -425,4 +425,51 @@ final class ReviewKeysTests: XCTestCase {
     XCTAssertEqual(h.key(.char("w")), [.sendMark(seq: first)], "row 0 is the first mark in document order")
     XCTAssertNotNil(h.model.marksList)
   }
+
+  func testCtrlEnterInTheNoteDialogRecordsTheNoteAndSendsItsMark() throws {
+    var h = speedy("Some text here.\n")
+    select("text", in: &h)
+    h.key(.char("9"))
+    XCTAssertEqual(h.model.noteDialog?.sends, true)
+    XCTAssertEqual(
+      h.model.noteDialog?.footer, "Enter adds the note  \u{00B7}  Ctrl-Enter adds and sends  \u{00B7}  Esc cancels")
+    for character in "why?" { h.key(.char(character)) }
+    let effects = h.key(.modified(.enter, .control))
+    let mark = try XCTUnwrap(h.model.review.marks.marks.first)
+    XCTAssertEqual(mark.note, "why?")
+    XCTAssertTrue(effects.contains(.sendMark(seq: mark.seq)))
+    XCTAssertNil(h.model.noteField)
+  }
+
+  func testCtrlEnterOutsideSpeedyReviewOnlyRecordsTheNote() {
+    var h = reviewing("Some text here.\n")
+    select("text", in: &h)
+    h.key(.char("9"))
+    XCTAssertEqual(h.model.noteDialog?.sends, false)
+    XCTAssertEqual(h.model.noteDialog?.footer, "Enter adds the note  \u{00B7}  Esc cancels")
+    h.key(.char("x"))
+    let effects = h.key(.modified(.enter, .control))
+    XCTAssertEqual(h.model.review.marks.marks.first?.note, "x")
+    XCTAssertFalse(effects.contains { if case .sendMark = $0 { true } else { false } })
+  }
+
+  func testCtrlEnterOnAListedNoteSendsThatMark() {
+    var h = speedy("One two.\n")
+    select("One", in: &h)
+    h.key(.char("1"))
+    h.key(.char("M"))
+    h.key(.char("9"))
+    for character in "keep?" { h.key(.char(character)) }
+    let seq = h.model.review.marks.marks[0].seq
+    XCTAssertTrue(h.key(.modified(.enter, .control)).contains(.sendMark(seq: seq)))
+    XCTAssertEqual(h.model.review.marks.marks[0].note, "keep?")
+  }
+
+  func testAnEmptyNoteWithCtrlEnterRecordsAndSendsNothing() {
+    var h = speedy("Some text here.\n")
+    select("text", in: &h)
+    h.key(.char("9"))
+    XCTAssertFalse(h.key(.modified(.enter, .control)).contains { if case .sendMark = $0 { true } else { false } })
+    XCTAssertTrue(h.model.review.marks.isEmpty)
+  }
 }

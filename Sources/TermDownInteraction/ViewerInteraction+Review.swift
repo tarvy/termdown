@@ -288,15 +288,9 @@ extension ViewerInteraction {
     case .backspace:
       if noteField?.isEmpty == false { noteField?.removeLast() }
     case .enter:
-      let note = (noteField ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-      let pending = pendingNote
-      let target = noteTargetSeq
-      noteField = nil
-      pendingNote = nil
-      noteTargetSeq = nil
-      guard !note.isEmpty, let pending else { return [.redrawAll] }
-      if let target { return [.redrawAll] + setListedNote(seq: target, hotkey: pending.hotkey, note: note, at: now) }
-      return [.redrawAll] + addMark(pending.range, hotkey: pending.hotkey, note: note, at: now)
+      return saveNote(send: false, at: now)
+    case .modified(.enter, let modifiers) where modifiers == .control:
+      return saveNote(send: review.style == .speedy, at: now)
     case .escape:
       noteField = nil
       pendingNote = nil
@@ -307,6 +301,26 @@ extension ViewerInteraction {
       return []
     }
     return [.redrawAll]
+  }
+
+  /// Enter (or Ctrl+Enter, which also sends the mark in speedy review): record the typed note on a new mark or on the
+  /// listed one. An empty note records and sends nothing.
+  mutating func saveNote(send: Bool, at now: UInt64) -> [InteractionEffect] {
+    let note = (noteField ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let pending = pendingNote
+    let target = noteTargetSeq
+    noteField = nil
+    pendingNote = nil
+    noteTargetSeq = nil
+    guard !note.isEmpty, let pending else { return [.redrawAll] }
+    if let target {
+      let saved = [.redrawAll] + setListedNote(seq: target, hotkey: pending.hotkey, note: note, at: now)
+      return send ? saved + sendMark(review.marks.marks.first { $0.seq == target }, at: now) : saved
+    }
+    let saved = [.redrawAll] + addMark(pending.range, hotkey: pending.hotkey, note: note, at: now)
+    guard send else { return saved }
+    let made = review.marks.marks.first { $0.range == pending.range && $0.type == pending.hotkey.type }
+    return saved + sendMark(made, at: now)
   }
 
   mutating func removeLastMark(at now: UInt64) -> [InteractionEffect] {

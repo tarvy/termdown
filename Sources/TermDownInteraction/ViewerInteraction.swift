@@ -280,7 +280,7 @@ public struct ViewerInteraction {
     while let last = title.last, last == "." || last == "\u{2026}" { title.removeLast() }
     return NoteDialogContent(
       title: title.isEmpty ? "Note" : title, prompt: pending.hotkey.prompt ?? "", excerpt: excerpt, text: noteField,
-      color: pending.hotkey.color)
+      color: pending.hotkey.color, sends: review.style == .speedy)
   }
 
   public var editorBadge: String? {
