@@ -193,6 +193,49 @@ final class RexFindBindingTests: XCTestCase {
     XCTAssertNotEqual(attributes[.systemFileNumber] as? Int, before, "replaced by rename")
     XCTAssertEqual(attributes[.posixPermissions] as? Int, 0o600)
   }
+
+  func testReviewPassesTheServerForRemotePanes() {
+    let lua = RexFindBinding.lua
+    XCTAssertTrue(lua.contains("local found, failure = rex.exec(argv, { timeout = 12 })"))
+    XCTAssertTrue(lua.contains("local options = { timeout = 15 }"))
+    XCTAssertTrue(lua.contains("local result, problem = rex.exec(argv, options)"))
+    XCTAssertTrue(lua.contains(#"argv[#argv + 1] = "--server""#))
+    XCTAssertFalse(lua.contains("timeout = 20"))
+    XCTAssertFalse(lua.contains("rex.exec(argv, { timeout = 15 })"))
+  }
+
+  func testRemoteBlocksAreReachedThroughTheirCachedServerOnly() {
+    XCTAssertTrue(RexFindBinding.lua.contains(#"pcall(server.call, "session.attach", { session_id = session })"#))
+    XCTAssertTrue(RexFindBinding.lua.contains("/Library/Caches/termdown/servers.json"))
+    XCTAssertFalse(RexFindBinding.lua.contains("rex.servers()"), "Cmd-F never walks every server")
+  }
+
+  func testTheBlockBindsReviewForThePaneToCmdShiftR() {
+    XCTAssertTrue(RexFindBinding.lua.contains(#"name = "termdown_review_pane""#))
+    XCTAssertTrue(RexFindBinding.lua.contains(#"rex.bind("shift+cmd+r", "termdown_review_pane")"#))
+    XCTAssertTrue(
+      RexFindBinding.lua.contains(#""pane-files", "--block", block"#), "the candidates come from termdown pane-files")
+  }
+
+  func testRelayPaneCountsAsATermdownPane() {
+    XCTAssertTrue(RexFindBinding.lua.contains(#"name == "python3""#))
+  }
+
+  /// Live check, skipped by default: `TERMDOWN_LIVE_REX=1 TERMDOWN_REX_PATH=<path to rex> swift test --filter
+  /// testEditedConfigPassesRexCheck`.
+  func testEditedConfigPassesRexCheck() throws {
+    guard ProcessInfo.processInfo.environment["TERMDOWN_LIVE_REX"] == "1" else {
+      throw XCTSkip("set TERMDOWN_LIVE_REX=1 to run rex config check")
+    }
+    guard let rex = ProcessInfo.processInfo.environment["TERMDOWN_REX_PATH"] else {
+      throw XCTSkip("set TERMDOWN_REX_PATH to the rex binary")
+    }
+    let file = directory.appendingPathComponent("init.lua")
+    try Data(try RexFindBinding.installing(into: "").utf8).write(to: file)
+    let result = try ProcessRunner(timeout: 10).run(
+      rex, ["config", "check", file.path, "--autostart=false"], timeout: 10)
+    XCTAssertEqual(result.status, 0, String(decoding: result.stdout + result.stderr, as: UTF8.self))
+  }
 }
 
 final class UninstallOrderTests: XCTestCase {
@@ -229,11 +272,5 @@ final class FakeRunner: ProcessRunning, @unchecked Sendable {
   ) {
     calls.append((executable, arguments))
     return (status, Data(output.utf8), Data())
-  }
-
-  func testTheBlockBindsReviewForThePaneToCmdShiftR() {
-    XCTAssertTrue(RexFindBinding.lua.contains(#"name = "termdown_review_pane""#))
-    XCTAssertTrue(RexFindBinding.lua.contains(#"rex.bind("shift+cmd+r", "termdown_review_pane")"#))
-    XCTAssertTrue(RexFindBinding.lua.contains(#""pane-files", "--block", block"#), "the candidates come from termdown pane-files")
   }
 }

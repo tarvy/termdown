@@ -1,0 +1,50 @@
+{
+  "home": {
+    "label": "",
+    "endpoint": "unix:///Users/sample/Library/Application%20Support/rex/server.sock",
+    "this_machine": true,
+    "reached": true
+  },
+  "hosts": [
+    {
+      "host": {
+        "id": "host:00000000-0000-4000-8000-0000000000a1",
+        "label": "build-host",
+        "endpoints": [
+          "https://build-host.example.net"
+        ],
+        "added_from": "sample-mac.local",
+        "updated_at": "2026-01-01T00:00:00Z"
+      },
+      "from": "home",
+      "held": false
+    },
+    {
+      "host": {
+        "endpoints": [
+          "https://build-host.example.net"
+        ],
+        "icon": "globe",
+        "id": "host:00000000-0000-4000-8000-0000000000a2",
+        "label": "build-host.example.net",
+        "updated_at": "2026-01-01T00:00:00Z"
+      },
+      "from": "home",
+      "held": false
+    },
+    {
+      "host": {
+        "id": "host:00000000-0000-4000-8000-0000000000a3",
+        "label": "lab",
+        "endpoints": [
+          "https://lab.example.net"
+        ],
+        "added_from": "sample-mac.local",
+        "updated_at": "2026-01-01T00:00:00Z"
+      },
+      "from": "home",
+      "held": false
+    }
+  ],
+  "warnings": []
+}

@@ -5,6 +5,8 @@ import XCTest
 final class RexPaneDisplayTests: XCTestCase {
   private final class FakeRex: ProcessRunning, @unchecked Sendable {
     var clients: [String: Any]? = ["clients": []]
+    /// The answer to `whoami --json`; nil makes it fail.
+    var whoami: [String: Any]?
     /// One `block ls` answer per call; the last repeats.
     var blockAnswers: [[String: Any]?] = []
     var calls: [[String]] = []
@@ -18,6 +20,8 @@ final class RexPaneDisplayTests: XCTestCase {
       let answer: [String: Any]?
       if arguments.starts(with: ["client", "ls"]) {
         answer = clients
+      } else if arguments == ["whoami", "--json"] {
+        answer = whoami
       } else if arguments.starts(with: ["block", "ls"]) {
         let index = calls.filter { $0.starts(with: ["block", "ls"]) }.count - 1
         answer = blockAnswers.isEmpty ? nil : blockAnswers[min(index, blockAnswers.count - 1)]
@@ -31,8 +35,33 @@ final class RexPaneDisplayTests: XCTestCase {
 
   private let environment = ["REX_SESSION": "session:1", "REX_BLOCK": "block:mine"]
 
+  private func client(_ id: String, kind: String, principal: [String: Any]) -> [String: Any] {
+    ["client_id": id, "info": ["kind": kind], "principal": principal]
+  }
+
   private func client(_ id: String, kind: String, transport: String) -> [String: Any] {
-    ["client_id": id, "info": ["kind": kind], "principal": ["transport": transport]]
+    client(id, kind: kind, principal: ["transport": transport])
+  }
+
+  /// A Tailscale principal with neutral values; `sample-mac` and `userid:1` are this Mac in the fixtures.
+  private func tailscale(node: String, login: String = "sample@github", user: String = "userid:1") -> [String: Any] {
+    [
+      "kind": "tailscale", "transport": "tailscale", "node": node, "login_name": login, "user_id": user,
+      "remote_addr": "100.64.0.1:\(Int.random(in: 1024...65535))",
+    ]
+  }
+
+  private func json(_ name: String) throws -> [String: Any] {
+    let url = try XCTUnwrap(Bundle.module.resourceURL).appendingPathComponent("Fixtures/\(name)")
+    return try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: url)) as? [String: Any])
+  }
+
+  /// This Mac as `whoami` reports it on the remote host, with the host's own app and another Mac's app attached too.
+  private func hostWith(_ apps: [[String: Any]]) throws -> FakeRex {
+    let rex = FakeRex()
+    rex.whoami = try json("remote/whoami-remote.json")
+    rex.clients = ["clients": apps]
+    return rex
   }
 
   /// A remote host's session: another Mac's app (over the network) and the host's own app are both attached.
@@ -152,6 +181,103 @@ final class RexPaneDisplayTests: XCTestCase {
     XCTAssertEqual(rex.calls.count, 1, "an app without a transport is not remote, so blocks aren't asked")
   }
 
+  func testThisMacsAppOverTailscaleShowsARemotePane() throws {
+    let rex = FakeRex()
+    rex.whoami = try json("remote/whoami-remote.json")
+    rex.clients = try json("remote/client-ls-remote.json")
+    rex.blockAnswers = [blocks([("block:sample-1", "window:sample-1", "client:sample-app")])]
+    let subject = RexPaneDisplayProbe(
+      runner: rex, rexPath: "/opt/rex", environment: ["REX_SESSION": "session:sample-1", "REX_BLOCK": "block:sample-1"])
+    XCTAssertEqual(subject.display(), .local)
+  }
+
+  func testAnotherMachinesAppIsElsewhere() throws {
+    let rex = try hostWith([client("client:other-app", kind: "app", principal: tailscale(node: "other-sample"))])
+    rex.blockAnswers = [blocks([("block:mine", "window:w", "client:other-app")])]
+    XCTAssertEqual(probe(rex).display(), .elsewhere)
+  }
+
+  func testSameNodeButOtherUserIsElsewhere() throws {
+    let rex = try hostWith([
+      client(
+        "client:other-app", kind: "app",
+        principal: tailscale(node: "sample-mac", login: "other@github", user: "userid:2"))
+    ])
+    rex.blockAnswers = [blocks([("block:mine", "window:w", "client:other-app")])]
+    XCTAssertEqual(probe(rex).display(), .elsewhere)
+  }
+
+  func testNoOwnerFieldOnRevision23IsLocal() throws {
+    let rex = FakeRex()
+    rex.whoami = try json("remote/whoami-remote.json")
+    var clients = try json("remote/client-ls-remote.json")
+    clients["clients"] =
+      try XCTUnwrap(clients["clients"] as? [[String: Any]])
+      + [client("client:other-app", kind: "app", principal: tailscale(node: "other-sample", user: "userid:2"))]
+    rex.clients = clients
+    rex.blockAnswers = [try json("remote/block-ls-remote.json")]
+    let subject = RexPaneDisplayProbe(
+      runner: rex, rexPath: "/opt/rex", environment: ["REX_SESSION": "session:sample-1", "REX_BLOCK": "block:sample-1"])
+    XCTAssertEqual(subject.display(), .local)
+    XCTAssertEqual(rex.calls.filter { $0.starts(with: ["block", "ls"]) }.count, 1, "no owner field: no waiting")
+  }
+
+  func testUnixOnlyAppsAskNoWhoami() {
+    let rex = FakeRex()
+    rex.clients = ["clients": [client("client:app", kind: "app", transport: "unix")]]
+    XCTAssertEqual(probe(rex).display(), .local)
+    XCTAssertFalse(rex.calls.contains { $0.first == "whoami" })
+  }
+
+  func testWhoamiFailureKeepsTheTransportRule() {
+    let rex = FakeRex()
+    rex.clients = bothApps
+    rex.blockAnswers = [blocks([("block:mine", "window:w", "client:mac-app")])]
+    XCTAssertEqual(probe(rex).display(), .elsewhere)
+    XCTAssertTrue(rex.calls.contains(["whoami", "--json"]), "whoami was asked, and failed")
+  }
+
+  func testPrincipalWithoutIdentityFallsBackToThisMac() throws {
+    let rex = try hostWith([
+      client("client:ssh-app", kind: "app", principal: ["kind": "ssh", "transport": "ssh"]),
+      client("client:other-app", kind: "app", principal: tailscale(node: "other-sample", user: "userid:2")),
+    ])
+    rex.blockAnswers = [blocks([("block:mine", "window:w", "client:ssh-app")])]
+    // ssh hosts are untested; fall back to this Mac's theme.
+    XCTAssertEqual(probe(rex).display(), .local)
+    XCTAssertNil(PrincipalIdentity(["kind": "ssh", "transport": "ssh"]))
+  }
+
+  /// With `me` known, the host's own app (on the local socket there) is another machine's.
+  func testTheHostsOwnAppIsElsewhereWhenThisMacIsKnown() throws {
+    let rex = try hostWith([
+      client("client:host-app", kind: "app", transport: "unix"),
+      client("client:mac-app", kind: "app", principal: tailscale(node: "sample-mac")),
+    ])
+    rex.blockAnswers = [blocks([("block:mine", "window:w", "client:host-app")])]
+    XCTAssertEqual(probe(rex).display(), .elsewhere)
+    XCTAssertTrue(rex.calls.contains(["whoami", "--json"]))
+  }
+
+  /// When the claim wait is already spent, `whoami` is not asked.
+  func testNoWhoamiOnceTheClaimDeadlineHasPassed() {
+    let rex = FakeRex()
+    rex.clients = bothApps
+    let subject = probe(rex)
+    subject.claimWait = 0
+    XCTAssertEqual(subject.display(), .elsewhere)
+    XCTAssertFalse(rex.calls.contains(["whoami", "--json"]))
+  }
+
+  func testPrincipalIdentityComparesMachineAndUserOnly() throws {
+    let mine = try XCTUnwrap(PrincipalIdentity(tailscale(node: "sample-mac")))
+    XCTAssertTrue(
+      mine.sameMachine(as: try XCTUnwrap(PrincipalIdentity(tailscale(node: "sample-mac")))), "the port is ignored")
+    XCTAssertFalse(mine.sameMachine(as: try XCTUnwrap(PrincipalIdentity(tailscale(node: "other-sample")))))
+    XCTAssertNil(PrincipalIdentity(["transport": "unix", "node": "n", "login_name": "l", "user_id": "u"]))
+    XCTAssertNil(PrincipalIdentity(["transport": "tailscale", "node": "n", "login_name": "l"]), "needs a user id")
+  }
+
   /// A rex that takes `delay` to answer `block ls`, and is cut off at the call's timeout like ProcessRunner does.
   private final class SlowRex: ProcessRunning, @unchecked Sendable {
     let delay: TimeInterval
@@ -172,6 +298,7 @@ final class RexPaneDisplayTests: XCTestCase {
       if arguments.starts(with: ["client", "ls"]) {
         return (0, try JSONSerialization.data(withJSONObject: clients), Data())
       }
+      if arguments == ["whoami", "--json"] { return (1, Data(), Data()) }
       let limit = timeout ?? .infinity
       Thread.sleep(forTimeInterval: min(delay, limit))
       if delay > limit { throw ProcessRunnerError(message: "timed out") }
