@@ -205,6 +205,27 @@ final class ReviewKeysTests: XCTestCase {
     XCTAssertTrue(h.model.review.marks.isEmpty)
   }
 
+  func testDuringABatchSendEditingWaits() {
+    var h = reviewing("Some text here.\n")
+    h.run(h.model.setReviewSending(.batch))
+    h.key(.char("i"))
+    XCTAssertNil(h.model.edit, "the agent is about to edit the draft for the pass on its way")
+    XCTAssertEqual(h.model.status.message?.text, "Sending…")
+    h.run(h.model.setReviewSending(.idle))
+    h.key(.char("i"))
+    XCTAssertNotNil(h.model.edit)
+  }
+
+  func testDuringABatchSendAnEditModeDigitMakesNoMark() {
+    var h = reviewing("Some text here.\n")
+    editSelecting("text", in: &h)
+    h.run(h.model.setReviewSending(.batch))
+    h.key(.char("2"))
+    XCTAssertEqual(marked(h), [], "the pass on its way ends review, so a mark made now would be lost")
+    XCTAssertEqual(h.model.edit?.source, "Some text here.\n", "the digit neither marks nor types")
+    XCTAssertEqual(h.model.status.message?.text, "Sending…")
+  }
+
   func testZeroStillResetsZoomInReviewMode() {
     var h = reviewing("Some text here.\n")
     h.key(.char("+"))

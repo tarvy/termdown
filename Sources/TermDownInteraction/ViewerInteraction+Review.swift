@@ -258,6 +258,9 @@ extension ViewerInteraction {
   }
 
   mutating func annotate(_ hotkey: ReviewHotkey, range: Range<Int>, at now: UInt64) -> [InteractionEffect] {
+    // Every mark is made here, so this is the one gate: the pass on its way ends review, and a mark made now would be
+    // dropped with it, whether it came from a digit, a digit typed while editing, or a legend click.
+    if review.sending == .batch { return show(Self.sendingMessage, kind: .info, at: now) }
     if hotkey.prompt != nil {
       pendingNote = (range, hotkey)
       noteField = ""

@@ -22,6 +22,8 @@ extension ViewerInteraction {
   /// Starts editing with the caret at `rendered` (a clicked text offset), else at the selection or the top line.
   mutating func beginEditing(at now: UInt64, rendered clicked: Int? = nil) -> [InteractionEffect] {
     guard file != nil, edit == nil else { return [] }
+    // The agent is about to edit the draft for the pass on its way, so typed edits wait for it to land.
+    if review.sending == .batch { return show(Self.sendingMessage, kind: .info, at: now) }
     if let editRefusal { return show(editRefusal, kind: .error, at: now) }
     if liveBuffer || (editorLink?.syncsLive ?? false) {
       return show("Editing in place is off while an editor syncs this file live", kind: .error, at: now)
