@@ -108,11 +108,13 @@ extension ViewerInteraction {
 
   /// `termdown review` for the file already shown: start review the way `m` does. With no agent connected the request
   /// waits and starts when one is chosen; with several and no choice it asks which.
-  public mutating func requestReview(at now: UInt64) -> [InteractionEffect] {
+  public mutating func requestReview(style: ReviewStyle? = nil, at now: UInt64) -> [InteractionEffect] {
     if review.isOn {
       reviewPending = false
+      reviewStyleRequest = nil
       return show("Review is already on", kind: .info, at: now)
     }
+    if let style { reviewStyleRequest = style }
     if reviewAgent.connected == 0 {
       reviewPending = true
       return show(Self.noAgentMessage, kind: .info, at: now)
@@ -128,9 +130,13 @@ extension ViewerInteraction {
   }
 
   /// `termdown review` for `url`: the file already shown is a plain request. Another file loads first (after the
-  /// discard question when marks are unsent) and review is requested once it has loaded.
-  public mutating func openForReview(_ url: URL, at now: UInt64) -> [InteractionEffect] {
-    if let file, url.standardizedFileURL.path == file.standardizedFileURL.path { return requestReview(at: now) }
+  /// discard question when marks are unsent) and review is requested once it has loaded. `style` is speedy when
+  /// `termdown review --speedy` asked, and is kept until review turns on.
+  public mutating func openForReview(_ url: URL, style: ReviewStyle? = nil, at now: UInt64) -> [InteractionEffect] {
+    if let style { reviewStyleRequest = style }
+    if let file, url.standardizedFileURL.path == file.standardizedFileURL.path {
+      return requestReview(style: style, at: now)
+    }
     reviewAfterOpen = url
     return open(url)
   }
@@ -144,6 +150,17 @@ extension ViewerInteraction {
       reviewClient = (file, ReviewStore(draft: file).about(pass: nil).client)
     }
     return [.reviewLaunched] + show("Review on: select text, then 1-9 to mark, s to send", kind: .info, at: now)
+  }
+
+  static let speedyReviewOnMessage = "Speedy review on: select text, then 1-9 to mark, w sends one, s sends all"
+
+  /// The host's `review-style` setting, read as review turns on. A `termdown review --speedy` request for this review
+  /// wins, and is spent.
+  public mutating func applyReviewStyle(_ setting: ReviewStyle, at now: UInt64) -> [InteractionEffect] {
+    review.style = reviewStyleRequest ?? setting
+    reviewStyleRequest = nil
+    guard review.style == .speedy else { return [.redrawStatusBar] }
+    return show(Self.speedyReviewOnMessage, kind: .info, at: now)
   }
 
   /// Marks kept from an earlier viewer run, already moved onto the text now shown. Only a review with no marks of its
@@ -182,6 +199,7 @@ extension ViewerInteraction {
     let redraws = markRedraws(review.marks.marks.map(\.range)) + (marksList == nil ? [] : [.redrawAll])
     review.isOn = false
     review.marks.removeAll()
+    review.style = .standard
     confirm = nil
     return redraws
   }

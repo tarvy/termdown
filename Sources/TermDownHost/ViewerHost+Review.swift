@@ -14,6 +14,7 @@ extension ViewerHost {
       return
     }
     reviewSession = (store, ReviewMarks())
+    perform(interaction.applyReviewStyle(reviewStyleSetting(), at: Self.now()))
     interaction.setReviewPass(store.nextPass() - 1)
     pinReviewAgent()
     if let (marks, unmatched) = savedMarks(in: store) {

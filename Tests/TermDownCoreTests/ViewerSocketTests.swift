@@ -51,13 +51,22 @@ final class ViewerSocketTests: XCTestCase {
     let got = expectation(description: "review")
     let server = try ViewerSocketServer(
       socket: sock, onOpen: { _ in XCTFail("not an open message") },
-      onReview: { url in
+      onReview: { url, _ in
         XCTAssertEqual(url.path, file.path)
         got.fulfill()
       })
     defer { server.close() }
     XCTAssertTrue(ViewerSocketClient.sendReview(path: file.path, to: sock))
     wait(for: [got], timeout: 2)
+  }
+
+  func testASpeedyReviewLineAsksForASpeedyReview() {
+    let ok: (String) -> Bool = { _ in true }
+    XCTAssertEqual(
+      parseViewerMessage("review-speedy /tmp/a.md", fileExists: ok),
+      .review(URL(fileURLWithPath: "/tmp/a.md"), style: .speedy))
+    XCTAssertEqual(parseViewerMessage("review /tmp/a.md", fileExists: ok), .review(URL(fileURLWithPath: "/tmp/a.md")))
+    XCTAssertNil(parseViewerMessage("review-speedy relative.md", fileExists: ok))
   }
 
   func testAPDFCanBeOpenedAndReviewedOverTheSocket() throws {
@@ -77,7 +86,7 @@ final class ViewerSocketTests: XCTestCase {
         XCTAssertEqual(url.path, file.path)
         opened.fulfill()
       },
-      onReview: { url in
+      onReview: { url, _ in
         XCTAssertEqual(url.path, file.path)
         reviewed.fulfill()
       })
