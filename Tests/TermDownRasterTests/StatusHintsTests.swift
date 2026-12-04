@@ -529,4 +529,12 @@ final class StatusHintsTests: XCTestCase {
     XCTAssertGreaterThan(inkedPixels(zero, in: trailer), 40, "the count and send key are drawn")
     XCTAssertNotEqual(Data(zero.bytes), Data(twelve.bytes), "the count follows the marks")
   }
+
+  func testTheReviewTrailerSaysSendingWhileASendIsOnItsWay() {
+    XCTAssertEqual(
+      StatusBar.reviewTrailers(marks: 2, sending: true).first,
+      "sending…   2 marks   M list   U undo   x clear   D changes   s send")
+    XCTAssertEqual(
+      StatusBar.reviewTrailers(marks: 2).first, "2 marks   M list   U undo   x clear   D changes   s send")
+  }
 }

@@ -54,10 +54,13 @@ public struct LegendEntry: Hashable, Sendable {
 public struct ReviewBarContent: Hashable, Sendable {
   public var legend: [LegendEntry]
   public var marks: Int
+  /// A send is on its way to the agent's pane.
+  public var sending: Bool
 
-  public init(legend: [LegendEntry], marks: Int) {
+  public init(legend: [LegendEntry], marks: Int, sending: Bool = false) {
     self.legend = legend
     self.marks = marks
+    self.sending = sending
   }
 }
 
@@ -221,13 +224,15 @@ public struct StatusBar {
     return (line, line.width + points(6) * 2, fontSize * 1.25)
   }
 
-  /// The review keys after the legend, widest first; the count of marks leads each.
-  static func reviewTrailers(marks: Int) -> [String] {
+  /// The review keys after the legend, widest first; the count of marks leads each, after `sending…` while a send is
+  /// on its way.
+  static func reviewTrailers(marks: Int, sending: Bool = false) -> [String] {
     let count = marks == 1 ? "1 mark" : "\(marks) marks"
-    return [
+    let trailers = [
       "\(count)   M list   U undo   x clear   D changes   s send", "\(marks)   M list   U undo   D changes   s send",
       "\(marks)   M list   s send", "\(marks)   s send", "\(marks)   s",
     ]
+    return sending ? trailers.map { "sending…   " + $0 } : trailers
   }
 
   /// The widest legend tier that leaves the review badge, plug, client and a sliver of the file name their room: full
@@ -245,7 +250,7 @@ public struct StatusBar {
     if content.agent != nil { essentials += points(8) + plugIconSize(metrics.fontSize) }
     let digitFont = NSFont.systemFont(ofSize: metrics.fontSize * 0.92, weight: .semibold) as CTFont
     let digitGap = points(5)
-    let trailers = Self.reviewTrailers(marks: review.marks)
+    let trailers = Self.reviewTrailers(marks: review.marks, sending: review.sending)
     let labels = review.legend.map(\.label)
     let fallback = Self.shortLabels(labels)
     let short = review.legend.enumerated().map { $0.element.short ?? fallback[$0.offset] }

@@ -137,6 +137,24 @@ final class ReviewKeysTests: XCTestCase {
     XCTAssertTrue(h.key(.char("s")).contains(.submitReview))
   }
 
+  func testDuringABatchSendTheMarkKeysWaitAndDuringASingleSendSWaits() {
+    var h = reviewing("One two three.\n")
+    select("One", in: &h)
+    h.key(.char("1"))
+    h.run(h.model.setReviewSending(.batch))
+    select("three", in: &h)
+    for key in "2Uxswm" {
+      h.key(.char(key))
+      XCTAssertEqual(h.model.status.message?.text, "Sending…", String(key))
+    }
+    XCTAssertEqual(marked(h), ["One"])
+    h.key(.char("j"))
+    XCTAssertEqual(h.model.status.message?.text, "Sending…", "scrolling still works and shows nothing new")
+    h.run(h.model.setReviewSending(.single))
+    XCTAssertFalse(h.key(.char("s")).contains(.submitReview))
+    XCTAssertEqual(h.model.status.message?.text, "Still sending: press s again in a moment")
+  }
+
   func testSubmitNeedsReviewMode() {
     var h = Harness("Some text here.\n")
     XCTAssertFalse(h.key(.char("s")).contains(.submitReview))
@@ -255,6 +273,16 @@ final class ReviewKeysTests: XCTestCase {
     XCTAssertNil(h.model.selection, "the selection is spent once the mark is made")
     h.paneMouse(.release, x: point.x, y: point.y)
     XCTAssertEqual(h.model.review.marks.count, 1)
+  }
+
+  func testClickingALegendDigitDuringABatchSendWaitsToo() throws {
+    var h = reviewing("An intro then a target and more.\n")
+    h.run(h.model.setReviewSending(.batch))
+    select("target", in: &h)
+    let point = try legendCenter("1", in: h)
+    h.paneMouse(.press, x: point.x, y: point.y)
+    XCTAssertEqual(marked(h), [], "the pass on its way ends review, so a mark made now would be lost")
+    XCTAssertEqual(h.model.status.message?.text, "Sending…")
   }
 
   func testClickingALegendDigitMarksANumericSelectionToo() throws {

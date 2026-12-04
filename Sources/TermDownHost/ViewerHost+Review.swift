@@ -128,9 +128,9 @@ extension ViewerHost {
   /// on with the conversation rather than waiting for another. With no agent in a Rex pane to send to there is no
   /// fallback to the opener: nothing is written or sent. Focus stays here. A refused pass writes nothing and keeps the
   /// marks with review on, and nothing goes to the clipboard while reviewing. A pass that was written but left
-  /// unsubmitted in the agent's prompt still counts; one Rex could not deliver keeps the marks for a resend.
+  /// unsubmitted in the agent's prompt still counts; one Rex could not deliver keeps the marks for a resend. The send
+  /// runs on the editor queue; the bar says sending… until it comes back.
   func submitReview() {
-    let action = ReviewAction.finish
     guard let file = interaction.file else { return }
     flushEdits()
     if interaction.edit?.isDirty == true {
@@ -144,21 +144,29 @@ extension ViewerHost {
     let text = interaction.source
     let annotations = interaction.review.marks.annotations(in: Array(text.utf8))
     let launchText = interaction.review.snapshot ?? text
-    var pass = 0
-    let result: ReviewSendResult
-    do {
-      result = try editor.sendReview(
-        prompt: { [self] in
-          pass = try store.submit(
-            action: action, annotations: annotations, launchText: launchText, finalText: text,
-            about: store.about(pass: store.nextPass()))
-          let edits = store.passEditsFile(pass)
-          trace("review pass \(pass) \(action.rawValue) \(edits.path)")
-          return AgentPrompt.review(draft: store.draft.path, edits: edits.path, pass: pass)
-        }, agent: ide?.reviewAgent)
-    } catch {
-      perform(interaction.show("Could not write the review files", kind: .error, at: Self.now()))
-      return
+    // The queue is serial and this viewer holds the review lock, so `submit` writes the pass number taken here.
+    let pass = store.nextPass()
+    let about = store.about(pass: pass)
+    perform(interaction.setReviewSending(.batch))
+    editor.sendReview(
+      prompt: {
+        try store.submit(
+          action: .finish, annotations: annotations, launchText: launchText, finalText: text, about: about)
+        return AgentPrompt.review(draft: store.draft.path, edits: store.passEditsFile(pass).path, pass: pass)
+      }, agent: ide?.reviewAgent,
+      completion: { [weak self] outcome in self?.passSent(outcome, pass: pass, store: store) })
+  }
+
+  /// A standard pass came back from the agent's pane: the messages and tab reports are the ones the synchronous send
+  /// gave.
+  func passSent(_ outcome: Result<ReviewSendResult, any Error>, pass: Int, store: ReviewStore) {
+    perform(interaction.setReviewSending(.idle))
+    guard case .success(let result) = outcome else {
+      return perform(interaction.show("Could not write the review files", kind: .error, at: Self.now()))
+    }
+    switch result {
+    case .sent, .pasted, .unreachable: trace("review pass \(pass) finish \(store.passEditsFile(pass).path)")
+    default: break
     }
     switch result {
     case .sent(let title):

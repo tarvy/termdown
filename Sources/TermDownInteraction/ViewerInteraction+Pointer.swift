@@ -85,6 +85,8 @@ extension ViewerInteraction {
     guard let key = bar.legendRects(status, in: statusBarRect).first(where: { $0.rect.contains(pane) })?.key,
       let hotkey = reviewHotkeys.first(where: { $0.key == key })
     else { return [] }
+    // A click marks like a digit, so it waits for a pass on its way the same way.
+    if review.sending == .batch { return show(Self.sendingMessage, kind: .info, at: now) }
     guard let range = reviewSelection else { return show("Select text to mark", kind: .info, at: now) }
     return annotate(hotkey, range: range, at: now)
   }
