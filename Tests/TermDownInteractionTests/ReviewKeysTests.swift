@@ -273,6 +273,16 @@ final class ReviewKeysTests: XCTestCase {
     XCTAssertTrue(edited.key(.char("s")).contains(.submitReview))
   }
 
+  func testSpeedySWithNoMarksSendsNothingEvenWithTypedEdits() {
+    var h = reviewing("Some text here.\n")
+    h.run(h.model.applyReviewStyle(.speedy, at: 0))
+    h.key(.char("i"))
+    h.key(.char("x"))
+    h.key(.escape)
+    XCTAssertFalse(h.key(.char("s")).contains(.submitReview))
+    XCTAssertEqual(h.model.status.message?.text, "No marks to send: select text, then 1-9")
+  }
+
   /// The pane pixel at the center of a legend key, found with a status bar built like the host's.
   private func legendCenter(_ key: String, in h: Harness) throws -> (x: Int, y: Int) {
     let geometry = h.model.geometry

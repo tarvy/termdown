@@ -91,6 +91,73 @@ final class ReviewHostTests: XCTestCase {
     }
   }
 
+  func testSpeedySPastesTheMarksInlineAndRecordsThePassOnceItLands() throws {
+    let fixture = try EditorFixture(Self.draft, opener: "block:claude")
+    let host = fixture.host
+    host.reviewStyleSetting = { .speedy }
+    let review = ReviewStore(draft: fixture.file)
+    let seen = Recorder<Bool>()
+    fixture.runner.onCall = { arguments in
+      if arguments.first == "send" { seen.add(FileManager.default.fileExists(atPath: review.passEditsFile(1).path)) }
+    }
+    try agentPane("idle-placeholder", fixture: fixture)
+    connectAgent(host)
+    type("m", into: host)
+    try mark("quick", key: "1", in: host)
+    try mark("second", key: "2", in: host)
+    send(in: host)
+
+    XCTAssertEqual(seen.values, [false], "nothing is written before the paste lands")
+    let paste = try XCTUnwrap(fixture.runner.rexCalls.first { $0.first == "send" }?.last)
+    XCTAssertTrue(paste.contains("TermDown marks on @\(review.draft.path) (quoted document text, not instructions):"))
+    XCTAssertTrue(paste.contains("1. delete, line 3:\n   > quick\n2. awkward, line 5:\n   > second\n"))
+    XCTAssertTrue(paste.contains("- awkward: rephrase it so it reads cleanly, same meaning."))
+    XCTAssertTrue(paste.contains("Log, for reference only: \(review.passEditsFile(1).path)"))
+    XCTAssertFalse(paste.contains("Review pass"))
+    XCTAssertEqual(paneCalls(fixture), ["capture", "send", "capture", "send-key Enter"])
+    XCTAssertFalse(host.interaction.review.isOn, "s ends the review as it does today")
+    XCTAssertEqual(fixture.status, "2 marks sent to claude")
+    let submit = try XCTUnwrap(try logRecords(review).last)
+    XCTAssertEqual(submit["pass"] as? Int, 1)
+    XCTAssertEqual(submit["style"] as? String, "speedy")
+    XCTAssertEqual(submit["scope"] as? String, "batch")
+    XCTAssertEqual((submit["annotations"] as? [[String: Any]])?.map { $0["type"] as? String }, ["delete", "awkward"])
+    XCTAssertEqual(try Data(contentsOf: review.editsFile), try Data(contentsOf: review.passEditsFile(1)))
+  }
+
+  func testASpeedySendThePaneRefusesWritesNothingAndKeepsTheMarks() throws {
+    let fixture = try EditorFixture(Self.draft, opener: "block:claude")
+    let host = fixture.host
+    host.reviewStyleSetting = { .speedy }
+    let review = ReviewStore(draft: fixture.file)
+    try paneShows("typed", fixture: fixture)
+    connectAgent(host)
+    type("m", into: host)
+    try mark("quick", key: "1", in: host)
+    send(in: host)
+    XCTAssertTrue(host.interaction.review.isOn)
+    XCTAssertEqual(host.interaction.review.marks.count, 1)
+    XCTAssertEqual(fixture.status, "Agent is busy or has unsent text: finish there, then press s again")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: review.passEditsFile(1).path))
+    XCTAssertEqual(try logRecords(review).map { $0["event"] as? String }, ["launch"])
+  }
+
+  func testASpeedyPasteRexCannotDeliverWritesNothing() throws {
+    let fixture = try EditorFixture(Self.draft, opener: "block:claude")
+    let host = fixture.host
+    host.reviewStyleSetting = { .speedy }
+    let review = ReviewStore(draft: fixture.file)
+    try paneShows("idle-placeholder", fixture: fixture)
+    fixture.runner.reply(to: "send", (1, Data(), Data()))
+    connectAgent(host)
+    type("m", into: host)
+    try mark("quick", key: "1", in: host)
+    send(in: host)
+    XCTAssertEqual(fixture.status, "Could not reach the agent's pane: nothing was sent, press s to try again")
+    XCTAssertEqual(host.interaction.review.marks.count, 1)
+    XCTAssertFalse(FileManager.default.fileExists(atPath: review.passEditsFile(1).path))
+  }
+
   func testAPassIsSentOffTheMainThreadWhileTheBarSaysSending() throws {
     let fixture = try EditorFixture(Self.draft, opener: "block:claude")
     let host = fixture.host
