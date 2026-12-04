@@ -34,7 +34,7 @@
 - No mark is sent twice or stranded: a queued mark goes once, a mark removed before its turn is skipped, a refused send keeps its mark and clears the queue. Pinned in Task 6.
 - Document text reaches the agent only as `   > ` lines without control characters; the note is one line. Pinned in Task 2.
 - The send closure that runs on the coordinator queue touches only `Sendable` values (`ReviewStore`, annotations, strings), never `ViewerHost` state. Check by reading Task 4's `submitReview`.
-- During a batch send the keys that change marks do nothing, so `reviewSubmitted` cannot drop a mark made while the pass was on its way. Pinned in Task 4.
+- During a batch send the keys that change marks do nothing, so `reviewSubmitted` cannot drop a mark made while the pass was on its way. Pinned in Task 4. The gate also sits at the top of `annotate`, where every mark is made (digits, digits typed while editing, legend clicks), and `beginEditing` waits too, so no typed edit starts while the agent is about to edit the draft (review of Task 4).
 - The speedy skill's description names no message prefix, so a mark message never loads a skill. Pinned in Task 8.
 
 ---
