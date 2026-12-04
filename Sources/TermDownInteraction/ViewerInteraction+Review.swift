@@ -350,6 +350,28 @@ extension ViewerInteraction {
     file == nil ? [] : [.showChanges]
   }
 
+  static let speedyOnlyMessage = "w sends one mark in speedy review; s sends the pass"
+
+  /// `w`: in speedy review, send one mark now: one in the selection (the latest pressed), else the last made.
+  mutating func sendOneMark(at now: UInt64) -> [InteractionEffect] {
+    let marks = review.marks.marks
+    let selected = reviewSelection.map { range in marks.filter { $0.range.overlaps(range) } } ?? []
+    return sendMark((selected.isEmpty ? marks : selected).max { $0.seq < $1.seq }, at: now)
+  }
+
+  /// Asks the host to send `mark`, after the checks `s` makes.
+  mutating func sendMark(_ mark: ReviewMark?, at now: UInt64) -> [InteractionEffect] {
+    guard review.isOn else { return show("Review is off: m starts it", kind: .info, at: now) }
+    guard review.style == .speedy else { return show(Self.speedyOnlyMessage, kind: .info, at: now) }
+    // The marks list takes keys before the batch-send gate does, so `w` there waits here too.
+    if review.sending == .batch { return show(Self.sendingMessage, kind: .info, at: now) }
+    if reviewAgent.connected == 0 { return show(Self.noAgentMessage, kind: .info, at: now) }
+    if reviewAgent.outsideRex { return show(Self.outsideRexMessage, kind: .info, at: now) }
+    if !reviewAgent.chosen { return show(Self.chooseAgentMessage, kind: .info, at: now) }
+    guard let mark else { return show(Self.noMarksToSendMessage, kind: .info, at: now) }
+    return [.sendMark(seq: mark.seq)]
+  }
+
   static let sendingMessage = "Sending…"
   static let stillSendingMessage = "Still sending: press s again in a moment"
   public static let noMarksToSendMessage = "No marks to send: select text, then 1-9"
@@ -372,6 +394,18 @@ extension ViewerInteraction {
   public mutating func reviewSubmitted(pass: Int) -> [InteractionEffect] {
     review.pass = pass
     return endReview()
+  }
+
+  /// After the host sent one mark in speedy review: that mark leaves, the pass number moves on, and review stays on with
+  /// the snapshot and the other marks as they were.
+  public mutating func reviewMarkSent(seq: Int, pass: Int) -> [InteractionEffect] {
+    if pass > 0 { review.pass = pass }
+    guard let mark = review.marks.marks.first(where: { $0.seq == seq }) else { return [] }
+    let listed = marksList != nil
+    let redraws = markRedraws([mark.range])
+    review.marks.remove(seq: seq)
+    refreshMarksList()
+    return redraws + (listed ? [.redrawAll] : []) + [.redrawStatusBar]
   }
 
   /// The passes already sent for this draft, read from its review log when review starts, so numbering carries on.
@@ -471,6 +505,8 @@ extension ViewerInteraction {
       return deleteListedMark(at: now)
     case .char("n"):
       return editListedNote(at: now)
+    case .char("w"):
+      return sendMark(listedMark, at: now)
     case .char(let digit) where ("1"..."9").contains(digit):
       return retypeListedMark(to: digit, at: now)
     default:

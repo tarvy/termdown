@@ -260,12 +260,41 @@ extension ViewerHost {
       completion: { [weak self] outcome in self?.speedySent(outcome, send: send, record: record) })
   }
 
+  static let markQueuedMessage = "Queued: it goes when the one before it is through"
+  static let markOnItsWayMessage = "That mark is already on its way"
+
+  /// `w`: send this mark now, or after the send in flight comes back. A mark is queued once.
+  func sendMark(_ seq: Int) {
+    if markInFlight == seq || queuedMarkSends.contains(seq) {
+      return perform(interaction.show(Self.markOnItsWayMessage, kind: .info, at: Self.now()))
+    }
+    queuedMarkSends.append(seq)
+    guard interaction.review.sending == .idle else {
+      return perform(interaction.show(Self.markQueuedMessage, kind: .info, at: Self.now()))
+    }
+    sendNextMark()
+  }
+
+  /// Starts the oldest queued mark that is still there; one removed while it waited is skipped.
+  func sendNextMark() {
+    guard interaction.review.sending == .idle else { return }
+    while !queuedMarkSends.isEmpty {
+      let seq = queuedMarkSends.removeFirst()
+      guard interaction.review.isOn, interaction.review.marks.marks.contains(where: { $0.seq == seq }) else { continue }
+      sendSpeedy(.single(seq))
+      if interaction.review.sending != .idle { return }
+    }
+  }
+
   /// A speedy send came back. Delivered (`.sent`, or pasted but not submitted): record it as a pass and drop its marks.
   /// Anything else: record nothing, keep the marks, and stop the queue, since the agent is not ready.
   func speedySent(_ outcome: Result<ReviewSendResult, any Error>, send: SpeedySend, record: SpeedyRecord) {
     markInFlight = nil
     perform(interaction.setReviewSending(.idle))
-    guard case .success(let result) = outcome else { return }
+    guard case .success(let result) = outcome else {
+      queuedMarkSends.removeAll()
+      return
+    }
     func refused(_ text: String) {
       queuedMarkSends.removeAll()
       perform(interaction.show(text, kind: .error, at: Self.now()))
@@ -285,8 +314,7 @@ extension ViewerHost {
       }
       switch send {
       case .batch: perform(interaction.reviewSubmitted(pass: pass))
-      // One mark leaving the list, with review left on, arrives with `w`.
-      case .single: break
+      case .single(let seq): perform(interaction.reviewMarkSent(seq: seq, pass: pass))
       }
       if case .sent(let title) = result {
         let agent = (title ?? interaction.reviewAgent.title).map { " to \($0)" } ?? ""
@@ -306,6 +334,7 @@ extension ViewerHost {
       if !logged {
         perform(interaction.show("Sent, but the review log could not be written", kind: .error, at: Self.now()))
       }
+      sendNextMark()
     case .pasted(dialog: true):
       refused("A dialog is open in the agent's pane: nothing was sent, press \(send.key) again when it closes")
     case .busy: refused("Agent is busy or has unsent text: finish there, then press \(send.key) again")
