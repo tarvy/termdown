@@ -257,7 +257,8 @@ public struct ViewerInteraction {
   /// The legend and mark count the status bar shows while reviewing.
   var reviewBarContent: ReviewBarContent? {
     guard review.isOn else { return nil }
-    return ReviewBarContent(legend: Self.reviewLegend(reviewHotkeys), marks: review.marks.count)
+    return ReviewBarContent(
+      legend: Self.reviewLegend(reviewHotkeys), marks: review.marks.count, sending: review.sending != .idle)
   }
 
   /// The status bar legend for a set of review hotkeys, shared by every document kind.

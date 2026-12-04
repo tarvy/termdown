@@ -131,6 +131,10 @@ public final class ViewerHost {
   var programStatus: String?
   /// A scan for an agent pane is running for `a`.
   var agentScanInFlight = false
+  /// Single marks waiting for the send in flight to come back, by press order, oldest first.
+  var queuedMarkSends: [Int] = []
+  /// The single mark on its way now, so a second `w` on it is not queued again.
+  var markInFlight: Int?
   /// The Rex pane showing the changes since the last pass, while one is open.
   /// The Rex pane `D` opened, and the store of the draft it shows changes for.
   var changesPane: (block: String, store: ReviewStore)?

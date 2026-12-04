@@ -31,6 +31,13 @@ final class AgentPaneStateTests: XCTestCase {
     XCTAssertEqual(AgentPaneState.classify(vt: try fixture("mid-turn-hooks")), .ready)
   }
 
+  func testAMessageQueuedMidTurnLeavesThePromptReadyForTheNext() throws {
+    let screen = try fixture("queued-message")
+    XCTAssertEqual(AgentPaneState.classify(vt: screen), .ready, "the queued text sits above the box")
+    XCTAssertFalse(AgentPaneState.promptHoldsText(vt: screen))
+    XCTAssertFalse(AgentPaneState.showsDialog(vt: screen))
+  }
+
   /// A named session puts its name in the top rule of the prompt box.
   func testANamedSessionsRuleStillBoundsThePromptBox() {
     let named = "\r\nsome output\r\n\r\n\u{1b}[0m\u{1b}[38;2;136;136;136m\(Self.rule) applied followup ─\u{1b}[0m\r\n"

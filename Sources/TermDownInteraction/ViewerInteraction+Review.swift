@@ -327,6 +327,7 @@ extension ViewerInteraction {
   /// `s`: send this pass, which ends review. Each pass stands alone; `m` starts the next one.
   mutating func submitReview(at now: UInt64) -> [InteractionEffect] {
     guard review.isOn else { return show("Review is off: m starts it", kind: .info, at: now) }
+    if review.sending != .idle { return show(Self.stillSendingMessage, kind: .info, at: now) }
     // A pass with no marks and no typed edits would send the agent nothing.
     if review.marks.isEmpty, (edit?.source ?? source) == review.snapshot {
       return show("Nothing to send: mark text or edit the draft first", kind: .info, at: now)
@@ -342,6 +343,23 @@ extension ViewerInteraction {
   /// `D`: the host shows what changed since the last pass sent for this file, with review on or off.
   mutating func showChanges(at now: UInt64) -> [InteractionEffect] {
     file == nil ? [] : [.showChanges]
+  }
+
+  static let sendingMessage = "Sending…"
+  static let stillSendingMessage = "Still sending: press s again in a moment"
+
+  /// The host's report that a send started or came back; the review legend says `sending…` meanwhile.
+  public mutating func setReviewSending(_ sending: ReviewSendState) -> [InteractionEffect] {
+    guard sending != review.sending else { return [] }
+    review.sending = sending
+    return [.redrawStatusBar]
+  }
+
+  /// Keys that change or send marks wait while a pass is on its way: the pass already holds the marks it sends, and
+  /// review ends when it lands.
+  static func changesMarks(_ key: Key) -> Bool {
+    guard case .char(let character) = key else { return false }
+    return "mMUxsw".contains(character) || ("1"..."9").contains(character)
   }
 
   /// After the host wrote a pass: the pass is complete on its own, so review ends with its marks cleared.

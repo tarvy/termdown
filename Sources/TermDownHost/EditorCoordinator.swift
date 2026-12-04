@@ -361,6 +361,18 @@ public final class EditorCoordinator {
     try work.sendReview(prompt: prompt, agent: agent)
   }
 
+  /// `sendReview` on the editor queue, so the preview keeps drawing while Rex is asked. `completion` runs on the main
+  /// queue with the result, or with the error `prompt` threw. The queue is serial, so sends never overlap.
+  public func sendReview(
+    prompt: @escaping @Sendable () throws -> String, agent: ConnectedAgent?,
+    completion: @escaping @MainActor @Sendable (Result<ReviewSendResult, any Error>) -> Void
+  ) {
+    queue.async { [work] in
+      let result = Result { try work.sendReview(prompt: prompt, agent: agent) }
+      DispatchQueue.main.async { MainActor.assumeIsolated { completion(result) } }
+    }
+  }
+
   /// Finds the live pane `agent` runs in, or shows it. It asks Rex, so call it off the main queue.
   public nonisolated func locatePane(_ agent: ConnectedAgent) -> AgentPaneLookup {
     work.locatePane(agent)

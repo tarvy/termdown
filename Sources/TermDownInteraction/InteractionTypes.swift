@@ -42,6 +42,11 @@ public enum InteractionEffect: Equatable {
   case showChanges
 }
 
+/// Whether a send is on its way to the agent's pane, and whether it carries every mark (`s`) or one (`w`).
+public enum ReviewSendState: Equatable, Sendable {
+  case idle, single, batch
+}
+
 /// A review pass over the shown file: whether review mode is on, its marks, and the source at review start or
 /// the last Go, which the manual-edits diff is taken against.
 public struct ReviewState: Equatable, Sendable {
@@ -51,6 +56,7 @@ public struct ReviewState: Equatable, Sendable {
   public var pass = 0
   /// Fixed when review turns on: the setting, or speedy when termdown review --speedy asked.
   public var style = ReviewStyle.standard
+  public var sending = ReviewSendState.idle
 
   public init() {}
 }

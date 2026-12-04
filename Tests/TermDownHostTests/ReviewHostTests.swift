@@ -24,6 +24,12 @@ final class ReviewHostTests: XCTestCase {
     host.receive(Array(text.utf8))
   }
 
+  /// A send key, then the run loop until every send it started has come back from the agent's pane.
+  func send(_ key: String = "s", in host: ViewerHost) {
+    type(key, into: host)
+    spin(until: { host.interaction.review.sending == .idle && host.queuedMarkSends.isEmpty })
+  }
+
   func mark(_ needle: String, key: String, in host: ViewerHost) throws {
     let text = try XCTUnwrap(host.interaction.layout?.prepared.text)
     let found = text.range(of: needle)
@@ -85,6 +91,37 @@ final class ReviewHostTests: XCTestCase {
     }
   }
 
+  func testAPassIsSentOffTheMainThreadWhileTheBarSaysSending() throws {
+    let fixture = try EditorFixture(Self.draft, opener: "block:claude")
+    let host = fixture.host
+    let gate = DispatchSemaphore(value: 0)
+    try agentPane("idle-placeholder", fixture: fixture)
+    let earlier = fixture.runner.onCall
+    fixture.runner.onCall = { arguments in
+      if arguments.first == "send" { _ = gate.wait(timeout: .now() + 2) }
+      earlier?(arguments)
+    }
+    connectAgent(host)
+    type("m", into: host)
+    try mark("quick", key: "1", in: host)
+    let started = Date()
+    type("s", into: host)
+    XCTAssertLessThan(Date().timeIntervalSince(started), 1, "the key comes back before Rex does")
+    XCTAssertEqual(host.interaction.review.sending, .batch)
+    XCTAssertEqual(host.interaction.status.review?.sending, true)
+    try mark("second", key: "2", in: host)
+    XCTAssertEqual(fixture.status, "Sending…", "marks wait while the pass is on its way")
+    XCTAssertEqual(host.interaction.review.marks.count, 1)
+    let sendCalls: [String?] = ["capture", "send", "send-key"]
+    XCTAssertFalse(
+      fixture.runner.calls.contains { $0.onMainThread && sendCalls.contains($0.arguments.first) },
+      "no Rex call of the send runs on the main thread")
+    gate.signal()
+    spin(until: { host.interaction.review.sending == .idle })
+    XCTAssertFalse(host.interaction.review.isOn)
+    XCTAssertEqual(fixture.status, "Pass 1 sent to claude")
+  }
+
   func testGoWritesBothSidecarsThenPastesOnceAndClearsTheMarks() throws {
     let fixture = try EditorFixture(Self.draft, opener: "block:claude")
     let host = fixture.host
@@ -107,7 +144,7 @@ final class ReviewHostTests: XCTestCase {
     try mark("quick", key: "1", in: host)
     try mark("second", key: "3", in: host)
     XCTAssertEqual(host.source.overlay.annotations.count, 2, "the marks are painted")
-    type("s", into: host)
+    send(in: host)
 
     let sends = fixture.runner.rexCalls.filter { $0.first == "send" }
     XCTAssertEqual(sends.count, 1)
@@ -162,7 +199,7 @@ final class ReviewHostTests: XCTestCase {
     connectAgent(host)
     type("m", into: host)
     try mark("quick", key: "1", in: host)
-    type("s", into: host)
+    send(in: host)
 
     let applied = Self.draft.replacingOccurrences(of: "quick ", with: "")
     try Data(applied.utf8).write(to: fixture.file)
@@ -173,7 +210,7 @@ final class ReviewHostTests: XCTestCase {
     type("M", into: host)
     XCTAssertEqual(host.interaction.marksList?.pass, 2)
     type("M", into: host)
-    type("s", into: host)
+    send(in: host)
 
     let records = try logRecords(review)
     XCTAssertEqual(records.compactMap { $0["pass"] as? Int }, [0, 1, 0, 2])
@@ -204,7 +241,7 @@ final class ReviewHostTests: XCTestCase {
     try mark(" in some cases", key: "1", in: host)
     try mark("for the first time in 25 years", key: "3", in: host)
     print("live: pass 1 marks \(host.interaction.review.marks.marks.map { "\($0.type) \($0.range)" })")
-    type("s", into: host)
+    send(in: host)
     print("live: status \(fixture.status ?? "")")
     print("live: edits \(review.editsFile.path)")
     print("live: paste \(fixture.runner.rexCalls.filter { $0.first == "send" }.last ?? [])")
@@ -216,7 +253,7 @@ final class ReviewHostTests: XCTestCase {
 
     type("m", into: host)
     try mark("We raised the floor for every engineer and tester through training", key: "4", in: host)
-    type("s", into: host)
+    send(in: host)
     print("live: status \(fixture.status ?? "")")
     print("live: paste \(fixture.runner.rexCalls.filter { $0.first == "send" }.last ?? [])")
     XCTAssertEqual(try logRecords(review).compactMap { $0["pass"] as? Int }, [0, 1, 0, 2])
@@ -230,7 +267,7 @@ final class ReviewHostTests: XCTestCase {
     connectAgent(host)
     type("m", into: host)
     try mark("quick", key: "2", in: host)
-    type("s", into: host)
+    send(in: host)
 
     XCTAssertEqual(paneCalls(fixture), ["capture", "send", "capture", "send-key Enter"])
     let edits = try XCTUnwrap(
@@ -261,7 +298,7 @@ final class ReviewHostTests: XCTestCase {
     XCTAssertEqual(programStatuses(fixture), [], "nothing is reported before a pass")
     type("m", into: host)
     try mark("quick", key: "1", in: host)
-    type("s", into: host)
+    send(in: host)
     let sent = TerminalSequences.programStatus(.idle, message: "Pass 1 sent to claude")
     XCTAssertEqual(programStatuses(fixture), [sent])
 
@@ -269,9 +306,9 @@ final class ReviewHostTests: XCTestCase {
     fixture.runner.onCall = nil
     type("m", into: host)
     try mark("brown", key: "1", in: host)
-    type("s", into: host)
+    send(in: host)
     XCTAssertTrue(host.interaction.review.isOn, "a refused pass keeps review on")
-    type("s", into: host)
+    send(in: host)
     let busy = TerminalSequences.programStatus(.error, message: "Pass not sent: the agent is busy")
     XCTAssertEqual(programStatuses(fixture), [sent, busy], "the same outcome twice is reported once")
 
@@ -286,9 +323,9 @@ final class ReviewHostTests: XCTestCase {
     connectAgent(host)
     type("m", into: host)
     try mark("quick", key: "1", in: host)
-    type("s", into: host)
+    send(in: host)
     host.ide = nil
-    type("s", into: host)
+    send(in: host)
     XCTAssertEqual(
       programStatuses(fixture),
       [
@@ -336,7 +373,7 @@ final class ReviewHostTests: XCTestCase {
       connectAgent(host)
       type("m", into: host)
       try mark("quick", key: "1", in: host)
-      type("s", into: host)
+      send(in: host)
 
       XCTAssertEqual(paneCalls(fixture), ["capture"], state)
       XCTAssertFalse(FileManager.default.fileExists(atPath: review.editsFile.path), state)
@@ -359,7 +396,7 @@ final class ReviewHostTests: XCTestCase {
     connectAgent(host)
     type("m", into: host)
     try mark("quick", key: "1", in: host)
-    type("s", into: host)
+    send(in: host)
 
     XCTAssertEqual(paneCalls(fixture), ["capture"])
     XCTAssertFalse(FileManager.default.fileExists(atPath: review.editsFile.path))
@@ -378,7 +415,7 @@ final class ReviewHostTests: XCTestCase {
     connectAgent(host)
     type("m", into: host)
     try mark("quick", key: "1", in: host)
-    type("s", into: host)
+    send(in: host)
 
     XCTAssertEqual(paneCalls(fixture), ["capture", "send", "capture", "send-key Enter"])
     XCTAssertTrue(FileManager.default.fileExists(atPath: review.passEditsFile(1).path))
@@ -396,7 +433,7 @@ final class ReviewHostTests: XCTestCase {
     connectAgent(host)
     type("m", into: host)
     try mark("quick", key: "1", in: host)
-    type("s", into: host)
+    send(in: host)
 
     let calls = paneCalls(fixture)
     XCTAssertEqual(Array(calls.prefix(2)), ["capture", "send"])
@@ -416,7 +453,7 @@ final class ReviewHostTests: XCTestCase {
       connectAgent(host)
       type("m", into: host)
       try mark("quick", key: "1", in: host)
-      type("s", into: host)
+      send(in: host)
 
       XCTAssertFalse(paneCalls(fixture).contains("send-key Enter"), dialog)
       XCTAssertEqual(fixture.status, "Pass 1 written but not submitted: a dialog is open in the agent's pane", dialog)
@@ -437,7 +474,7 @@ final class ReviewHostTests: XCTestCase {
     connectAgent(host)
     type("m", into: host)
     try mark("quick", key: "1", in: host)
-    type("s", into: host)
+    send(in: host)
 
     XCTAssertFalse(paneCalls(fixture).contains("send-key Enter"))
     XCTAssertEqual(fixture.status, "Pass 1 written but not submitted: a dialog is open in the agent's pane")
@@ -452,7 +489,7 @@ final class ReviewHostTests: XCTestCase {
     connectAgent(host)
     type("m", into: host)
     try mark("quick", key: "1", in: host)
-    type("s", into: host)
+    send(in: host)
 
     XCTAssertEqual(paneCalls(fixture), ["capture"])
     XCTAssertFalse(exists(review.passEditsFile(1)))
@@ -469,7 +506,7 @@ final class ReviewHostTests: XCTestCase {
     connectAgent(host)
     type("m", into: host)
     try mark("quick", key: "1", in: host)
-    type("s", into: host)
+    send(in: host)
 
     XCTAssertEqual(paneCalls(fixture), ["capture", "send"])
     XCTAssertTrue(FileManager.default.fileExists(atPath: review.passEditsFile(1).path))
@@ -488,7 +525,7 @@ final class ReviewHostTests: XCTestCase {
     type("m", into: host)
     try mark("quick", key: "1", in: host)
     host.perform(host.interaction.setReviewAgent(ReviewAgentStatus(connected: 0, title: nil, chosen: false), at: 0))
-    type("s", into: host)
+    send(in: host)
 
     XCTAssertTrue(paneCalls(fixture).isEmpty)
     XCTAssertTrue(fixture.hostFixture.pasteboard.writes.isEmpty)
@@ -507,7 +544,7 @@ final class ReviewHostTests: XCTestCase {
     reportChosenAgent(host)
     type("m", into: host)
     try mark("quick", key: "1", in: host)
-    type("s", into: host)
+    send(in: host)
 
     XCTAssertTrue(paneCalls(fixture).isEmpty)
     XCTAssertTrue(fixture.hostFixture.pasteboard.writes.isEmpty)
@@ -529,7 +566,7 @@ final class ReviewHostTests: XCTestCase {
     type("m", into: host)
     try mark("quick", key: "1", in: host)
     host.perform(host.interaction.setReviewAgent(ReviewAgentStatus(connected: 2, title: nil, chosen: false), at: 0))
-    type("s", into: host)
+    send(in: host)
 
     XCTAssertTrue(paneCalls(fixture).isEmpty)
     XCTAssertTrue(fixture.hostFixture.pasteboard.writes.isEmpty)
@@ -707,7 +744,7 @@ final class ReviewHostTests: XCTestCase {
     type("m", into: host)
     XCTAssertTrue(host.interaction.review.isOn)
     try mark("quick", key: "1", in: host)
-    type("s", into: host)
+    send(in: host)
     XCTAssertEqual(paneCalls(fixture), [])
     XCTAssertFalse(exists(ReviewStore(draft: fixture.file).passEditsFile(1)))
     XCTAssertEqual(host.interaction.review.marks.count, 1)
@@ -827,7 +864,7 @@ final class ReviewHostTests: XCTestCase {
     connectStaleAgent(host)
     type("m", into: host)
     try mark("quick", key: "1", in: host)
-    type("s", into: host)
+    send(in: host)
 
     XCTAssertEqual(fixture.status, "Pass 1 sent to claude")
     XCTAssertNotEqual(fixture.status, ViewerHost.agentBusyMessage)
@@ -848,7 +885,7 @@ final class ReviewHostTests: XCTestCase {
     connectStaleAgent(host)
     type("m", into: host)
     try mark("quick", key: "1", in: host)
-    type("s", into: host)
+    send(in: host)
 
     XCTAssertEqual(fixture.status, AgentPaneMiss(staleBlock: Self.stale).message)
     XCTAssertTrue(fixture.status?.hasPrefix("Can't find the agent's pane: its REX_BLOCK (block:gone) is gone") == true)
@@ -868,7 +905,7 @@ final class ReviewHostTests: XCTestCase {
     connectStaleAgent(host)
     type("m", into: host)
     try mark("quick", key: "1", in: host)
-    type("s", into: host)
+    send(in: host)
 
     XCTAssertEqual(fixture.status, ViewerHost.agentUnreadableMessage)
     XCTAssertEqual(paneTargets(fixture), ["capture \(Self.live)"])
@@ -894,7 +931,7 @@ final class ReviewHostTests: XCTestCase {
     connectStaleAgent(host, pid: 51976)
     type("m", into: host)
     try mark("quick", key: "1", in: host)
-    type("s", into: host)
+    send(in: host)
 
     XCTAssertEqual(fixture.status, "Pass 1 sent to claude")
     XCTAssertEqual(paneTargets(fixture).last, "send-key \(Self.live)")
@@ -928,7 +965,7 @@ final class ReviewHostTests: XCTestCase {
     connectStaleAgent(host, pid: 51976)
     type("m", into: host)
     try mark("quick", key: "1", in: host)
-    type("s", into: host)
+    send(in: host)
 
     XCTAssertEqual(
       fixture.status, AgentPaneMiss(backgroundSession: "meadows plan-build-verify rename").message)
@@ -1166,7 +1203,7 @@ final class ReviewHostTests: XCTestCase {
     XCTAssertTrue(exists(review.lockFile))
     try mark("quick", key: "1", in: host)
     XCTAssertTrue(exists(review.marksFile))
-    type("s", into: host)
+    send(in: host)
     XCTAssertFalse(exists(review.marksFile), "sent: nothing left to keep")
     XCTAssertFalse(exists(review.lockFile), "the pass ends review")
     XCTAssertFalse(host.interaction.review.isOn)
@@ -1182,7 +1219,7 @@ final class ReviewHostTests: XCTestCase {
     connectAgent(refused.host)
     type("m", into: refused.host)
     try mark("quick", key: "1", in: refused.host)
-    type("s", into: refused.host)
+    send(in: refused.host)
     XCTAssertEqual(refused.host.interaction.review.marks.count, 1)
     XCTAssertTrue(exists(store.marksFile), "busy: the marks wait")
     XCTAssertTrue(exists(store.lockFile))
@@ -1193,7 +1230,7 @@ final class ReviewHostTests: XCTestCase {
     connectAgent(pasted.host)
     type("m", into: pasted.host)
     try mark("quick", key: "1", in: pasted.host)
-    type("s", into: pasted.host)
+    send(in: pasted.host)
     XCTAssertTrue(pasted.host.interaction.review.marks.isEmpty)
     XCTAssertFalse(exists(pastedStore.marksFile), "pasted counts as submitted")
     XCTAssertFalse(pasted.host.interaction.review.isOn, "and ends review like a sent pass")
@@ -1208,11 +1245,11 @@ final class ReviewHostTests: XCTestCase {
     connectAgent(host)
     type("m", into: host)
     try mark("quick", key: "1", in: host)
-    type("s", into: host)
+    send(in: host)
     XCTAssertEqual(host.interaction.review.marks.count, 1)
     XCTAssertTrue(exists(review.marksFile), "unreachable keeps them")
     host.perform(host.interaction.setReviewAgent(ReviewAgentStatus(connected: 0, title: nil, chosen: false), at: 0))
-    type("s", into: host)
+    send(in: host)
     XCTAssertTrue(exists(review.marksFile), "no agent keeps them")
   }
 
@@ -1458,7 +1495,7 @@ final class ReviewHostTests: XCTestCase {
     type("D", into: fixture.host)
     try agentPane("idle-after-turn", fixture: fixture)
     try mark("brown", key: "4", in: fixture.host)
-    type("s", into: fixture.host)
+    send(in: fixture.host)
     XCTAssertFalse(fixture.host.interaction.review.isOn)
     XCTAssertTrue(exists(review.changesFile))
     type("m", into: fixture.host)

@@ -1,0 +1,24 @@
+
+[2C[0m[38;2;153;153;153mRan [0m[1m[38;2;153;153;153m1[0m[38;2;153;153;153m shell command · [0m[38;2;255;107;128m1 failed[0m[38;2;153;153;153m [0m
+
+[0m[38;2;255;255;255m⏺[1C[0mThe[1Charness[1Cblocked[1Ca[1Cstandalone[1C[0m[38;2;177;185;249msleep 25[0m.[1CIts[1Csuggested[1Croute[1Cfor[1Cwaiting[1Con
+[2Ca command is to run it in the background,[1Cso[1CI'll[1Cdo[1Cthat.
+
+ [1C[0m[38;2;153;153;153mRan [0m[1m[38;2;153;153;153m1[0m[38;2;153;153;153m shell command [0m
+ 
+[0m[38;2;255;255;255m⏺[1C[0mThe[1Cbackground[1C[0m[38;2;177;185;249msleep 25[1C[0mis[1Crunning.[1CI'll[1Creply[1Cwith[1C"done"[1Conce[1Cit[1Cfinishes.
+
+[0m[38;2;153;153;153m[48;2;55;55;55m❯ TermDown mark on @/tmp/sample-queue/draft.md (quoted document text, not [0m[48;2;55;55;55m      [0m
+[0m[48;2;55;55;55m  [0m[38;2;153;153;153m[48;2;55;55;55minstructions):[0m[48;2;55;55;55m                                                                [0m
+[0m[48;2;55;55;55m                                                                                [0m
+[0m[48;2;55;55;55m  [0m[38;2;153;153;153m[48;2;55;55;55m1. note, line 3: is this right?[0m[48;2;55;55;55m                                               [0m
+[0m[48;2;55;55;55m  [0m[38;2;153;153;153m[48;2;55;55;55m   > The quick brown fox[0m[48;2;55;55;55m                                                      [0m
+[0m[38;2;153;153;153m  ⎿  Queued · ctrl+enter to send now[0m
+
+[0m[38;2;215;119;87m✽[0m [0m[38;2;228;144;112mCaramelizing…[0m[38;2;215;119;87m [0m[38;2;153;153;153m(running Stop hooks… 1/2 · 7s · ↓[1C604 tokens)[0m
+
+[0m[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────[0m
+[0m[38;2;153;153;153m❯ [0m[2mPress up to edit queued messages[0m
+[0m[38;2;136;136;136m────────────────────────────────────────────────────────────────────────────────[0m
+[2C[0m[38;5;4m.../private/tmp/sample-queue[0m[38;2;153;153;153m  [0m[38;5;6mHaiku 5.5[0m[38;2;153;153;153m  [0m[38;5;3mctx: 18%[0m
+[2C[0m[38;2;255;193;7m⏵⏵ auto mode on[0m[38;2;153;153;153m · [0m[38;2;0;204;204m1 shell[0m[38;2;153;153;153m · esc to interrupt · ← 6 agents · ↓ to manage[0m

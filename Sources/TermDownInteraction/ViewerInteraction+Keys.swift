@@ -77,6 +77,7 @@ extension ViewerInteraction {
       if key == .command("f") { return [] }
       return handleFindField(key, at: now)
     }
+    if review.sending == .batch, Self.changesMarks(key) { return show(Self.sendingMessage, kind: .info, at: now) }
     let view = geometry.contentHeight
     switch key {
     case .char("j"), .down: return scroll(by: lineStep)
