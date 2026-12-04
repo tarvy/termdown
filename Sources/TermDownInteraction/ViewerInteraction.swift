@@ -258,7 +258,8 @@ public struct ViewerInteraction {
   var reviewBarContent: ReviewBarContent? {
     guard review.isOn else { return nil }
     return ReviewBarContent(
-      legend: Self.reviewLegend(reviewHotkeys), marks: review.marks.count, sending: review.sending != .idle)
+      legend: Self.reviewLegend(reviewHotkeys), marks: review.marks.count, sending: review.sending != .idle,
+      speedy: review.style == .speedy)
   }
 
   /// The status bar legend for a set of review hotkeys, shared by every document kind.
