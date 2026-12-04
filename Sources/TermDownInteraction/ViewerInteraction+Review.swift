@@ -107,19 +107,22 @@ extension ViewerInteraction {
   }
 
   /// `termdown review` for the file already shown: start review the way `m` does. With no agent connected the request
-  /// waits and starts when one is chosen; with several and no choice it asks which.
-  public mutating func requestReview(style: ReviewStyle? = nil, at now: UInt64) -> [InteractionEffect] {
+  /// waits and starts when one is chosen; with several and no choice it asks which. A request that cannot start drops
+  /// the style it asked for, so it never carries over to a later review.
+  public mutating func requestReview(at now: UInt64) -> [InteractionEffect] {
     if review.isOn {
       reviewPending = false
       reviewStyleRequest = nil
       return show("Review is already on", kind: .info, at: now)
     }
-    if let style { reviewStyleRequest = style }
     if reviewAgent.connected == 0 {
       reviewPending = true
       return show(Self.noAgentMessage, kind: .info, at: now)
     }
-    if reviewAgent.outsideRex { return show(Self.outsideRexMessage, kind: .info, at: now) }
+    if reviewAgent.outsideRex {
+      reviewStyleRequest = nil
+      return show(Self.outsideRexMessage, kind: .info, at: now)
+    }
     if !reviewAgent.chosen { return [.chooseReviewAgent] }
     return startReview(at: now)
   }
@@ -131,11 +134,12 @@ extension ViewerInteraction {
 
   /// `termdown review` for `url`: the file already shown is a plain request. Another file loads first (after the
   /// discard question when marks are unsent) and review is requested once it has loaded. `style` is speedy when
-  /// `termdown review --speedy` asked, and is kept until review turns on.
+  /// `termdown review --speedy` asked, and is kept until review turns on or the request is dropped. The newest request
+  /// wins, so a plain one replaces a waiting speedy one.
   public mutating func openForReview(_ url: URL, style: ReviewStyle? = nil, at now: UInt64) -> [InteractionEffect] {
-    if let style { reviewStyleRequest = style }
+    reviewStyleRequest = style
     if let file, url.standardizedFileURL.path == file.standardizedFileURL.path {
-      return requestReview(style: style, at: now)
+      return requestReview(at: now)
     }
     reviewAfterOpen = url
     return open(url)
@@ -182,9 +186,16 @@ extension ViewerInteraction {
       + show(unmatched > 0 ? "\(restored), \(lost)" : restored, kind: unmatched > 0 ? .error : .info, at: now)
   }
 
+  /// Drops a `termdown review --speedy` style whose review will not start: the host found the agent chosen in the
+  /// review picker is outside Rex.
+  public mutating func dropReviewStyleRequest() {
+    reviewStyleRequest = nil
+  }
+
   /// Turns review off without a "Review off" message and shows `message` instead: the host could not take the review
   /// lock after `startReview`, so no marks can exist yet.
   public mutating func cancelReview(message: String, at now: UInt64) -> [InteractionEffect] {
+    reviewStyleRequest = nil
     let redraws = endReview()
     return redraws + show(message, kind: .info, at: now)
   }
@@ -233,6 +244,7 @@ extension ViewerInteraction {
     case .char("n"), .escape:
       confirm = nil
       reviewAfterOpen = nil
+      reviewStyleRequest = nil
       if let held = deferredNavigation {
         revertHistory(for: held)
         deferredNavigation = nil

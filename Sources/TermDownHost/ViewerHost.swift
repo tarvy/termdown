@@ -621,6 +621,7 @@ public final class ViewerHost {
       if forReview {
         // An agent outside Rex has no pane to send a pass to, so its review never starts.
         guard ide.reviewTarget != nil else {
+          interaction.dropReviewStyleRequest()
           return showStatus(ViewerInteraction.outsideRexMessage, kind: .info)
         }
         if let document { return performDocument(document.startReview(at: Self.now())) }

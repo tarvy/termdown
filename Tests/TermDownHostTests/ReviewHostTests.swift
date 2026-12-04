@@ -738,6 +738,28 @@ final class ReviewHostTests: XCTestCase {
       host.interaction.reviewAgent, ReviewAgentStatus(connected: 2, title: nil, chosen: false, outsideRex: true))
   }
 
+  /// A `termdown review --speedy` that ends at an agent outside Rex in the review picker never starts, so its style
+  /// does not wait for the next review.
+  func testPickingAnAgentOutsideRexDropsTheSpeedyRequest() throws {
+    let fixture = try EditorFixture(Self.draft)
+    let host = fixture.host
+    let ide = IDEBridge(workspaceFolders: [], file: fixture.file, pairing: .ask)
+    host.ide = ide
+    titleReply("block:one", "one", fixture: fixture)
+    ide.standIns = [ConnectedAgent(id: 1, block: "block:one"), ConnectedAgent(id: 2, pid: 20)]
+    host.agentsChanged()
+    spin(until: { host.interaction.agentPicker != nil })
+    type("\u{1b}", into: host)
+    spin(0.05)
+
+    host.review(fixture.file, style: .speedy)
+    spin(until: { host.interaction.agentPicker != nil })
+    XCTAssertEqual(host.interaction.reviewStyleRequest, .speedy)
+    type("2", into: host)
+    XCTAssertFalse(host.interaction.review.isOn)
+    XCTAssertNil(host.interaction.reviewStyleRequest)
+  }
+
   /// The send path itself: with no target it never falls back to the opener, writes nothing and touches no pane.
   func testTheReviewSendNeverTargetsTheOpener() throws {
     let fixture = try EditorFixture(Self.draft, opener: "block:claude")

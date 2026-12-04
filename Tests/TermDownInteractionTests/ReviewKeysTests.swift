@@ -306,7 +306,7 @@ final class ReviewKeysTests: XCTestCase {
     XCTAssertFalse(h.model.review.isOn)
     XCTAssertEqual(h.model.review.style, .standard, "the style ends with the review")
 
-    h.run(h.model.requestReview(style: .speedy, at: 0))
+    h.run(h.model.openForReview(URL(fileURLWithPath: "/docs/guide.md"), style: .speedy, at: 0))
     XCTAssertTrue(h.model.review.isOn)
     h.run(h.model.applyReviewStyle(.standard, at: 0))
     XCTAssertEqual(h.model.review.style, .speedy, "termdown review --speedy wins over the setting for that review")

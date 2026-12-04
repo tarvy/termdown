@@ -159,7 +159,8 @@ public struct ViewerInteraction {
   public internal(set) var reviewAgent = ReviewAgentStatus(connected: 0, title: nil, chosen: false)
   /// `termdown review` asked for review while no agent was chosen: it starts when one is.
   public internal(set) var reviewPending = false
-  /// `termdown review --speedy` asked for this review's style; spent when review turns on.
+  /// `termdown review --speedy` asked for this review's style; spent when review turns on, and dropped with the request
+  /// when it cannot start (the discard question answered no, a failed load, a refused lock, another file shown).
   public internal(set) var reviewStyleRequest: ReviewStyle?
   /// The file `termdown review` is switching to; review is requested once it loads.
   var reviewAfterOpen: URL?
@@ -316,6 +317,8 @@ public struct ViewerInteraction {
     if url.standardizedFileURL != file?.standardizedFileURL {
       review = ReviewState()
       reviewPending = false
+      // A style request belongs to the file `termdown review` named, so only that file's load keeps it.
+      if reviewAfterOpen?.standardizedFileURL.path != url.standardizedFileURL.path { reviewStyleRequest = nil }
       confirm = nil
       deferredNavigation = nil
     }
@@ -425,7 +428,10 @@ public struct ViewerInteraction {
       revertHistory(for: navigation)
       pendingNavigation = nil
     }
-    if reviewAfterOpen?.standardizedFileURL == url.standardizedFileURL { reviewAfterOpen = nil }
+    if reviewAfterOpen?.standardizedFileURL == url.standardizedFileURL {
+      reviewAfterOpen = nil
+      reviewStyleRequest = nil
+    }
     return show(reason, kind: .error, at: now)
   }
 
