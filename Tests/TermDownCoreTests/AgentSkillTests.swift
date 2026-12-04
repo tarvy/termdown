@@ -73,7 +73,29 @@ final class AgentSkillTests: XCTestCase {
     XCTAssertTrue(agentReviewStub.contains("`NEXT:` says."))
     XCTAssertTrue(agentReviewStub.contains("`termdown agent-guide review`"))
     XCTAssertTrue(agentReviewStub.contains("do not open a browser review, run review.py"))
-    XCTAssertEqual(agentSkillStubs.map(\.name), ["termdown", "termdown-review"])
+    XCTAssertEqual(agentSkillStubs.map(\.name), ["termdown", "termdown-review", "termdown-speedy-review"])
+  }
+
+  func testTheSpeedySkillStartsASpeedyReviewAndIsNotNeededForMarks() throws {
+    XCTAssertEqual(agentStubVersion, "6")
+    XCTAssertEqual(agentSkillStubs.map(\.name), ["termdown", "termdown-review", "termdown-speedy-review"])
+    XCTAssertTrue(agentSpeedyReviewStub.hasPrefix("---\nname: termdown-speedy-review\ndescription: "))
+    XCTAssertEqual(stubVersion(of: agentSpeedyReviewStub), agentStubVersion)
+    XCTAssertTrue(agentSpeedyReviewStub.contains("Run `termdown review --check FILE`"))
+    XCTAssertTrue(agentSpeedyReviewStub.contains("`termdown review --speedy FILE`"))
+    XCTAssertTrue(agentSpeedyReviewStub.contains("need no skill and no guide"))
+    let description = try XCTUnwrap(
+      agentSpeedyReviewStub.split(separator: "\n").first { $0.hasPrefix("description:") })
+    XCTAssertFalse(description.contains("TermDown mark"), "a mark message must not load the skill")
+    XCTAssertFalse(description.contains("Review pass"))
+  }
+
+  func testTheReviewGuideDescribesSpeedyStyle() {
+    let guide = reviewGuide()
+    XCTAssertTrue(guide.contains("Speedy style."))
+    XCTAssertTrue(guide.contains("`TermDown mark on @<draft>` or `TermDown marks on @<draft>`"))
+    XCTAssertTrue(guide.contains("A question gets an answer in your reply and no edit."))
+    XCTAssertTrue(agentGuide.contains("`termdown review --speedy FILE`"))
   }
 
   func testReviewGuideStartsWithThePreflightAndNamesNothingOutsideTermdown() {
@@ -99,7 +121,7 @@ final class AgentSkillTests: XCTestCase {
     XCTAssertTrue(
       agentGuide.contains(
         "If a write is refused because the file changed, re-read it and never overwrite the user's saved changes."))
-    XCTAssertEqual(agentStubVersion, "5")
+    XCTAssertEqual(agentStubVersion, "6")
   }
 
   func testGuideTellsAgentsToAskForIDEWhenNotConnected() {
@@ -141,10 +163,14 @@ final class AgentSkillTests: XCTestCase {
     let reports = try AgentSkills(home: home).install()
     XCTAssertEqual(
       reports.map(\.skill),
-      ["termdown", "termdown-review", "termdown", "termdown-review", "termdown", "termdown-review"])
-    XCTAssertEqual(states(reports), [.installed, .installed, .skipped, .skipped, .installed, .installed])
+      Array(repeating: ["termdown", "termdown-review", "termdown-speedy-review"], count: 3).flatMap { $0 })
+    XCTAssertEqual(
+      states(reports),
+      [.installed, .installed, .installed, .skipped, .skipped, .skipped, .installed, .installed, .installed])
     XCTAssertEqual(try String(contentsOf: skillFile(".claude"), encoding: .utf8), agentStub)
     XCTAssertEqual(try String(contentsOf: skillFile(".claude", "termdown-review"), encoding: .utf8), agentReviewStub)
+    XCTAssertEqual(
+      try String(contentsOf: skillFile(".claude", "termdown-speedy-review"), encoding: .utf8), agentSpeedyReviewStub)
     XCTAssertFalse(FileManager.default.fileExists(atPath: home.appendingPathComponent(".agents").path))
   }
 
@@ -152,7 +178,9 @@ final class AgentSkillTests: XCTestCase {
     try makeParent(".agents")
     let skills = AgentSkills(home: home)
     _ = try skills.install()
-    XCTAssertEqual(states(try skills.install()), [.skipped, .skipped, .current, .current, .skipped, .skipped])
+    XCTAssertEqual(
+      states(try skills.install()),
+      [.skipped, .skipped, .skipped, .current, .current, .current, .skipped, .skipped, .skipped])
   }
 
   func testInstallRefusesForeignFile() throws {
@@ -181,13 +209,14 @@ final class AgentSkillTests: XCTestCase {
     try writeSkill(".agents", "mine")
     try writeSkill(".cursor", outdatedStub, skill: "termdown-review")
     let reports = skills.status()
-    XCTAssertEqual(states(reports), [.current, .current, .foreign, .current, .current, .outdated])
+    XCTAssertEqual(
+      states(reports), [.current, .current, .current, .foreign, .current, .current, .current, .outdated, .current])
     XCTAssertEqual(agentStatusExitCode(reports), 1)
   }
 
   func testStatusSkippedWhenNoAgentsInstalled() {
     let reports = AgentSkills(home: home).status()
-    XCTAssertEqual(reports.count, 6)
+    XCTAssertEqual(reports.count, 9)
     XCTAssertEqual(Set(states(reports)), [.skipped])
     XCTAssertEqual(agentStatusExitCode(reports), 0)
   }
@@ -198,7 +227,9 @@ final class AgentSkillTests: XCTestCase {
     let skills = AgentSkills(home: home)
     _ = try skills.install()
     try writeSkill(".agents", "mine")
-    XCTAssertEqual(states(try skills.remove()), [.missing, .missing, .foreign, .missing, .skipped, .skipped])
+    XCTAssertEqual(
+      states(try skills.remove()),
+      [.missing, .missing, .missing, .foreign, .missing, .missing, .skipped, .skipped, .skipped])
     XCTAssertFalse(
       FileManager.default.fileExists(atPath: skillFile(".claude").deletingLastPathComponent().path))
     XCTAssertFalse(
@@ -210,10 +241,11 @@ final class AgentSkillTests: XCTestCase {
   func testStatusLinesNameDirectoryAndAgents() throws {
     try makeParent(".cursor")
     let lines = agentStatusLines(AgentSkills(home: home).status())
-    XCTAssertEqual(lines.count, 6)
-    XCTAssertTrue(lines[5].hasPrefix("missing "))
-    XCTAssertTrue(lines[4].hasSuffix("/.cursor/skills/termdown (cursor-agent)"))
-    XCTAssertTrue(lines[5].hasSuffix("/.cursor/skills/termdown-review (cursor-agent)"))
+    XCTAssertEqual(lines.count, 9)
+    XCTAssertTrue(lines[8].hasPrefix("missing "))
+    XCTAssertTrue(lines[6].hasSuffix("/.cursor/skills/termdown (cursor-agent)"))
+    XCTAssertTrue(lines[7].hasSuffix("/.cursor/skills/termdown-review (cursor-agent)"))
+    XCTAssertTrue(lines[8].hasSuffix("/.cursor/skills/termdown-speedy-review (cursor-agent)"))
   }
 
   func report(_ parent: String, _ state: AgentSkillState, skill: String = "termdown") -> AgentSkillReport {
@@ -241,8 +273,8 @@ final class AgentSkillTests: XCTestCase {
     try makeParent(".claude")
     try makeParent(".cursor")
     let reports = try AgentSkills(home: home, targets: agentSkillTargets(named: ["cursor"])).install()
-    XCTAssertEqual(reports.map(\.target.parent), [".cursor", ".cursor"])
-    XCTAssertEqual(states(reports), [.installed, .installed])
+    XCTAssertEqual(reports.map(\.target.parent), [".cursor", ".cursor", ".cursor"])
+    XCTAssertEqual(states(reports), [.installed, .installed, .installed])
     XCTAssertFalse(FileManager.default.fileExists(atPath: skillFile(".claude").path))
   }
 
