@@ -1,0 +1,55 @@
+{
+  "clients": [
+    {
+      "client_id": "client:sample-app",
+      "info": {
+        "kind": "app",
+        "platform": "macos",
+        "name": "Rex",
+        "version": "1.0.0",
+        "label": "Sample Mac"
+      },
+      "principal": {
+        "kind": "tailscale",
+        "transport": "tailscale",
+        "display": "sample@github",
+        "remote_addr": "100.64.0.1:40004",
+        "user_id": "userid:1000000000000001",
+        "login_name": "sample@github",
+        "node": "sample-mac",
+        "path": [
+          "tailscale"
+        ]
+      },
+      "connected_at": "2026-01-01T00:00:00Z",
+      "connection_state": "connected",
+      "session_ids": [
+        "session:sample-1",
+        "session:sample-2"
+      ]
+    },
+    {
+      "client_id": "client:sample-cli",
+      "info": {
+        "kind": "cli",
+        "platform": "macos",
+        "name": "rex",
+        "version": "0.1.0-preview.27"
+      },
+      "principal": {
+        "kind": "tailscale",
+        "transport": "tailscale",
+        "display": "sample@github",
+        "remote_addr": "100.64.0.1:40005",
+        "user_id": "userid:1000000000000001",
+        "login_name": "sample@github",
+        "node": "sample-mac",
+        "path": [
+          "tailscale"
+        ]
+      },
+      "connected_at": "2026-01-01T00:00:00Z",
+      "connection_state": "connected"
+    }
+  ]
+}

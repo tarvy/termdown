@@ -1,0 +1,13 @@
+{
+  "blocks": [
+    {
+      "block_id": "block:sample-1",
+      "label": "shell",
+      "creator_name": "com.superlogical.terminal",
+      "flavor": "com.superlogical.terminal.shell",
+      "host_id": "00000000-0000-4000-8000-000000000002",
+      "placement": "placed",
+      "window_id": "window:sample-1"
+    }
+  ]
+}

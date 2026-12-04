@@ -23,6 +23,7 @@ extension ViewerHost {
         environment: services.environment, hotkeys: interaction.reviewHotkeys, returnTo: returnTo)
       session?.log = services.log
       session?.clock = { Self.now() }
+      session?.remote = interaction.remote
       return session
     case .markdown, .html, nil:
       return nil

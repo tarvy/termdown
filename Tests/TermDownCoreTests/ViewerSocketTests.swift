@@ -482,4 +482,49 @@ final class ViewerSocketTests: XCTestCase {
     XCTAssertFalse(ViewerSocketClient.sendLine("x", to: plain, unlinkOnRefused: false))
     XCTAssertTrue(FileManager.default.fileExists(atPath: plain.path))
   }
+
+  func testNoticeMessageParses() {
+    XCTAssertEqual(
+      parseViewerMessage("notice Review isn't available for files on build-host yet", fileExists: { _ in false }),
+      .notice("Review isn't available for files on build-host yet"))
+    XCTAssertNil(parseViewerMessage("notice ", fileExists: { _ in false }))
+    XCTAssertNil(parseViewerMessage("notice " + String(repeating: "a", count: 501), fileExists: { _ in false }))
+    XCTAssertEqual(
+      parseViewerMessage("notice " + String(repeating: "a", count: 500), fileExists: { _ in false }),
+      .notice(String(repeating: "a", count: 500)))
+    XCTAssertNil(parseViewerMessage("notice one\ntwo", fileExists: { _ in false }))
+    XCTAssertEqual(parseViewerMessage("notice-clear", fileExists: { _ in false }), .clearNotice)
+  }
+
+  func testStateCarriesRemoteOriginAndOldJSONDecodes() throws {
+    let status = ViewerStatus(
+      file: URL(fileURLWithPath: "/m/root/h/a.md"), opener: "block:sample-1", remoteHost: "build-host",
+      remotePath: "/h/a.md")
+    let encoded = try JSONEncoder().encode(status.state)
+    let back = try JSONDecoder().decode(ViewerState.self, from: encoded)
+    XCTAssertEqual(back.remoteHost, "build-host")
+    XCTAssertEqual(back.remotePath, "/h/a.md")
+    let old = try JSONDecoder().decode(ViewerState.self, from: Data(#"{"file":"/a.md","opened_at":1}"#.utf8))
+    XCTAssertNil(old.remoteHost)
+    XCTAssertNil(old.remotePath)
+    let local = try JSONEncoder().encode(ViewerStatus(file: nil, opener: nil).state)
+    XCTAssertFalse(String(decoding: local, as: UTF8.self).contains("remote_"))
+  }
+
+  func testNoticeReachesTheServerCallback() throws {
+    let dir = try socketDirectory()
+    defer { try? FileManager.default.removeItem(at: dir) }
+    let sock = dir.appendingPathComponent("n.sock")
+    let lock = NSLock()
+    nonisolated(unsafe) var received: [String?] = []
+    let server = try ViewerSocketServer(
+      socket: sock, onOpen: { _ in },
+      onNotice: { text in lock.withLock { received.append(text) } })
+    defer { server.close() }
+    XCTAssertTrue(ViewerSocketClient.sendNotice("hi", to: sock))
+    XCTAssertTrue(ViewerSocketClient.clearNotice(to: sock))
+    let deadline = Date().addingTimeInterval(5)
+    while lock.withLock({ received.count }) < 2, Date() < deadline { Thread.sleep(forTimeInterval: 0.05) }
+    XCTAssertEqual(lock.withLock { received }, ["hi", nil])
+  }
 }

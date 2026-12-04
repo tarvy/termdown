@@ -1,0 +1,8 @@
+{
+  "results": [
+    {
+      "query": "session:sample-missing",
+      "status": "not_found"
+    }
+  ]
+}

@@ -126,17 +126,37 @@ public enum PaneNudge {
     }
   }
 
+  /// The pane to nudge and the `rex` to ask. `rex` reaches the pane's server through the environment the viewer
+  /// was started with (`REX_SERVER` for a relay pane on another host), so no editor is needed.
+  public struct Target: Equatable, Sendable {
+    public var rexPath: String
+    public var session: String
+    public var block: String
+
+    public init?(rexPath: String?, session: String?, block: String?) {
+      guard let rexPath, !rexPath.isEmpty, let session, !session.isEmpty, let block, !block.isEmpty else {
+        return nil
+      }
+      self.rexPath = rexPath
+      self.session = session
+      self.block = block
+    }
+
+    /// The viewer's own pane, from `REX_SESSION` and `REX_BLOCK`.
+    public init?(environment: [String: String], rexPath: String?) {
+      self.init(rexPath: rexPath, session: environment["REX_SESSION"], block: environment["REX_BLOCK"])
+    }
+  }
+
   /// Asks Rex, off the main thread, to size the viewer's pane as its window would.
-  public static func nudgeInBackground(context: EditorContext?, log: @escaping @Sendable (String) -> Void) {
-    guard let context, let rexPath = context.rexPath, let session = context.session, let block = context.block else {
-      log(
-        "pane size: Rex left this pane at 80x24 but it cannot be asked: no "
-          + (context == nil ? "editor context" : context?.rexPath == nil ? "rex" : "Rex session or block"))
+  public static func nudgeInBackground(target: Target?, log: @escaping @Sendable (String) -> Void) {
+    guard let target else {
+      log("pane size: Rex left this pane at 80x24 but it cannot be asked: no rex, Rex session or block")
       return
     }
     DispatchQueue.global(qos: .utility).async {
       run(
-        rexPath: rexPath, session: session, block: block,
+        rexPath: target.rexPath, session: target.session, block: target.block,
         runner: ProcessRunner(timeout: EditorCoordinator.rexTimeout), log: log)
     }
   }

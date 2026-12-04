@@ -77,6 +77,9 @@ extension ViewerInteraction {
       if key == .command("f") { return [] }
       return handleFindField(key, at: now)
     }
+    if let remote, let message = Self.remoteGateMessage(for: key, host: remote.host) {
+      return show(message, kind: .info, at: now)
+    }
     let view = geometry.contentHeight
     switch key {
     case .char("j"), .down: return scroll(by: lineStep)
@@ -142,6 +145,18 @@ extension ViewerInteraction {
     case .char("s"): return submitReview(at: now)
     case .char("D"): return showChanges(at: now)
     default: return []
+    }
+  }
+
+  /// What a key that edits, reviews or pairs an agent says in a remote preview, or nil for every other key.
+  public static func remoteGateMessage(for key: Key, host: String) -> String? {
+    switch key {
+    case .char("e"), .char("E"), .char(","), .char("i"): remoteEditMessage(host)
+    case .char("m"), .char("M"), .char("s"): remoteReviewMessage(host)
+    case .char(let digit) where ("1"..."9").contains(digit): remoteReviewMessage(host)
+    case .char("a"), .command("l"), .char("A"): remoteAgentMessage(host)
+    case .char("D"): remoteChangesMessage(host)
+    default: nil
     }
   }
 

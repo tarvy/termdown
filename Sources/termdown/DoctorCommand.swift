@@ -63,10 +63,37 @@ enum DoctorCommand {
       }
     }
 
+    let dead = RemotePreviewRecord.loadAll(in: paths.remoteRecordsDirectory).filter { !$0.isAlive }
+    let remote = RemoteDoctor.report(
+      records: dead, cache: RexServerCache.load(paths.serverCache),
+      forward: { forwardListing($0, rex: rex) }, isRunning: RemotePreviewRecord.isRunning)
+    for record in remote.finished {
+      record.discard(in: paths.remoteRecordsDirectory, mirrorRoot: paths.mirrorRoot)
+    }
+    for line in remote.lines {
+      switch line.level {
+      case .ok: report(true, line.text)
+      case .fail: report(false, line.text)
+      case .info: print("info \(line.text)")
+      }
+    }
+
     for line in agentStatusLines(AgentSkills(home: paths.home).status()) {
       print("info \(line)")
     }
 
     exit(allPassed ? 0 : 1)
+  }
+
+  /// Asks the record's host what it lists for the record's forward. Read-only: `forward ls` changes nothing.
+  private static func forwardListing(_ record: RemotePreviewRecord, rex: String?) -> RexForward.Listing {
+    guard let forward = record.forward, let session = forward.session else { return .gone }
+    guard let rex,
+      let result = try? ProcessRunner().run(
+        rex, ["-S", record.server, "--timeout", "3s", "forward", "ls", "-s", session, "--json"], timeout: 6)
+    else { return .noAnswer }
+    return RexForward.listing(
+      status: result.status, stdout: result.stdout, stderr: result.stderr, remotePort: forward.port,
+      localPort: forward.localPort)
   }
 }

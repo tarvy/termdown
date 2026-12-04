@@ -294,8 +294,11 @@ extension ViewerInteraction {
       {
         return [.jumpEditor(line: line)]
       }
-      // A click on text starts editing there, like clicking into a native text view.
-      if let offset = current.textOffset, file != nil { return beginEditing(at: now, rendered: offset) }
+      // A click on text starts editing there, like clicking into a native text view. In a remote preview it does
+      // nothing: a plain click is not a request to edit, so it gets no notice either.
+      if let offset = current.textOffset, file != nil, remote == nil {
+        return beginEditing(at: now, rendered: offset)
+      }
     }
     if current.selecting, let selection = overlay.selection, !selection.isEmpty,
       selection != current.selectionBefore
@@ -467,6 +470,10 @@ extension ViewerInteraction {
 
   /// Copies the open file's path, relative to the first workspace folder that contains it, else absolute.
   public mutating func copyFilePath(at now: UInt64) -> [InteractionEffect] {
+    if let remote {
+      let path = remote.path
+      return [.writeClipboard(path, markdown: false)] + show("Copied \(remote.host):\(path)", kind: .success, at: now)
+    }
     guard let file else { return show("No file open", kind: .info, at: now) }
     let path = Self.relativePath(of: file, in: workspaceFolders)
     return [.writeClipboard(path, markdown: false)] + show("Copied \(path)", kind: .success, at: now)
@@ -556,6 +563,9 @@ extension ViewerInteraction {
     case .scrollToAnchor(let name):
       return jump(toAnchor: name, at: now)
     case .openMarkdown(let url, let fragment):
+      if let remote, url.standardizedFileURL.path != file.standardizedFileURL.path {
+        return show(Self.remoteLinkMessage(remote.host), kind: .info, at: now)
+      }
       if url.standardizedFileURL.path == file.standardizedFileURL.path {
         return fragment.map { jump(toAnchor: $0, at: now) } ?? []
       }

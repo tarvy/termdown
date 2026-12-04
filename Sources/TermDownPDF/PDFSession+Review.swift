@@ -115,6 +115,7 @@ extension PDFSession {
   }
 
   public func requestReview(at now: UInt64) -> [InteractionEffect] {
+    if let remote { return show(ViewerInteraction.remoteReviewMessage(remote.host), kind: .info, at: now) }
     if reviewIsOn {
       reviewPending = false
       return show("Review is already on", kind: .info, at: now)
@@ -132,6 +133,7 @@ extension PDFSession {
 
   public func startReview(at now: UInt64) -> [InteractionEffect] {
     reviewPending = false
+    if let remote { return show(ViewerInteraction.remoteReviewMessage(remote.host), kind: .info, at: now) }
     reviewIsOn = true
     return [.reviewLaunched, .redrawStatusBar]
       + show("Review on: select text, then 1-9 to mark, s to send", kind: .info, at: now)

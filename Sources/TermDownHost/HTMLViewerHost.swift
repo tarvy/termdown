@@ -98,7 +98,12 @@ public final class HTMLViewerHost {
     page.onNavigation = { [unowned self] decision, url in navigation(decision, url) }
     page.canLeave = { [unowned self] in !reviewIsOn }
     source.status = status
-    nudgePane = { [unowned self] in PaneNudge.nudgeInBackground(context: editor?.context, log: services.log) }
+    nudgePane = { [unowned self] in
+      PaneNudge.nudgeInBackground(
+        target: editor.flatMap {
+          PaneNudge.Target(rexPath: $0.context.rexPath, session: $0.context.session, block: $0.context.block)
+        }, log: services.log)
+    }
   }
 
   static func geometry(_ viewport: DisplayViewport, scale: CGFloat) -> PageGeometry {

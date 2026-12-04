@@ -204,6 +204,31 @@ Review turns a preview into a markup surface for a draft you are working on with
 
 **Own pane only.** An agent works only in the tab of its own pane (`$REX_BLOCK`, shown by `rex whoami --json`) and runs termdown from its own shell, so the preview opens beside it. `termdown review --check FILE` judges that tab alone and changes nothing. It prints `REVIEW:` (`READY`; `OPEN`, under review in a preview in this tab; `LOCKED`, under review in a preview in another tab or session; `NO_REX`; `NO_FILE`), `PREVIEW:` (`here` when a preview in this tab shows the file, `none`, or `unknown`), `CONNECTED:` (whether this pane's agent is connected to that preview through `/ide`) and the `NEXT:` step. Agents say a draft is open only after it prints `PREVIEW: here`. When `CONNECTED:` is not `yes`, the agent types `/ide` into its own prompt without sending it, so you press Enter and pick the termdown preview.
 
+## Remote hosts
+
+TermDown previews Markdown files that live on another machine, when the pane naming them belongs to a Rex server on a host in `rex hosts`. TermDown runs on this Mac and reads the file over Rex, then draws the page in a pane opened beside yours on that host.
+
+**Starting.** Press Cmd-Shift-R in a pane on the host, as you would in a local pane. TermDown finds the server that holds the pane by itself, lists the files that pane is about, and opens the one you pick. From a shell on this Mac, name the host and the pane to open beside: `termdown open --server build-host --block BLOCK FILE`, or `--session SESSION` for that session's focused pane. `termdown open build-host:/path/plan.md --block BLOCK` is the same thing, written as `rex cp` writes it; TermDown reads it that way only when `build-host` is a label in `rex hosts` and no file of that name exists on this Mac. FILE is a path on the host: absolute, `~/…`, or relative to the pane's working directory. Opening a file that already has a preview in that window shows that preview again, unless you pass `--new`. With `previews` set to `single`, a remote preview does not switch to another file: TermDown opens a new preview and says so.
+
+**What the host needs.** Python 3.8 or later on the login shell's `PATH`, and a Rex server with API revision 23 or later that allows copying files (not started with `--no-fs`). An older server is refused with a message that names its revision. The first time, TermDown copies a small helper to `~/.cache/termdown/` on the host and leaves it there for later previews. `termdown doctor` names the file; remove it by hand if you stop previewing files on that host. If python3 is missing or too old, Cmd-Shift-R says so and opens nothing.
+
+**What works.** Reading, scrolling, find, selection and copy, links to URLs (they open on this Mac), zoom, and images the document references (`png`, `jpg`, `jpeg`, `gif`, `webp` and `svg`, up to 20 MiB each and 100 per document). When the file changes on the host, the preview updates. If the file is deleted, the preview keeps the last copy and says so. Pages cross the network as images, so a large page redraws more slowly than it does locally.
+
+**Not available yet.** For a file on a remote host:
+- Editing (`e`, `E`, `,`, `i`) says `Editing files on build-host isn't available yet`. Clicking text does nothing.
+- Review (`m`, `M`, `s`, `1`–`9`) says `Review isn't available for files on build-host yet`. Cmd-Shift-R in a remote pane and `termdown review --server …` open a plain preview, or show the one already open, and the bar says the same.
+- `D` says `Changes since the last pass need review, which isn't available for files on build-host yet`.
+- Pairing an agent (`a`, `A`, Cmd-L) says `Agents can't pair with a preview of a file on build-host yet`.
+- A link to another Markdown file on the host says to open it with Cmd-Shift-R in a pane that names it.
+- HTML pages on the host cannot be previewed.
+- Cmd-clicking a path printed in a remote pane does not reach TermDown with its host, so it cannot open the file. Use Cmd-Shift-R in that pane instead.
+- Restart TermDown, from the command palette, restarts only this Mac's previews.
+- Cmd-F reaches a remote preview only when the host runs Linux. On other hosts it opens Rex's Find; press `/` in the preview instead.
+
+While a remote preview is open, the host has a Rex session named `termdown` that holds its tunnel, and it may show in that host's sidebar. TermDown closes it when the last preview on that host ends.
+
+**Cleaning up.** Pressing `q` in the preview, or closing its pane, ends everything TermDown started for it. If a preview ends without cleaning up (its process was killed, say), `termdown doctor` reports it, and prints the command that closes its tunnel when one is left. Once nothing of the preview is left, doctor removes the record.
+
 ## PDFs
 
 `termdown file.pdf`, `termdown view file.pdf` and `termdown open file.pdf` show a PDF, as does a link to one in a Markdown preview. Pages are drawn by Apple's PDFKit, stacked with a small gap and fitted to the pane's width, and they reload when the file changes.
@@ -239,7 +264,7 @@ macOS may ask you to confirm the change of default app for Markdown files.
 ```
 termdown doctor
 ```
-`termdown doctor` diagnoses the installation: handler app, highlighting and diagram resource bundles, and default handler registration. It also reports the editor TermDown would use, where it came from, its kind and whether it syncs live or refreshes on save, plus the current `edit-mode`. For Neovim it checks the version and reports whether live sync is supported (0.9 or later). If the `editor` setting names a command that cannot be found, doctor reports a failure.
+`termdown doctor` diagnoses the installation: handler app, highlighting and diagram resource bundles, and default handler registration. It also reports the editor TermDown would use, where it came from, its kind and whether it syncs live or refreshes on save, plus the current `edit-mode`. For Neovim it checks the version and reports whether live sync is supported (0.9 or later). If the `editor` setting names a command that cannot be found, doctor reports a failure. For remote hosts it reports each host's helper (current, outdated or not installed) and any preview that ended without cleaning up, with the command that closes a tunnel left open.
 
 The handler log is at `~/Library/Application Support/termdown/handler.log`.
 

@@ -92,6 +92,9 @@ extension PDFSession {
       if key == .command("f") { return [] }
       return handleFindField(key, at: now)
     }
+    if let remote, let message = ViewerInteraction.remoteGateMessage(for: key, host: remote.host) {
+      return show(message, kind: .info, at: now)
+    }
     let view = geometry.contentHeight
     switch key {
     case .char("j"), .down: return scroll(by: lineStep)
@@ -146,7 +149,11 @@ extension PDFSession {
   }
 
   func copyFilePath(at now: UInt64) -> [InteractionEffect] {
-    [.writeClipboard(file.path, markdown: false)] + show("Copied \(file.path)", kind: .success, at: now)
+    if let remote {
+      return [.writeClipboard(remote.path, markdown: false)]
+        + show("Copied \(remote.host):\(remote.path)", kind: .success, at: now)
+    }
+    return [.writeClipboard(file.path, markdown: false)] + show("Copied \(file.path)", kind: .success, at: now)
   }
 
   // MARK: Mouse

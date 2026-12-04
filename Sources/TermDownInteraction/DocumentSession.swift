@@ -56,6 +56,8 @@ public protocol DocumentSession: AnyObject {
   func reload(at now: UInt64) -> [InteractionEffect]
   func setPalette(_ palette: RenderPalette) -> [InteractionEffect]
   func show(_ text: String, kind: StatusMessage.Kind, at now: UInt64) -> [InteractionEffect]
+  /// Takes the message back when it still reads `text`; a later message stays.
+  func clearMessage(_ text: String) -> [InteractionEffect]
   /// Lets go of what it holds (cached pages, background work) when the viewer leaves it.
   func close()
 
