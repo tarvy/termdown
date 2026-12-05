@@ -551,5 +551,18 @@ final class StatusHintsTests: XCTestCase {
     XCTAssertTrue(
       HelpOverlay.entries(editMode: .split).first { $0.keys == "9" }?.action.contains("Ctrl-Enter records and sends")
         == true)
+    XCTAssertEqual(
+      HelpOverlay.entries(editMode: .split).first { $0.keys == "s" }?.action,
+      "Send the marks and your edits to the agent as one pass (speedy: the marks only); review ends, m starts the next")
+  }
+
+  func testTheMarksListFooterNamesWInSpeedyReview() {
+    XCTAssertEqual(MarksList.footer, "↑↓ move · Enter jump · x delete · 1-9 retype · n note · Esc close")
+    XCTAssertEqual(MarksList.speedyFooter, "↑↓ move · Enter jump · x delete · 1-9 retype · n note · w send · Esc close")
+    let row = MarksListRow(seq: 1, key: "1", label: "Delete", color: "#ef4444", quote: "x", line: 1)
+    let speedy = MarksList(content: MarksListContent(rows: [row], pass: 1, sends: true), backingScale: 2)
+    XCTAssertEqual(speedy.footerLines(width: 4000), [MarksList.speedyFooter])
+    let standard = MarksList(content: MarksListContent(rows: [row], pass: 1), backingScale: 2)
+    XCTAssertEqual(standard.footerLines(width: 4000), [MarksList.footer])
   }
 }

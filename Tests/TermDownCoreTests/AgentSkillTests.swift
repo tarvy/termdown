@@ -69,6 +69,11 @@ final class AgentSkillTests: XCTestCase {
     XCTAssertTrue(agentReviewStub.hasPrefix("---\nname: termdown-review\ndescription: "))
     XCTAssertEqual(stubVersion(of: agentReviewStub), agentStubVersion)
     XCTAssertTrue(agentReviewStub.contains("review, mark up or send passes"))
+    XCTAssertTrue(
+      agentReviewStub.contains(
+        "For a speedy or quick review, or to send marks one at a time, use termdown-speedy-review instead."),
+      "a speedy request goes to the speedy skill")
+    XCTAssertTrue(agentReviewStub.contains("If the user asked for a speedy or quick review"))
     XCTAssertTrue(agentReviewStub.contains("Run `termdown review --check FILE`"))
     XCTAssertTrue(agentReviewStub.contains("`NEXT:` says."))
     XCTAssertTrue(agentReviewStub.contains("`termdown agent-guide review`"))
@@ -96,6 +101,11 @@ final class AgentSkillTests: XCTestCase {
     XCTAssertTrue(guide.contains("`TermDown mark on @<draft>` or `TermDown marks on @<draft>`"))
     XCTAssertTrue(guide.contains("A question gets an answer in your reply and no edit."))
     XCTAssertTrue(agentGuide.contains("`termdown review --speedy FILE`"))
+    let message = AgentPrompt.speedy(
+      draft: "/a/d.md", edits: "/s/e.json", annotations: [], hotkeys: ReviewHotkeys.load())
+    XCTAssertTrue(message.contains(" Log, for reference only: /s/e.json"))
+    XCTAssertTrue(guide.contains("The `Log, for reference only:` path"), "the guide quotes what the message says")
+    XCTAssertFalse(guide.contains("`Log:`"))
   }
 
   func testReviewGuideStartsWithThePreflightAndNamesNothingOutsideTermdown() {
