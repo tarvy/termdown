@@ -51,6 +51,19 @@ final class MarksListTests: XCTestCase {
     XCTAssertNil(h.model.marksList)
   }
 
+  func testTheListSaysItSendsOnlyInSpeedyReview() {
+    var h = reviewing("Alpha one.\n")
+    mark("Alpha", with: "1", in: &h)
+    h.key(.char("M"))
+    XCTAssertEqual(h.model.marksList?.sends, false)
+    h.key(.char("M"))
+    h.run(h.model.applyReviewStyle(.speedy, at: 0))
+    h.key(.char("M"))
+    XCTAssertEqual(h.model.marksList?.sends, true)
+    h.key(.char("2"))
+    XCTAssertEqual(h.model.marksList?.sends, true, "a rebuilt list still says so")
+  }
+
   func testMOutsideReviewOrWithoutMarksExplainsItself() {
     var h = Harness("Some text.\n")
     h.key(.char("M"))

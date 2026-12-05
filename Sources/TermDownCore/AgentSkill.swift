@@ -28,7 +28,7 @@ public let agentStub = """
 public let agentReviewStub = """
   ---
   name: termdown-review
-  description: Use when the user asks to review, mark up or send passes on a Markdown draft in TermDown, says "review in termdown", or sends a message starting `Review pass`. Opens the draft for interactive review in a Rex preview pane and applies each pass the user sends. TermDown is the reviewer here, not a browser page.
+  description: Use when the user asks to review, mark up or send passes on a Markdown draft in TermDown, says "review in termdown", or sends a message starting `Review pass`. Opens the draft for interactive review in a Rex preview pane and applies each pass the user sends. For a speedy or quick review, or to send marks one at a time, use termdown-speedy-review instead. TermDown is the reviewer here, not a browser page.
   metadata:
     \(agentStubMarkerKey): "\(agentStubVersion)"
   ---
@@ -40,6 +40,9 @@ public let agentReviewStub = """
   termdown from your own shell, so the preview opens in your tab beside your pane. Never pick, attach to or reason
   from a TermDown pane in another tab or session, and never say a file is open in TermDown from memory or because
   some termdown pane exists: `termdown review --check FILE` must print `PREVIEW: here` first.
+
+  If the user asked for a speedy or quick review, or to send marks one at a time, follow the termdown-speedy-review
+  skill instead: it starts the review with `termdown review --speedy FILE`.
 
   To start a review:
   1. Run `termdown review --check FILE`. It prints `REVIEW:`, `PREVIEW:`, `CONNECTED:`, `PANE:` and `NEXT:` lines. Do

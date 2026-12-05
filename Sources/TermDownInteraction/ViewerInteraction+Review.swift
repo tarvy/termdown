@@ -490,7 +490,8 @@ extension ViewerInteraction {
     }
     let seq = current.rows.indices.contains(current.selected) ? current.rows[current.selected].seq : nil
     let kept = seq.flatMap { seq in rows.firstIndex { $0.seq == seq } }
-    marksList = MarksListContent(rows: rows, selected: kept ?? current.selected, pass: review.pass + 1)
+    marksList = MarksListContent(
+      rows: rows, selected: kept ?? current.selected, pass: review.pass + 1, sends: review.style == .speedy)
   }
 
   /// `M`: the marks in a pop-up, in document order.
@@ -498,7 +499,7 @@ extension ViewerInteraction {
     guard review.isOn else { return show("Review is off: m starts it", kind: .info, at: now) }
     let rows = markRows()
     guard !rows.isEmpty else { return show(Self.noMarksMessage, kind: .info, at: now) }
-    marksList = MarksListContent(rows: rows, selected: 0, pass: review.pass + 1)
+    marksList = MarksListContent(rows: rows, selected: 0, pass: review.pass + 1, sends: review.style == .speedy)
     helpVisible = false
     overlay.hoverLink = nil
     return setPointerShape(.default) + [.redrawAll]

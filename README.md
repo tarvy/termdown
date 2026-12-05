@@ -192,11 +192,12 @@ Review turns a preview into a markup surface for a draft you are working on with
 | x | Delete the mark |
 | 1-9 | Change the mark's type |
 | n | Edit the mark's note |
+| w | In speedy review, send the mark now |
 | Esc, M | Close the list |
 
 **Sending.** `s` sends the marks, and anything you typed, as one pass and ends review. Each pass stands alone: the agent applies it and carries on with the conversation, so you can keep talking to it, or press `m` to mark the revision as the next pass. Pass numbers carry on for the same draft. TermDown pastes the pass into the agent's prompt and presses Enter, but only when that pane is at an idle, empty prompt. An agent that is still working with an empty prompt gets the pass queued, as Claude Code queues any message. A pass is refused only when the agent's pane shows a dialog or holds text you have started typing there (a link on screen, such as the `[Image #1]` Claude Code shows for a pasted screenshot, does not count): then nothing is written and the bar says `Agent is busy or has unsent text: finish there, then press s again`. Review stays on with your marks, and you press `s` again when the agent is ready. If the paste does not show in the prompt, or a dialog opens just as it arrives, Enter is not pressed and the bar says the pass was written but not submitted. Review never falls back to the clipboard.
 
-**Speedy review.** `termdown config set review-style speedy`, or `termdown review --speedy FILE` for one review, sends the marks themselves instead of a pass file. The agent gets one short message with each mark's type, line, note and quoted passage, and nothing else to read: it answers a question in its reply without editing, and makes only the edits the marks ask for. `w` sends one mark right away, the one in the selection or else the last you made, and review stays on with the rest; another `w` while one is on its way waits its turn. In the note dialog, Ctrl-Enter adds the note and sends it. `s` still sends every mark at once and ends review. Each send is logged as a pass, so `D` and the review log work as before, and a send the agent's pane refuses keeps its marks and writes nothing. The badge reads `Speedy`, and the bar says `sending…` while a send is on its way; the preview keeps scrolling meanwhile. Speedy review is for Markdown drafts; PDFs and HTML pages use passes.
+**Speedy review.** `termdown config set review-style speedy`, or `termdown review --speedy FILE` for one review, sends the marks themselves instead of a pass file. The agent gets one short message with each mark's type, line, note and quoted passage, and nothing else to read: it answers a question in its reply without editing, and makes only the edits the marks ask for. `w` sends one mark right away, the one in the selection or else the last you made, and review stays on with the rest; another `w` while one is on its way waits its turn. In the note dialog, Ctrl-Enter adds the note and sends it. `s` still sends every mark at once and ends review; it sends the marks only, so with no marks it has nothing to send even when you typed edits. Each send is logged as a pass, so `D` and the review log work as before, and a send the agent's pane refuses keeps its marks and writes nothing. The badge reads `Speedy`, and the bar says `sending…` while a send is on its way; the preview keeps scrolling meanwhile. Speedy review is for Markdown drafts; PDFs and HTML pages use passes.
 
 **Changes since the last pass.** `D`, with review on or off, writes what changed in the draft since the last pass you sent, with the mark that asked for each change and the marks that got no change, and shows it in a pane to the right of the preview at 40% width. On a first pass it says `No earlier pass to compare against`. Press `D` again to refresh the pane in place; it closes, and its file is removed, when the preview quits or shows another file.
 
@@ -358,9 +359,9 @@ termdown config unset editor
 | 1-9 | With review on, mark the selection; 9 asks for a note |
 | U | Remove the last mark |
 | x | Clear the marks inside the selection |
-| M | List the marks: Up and Down (or j and k), Enter, x, 1-9, n, Esc or M |
+| M | List the marks: Up and Down (or j and k), Enter, x, 1-9, n, w (speedy), Esc or M |
 | w | In speedy review, send one mark now: the one in the selection, or else the last made; review stays on |
-| s | Send the marks to the agent as one pass and end review |
+| s | Send the marks to the agent as one pass and end review; in speedy review, the marks only, not your typed edits |
 | D | Show what changed since the last pass sent, in a pane to the right |
 | r | Refresh: reload the file and re-read the theme |
 | ? | Show all keys and mouse actions |
