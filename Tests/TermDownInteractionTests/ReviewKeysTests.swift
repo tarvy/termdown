@@ -185,6 +185,81 @@ final class ReviewKeysTests: XCTestCase {
     XCTAssertEqual(h.model.review.marks.marks.first?.type, "shorten")
   }
 
+  func testEditModeMarkSpendsTheSelectionSoTheNextKeyCannotReplaceTheMarkedText() {
+    var h = reviewing("Some text here.\n")
+    editSelecting("text", in: &h)
+    h.key(.char("4"))
+    XCTAssertNil(h.model.edit?.selection, "the mark is made, so the selection is spent")
+    h.key(.right)
+    h.key(.char("x"))
+    XCTAssertEqual(h.model.edit?.source, "Some text xhere.\n")
+    XCTAssertEqual(marked(h), ["text"], "the marked text is still there to send")
+  }
+
+  func testSpeedyEditModeWRightAfterAMarkSendsItInsteadOfTypingOverIt() throws {
+    var h = speedy("Some text here.\n")
+    editSelecting("text", in: &h)
+    h.key(.char("4"))
+    let mark = try XCTUnwrap(h.model.review.marks.marks.first)
+    XCTAssertTrue(h.key(.char("w")).contains(.sendMark(seq: mark.seq)))
+    XCTAssertEqual(h.model.edit?.source, "Some text here.\n", "neither the w nor the marked text is typed over")
+    XCTAssertEqual(marked(h), ["text"])
+    XCTAssertNotNil(h.model.edit, "editing goes on while one mark is on its way")
+  }
+
+  func testEditModeSRightAfterAMarkSendsThePass() {
+    var h = reviewing("Some text here.\n")
+    editSelecting("text", in: &h)
+    h.key(.char("4"))
+    XCTAssertTrue(h.key(.char("s")).contains(.submitReview))
+    XCTAssertEqual(h.model.review.marks.count, 1)
+    var w = reviewing("Some text here.\n")
+    editSelecting("text", in: &w)
+    w.key(.char("4"))
+    w.key(.char("w"))
+    XCTAssertEqual(w.model.edit?.source, "Some text here.\n")
+    XCTAssertEqual(w.model.status.message?.text, "w sends one mark in speedy review; s sends the pass")
+  }
+
+  func testEditModeWAfterANoteSavedWithEnterSendsItsMark() throws {
+    var h = speedy("Some text here.\n")
+    editSelecting("text", in: &h)
+    h.key(.char("9"))
+    h.keys("why")
+    h.key(.enter)
+    let mark = try XCTUnwrap(h.model.review.marks.marks.first)
+    XCTAssertTrue(h.key(.char("w")).contains(.sendMark(seq: mark.seq)))
+    XCTAssertEqual(h.model.edit?.source, "Some text here.\n")
+  }
+
+  func testEditModeDigitRightAfterAMarkAsksForANewSelectionLikeViewing() throws {
+    var h = speedy("Some text here.\n")
+    editSelecting("text", in: &h)
+    h.key(.char("4"))
+    h.key(.char("2"))
+    XCTAssertEqual(h.model.edit?.source, "Some text here.\n", "a repeated digit types nothing")
+    XCTAssertEqual(h.model.status.message?.text, "Select text to mark")
+    XCTAssertEqual(h.model.review.marks.count, 1)
+    let mark = try XCTUnwrap(h.model.review.marks.marks.first)
+    XCTAssertTrue(h.key(.char("w")).contains(.sendMark(seq: mark.seq)), "w still sends the mark")
+  }
+
+  func testEditModeWTypesOnceAnyOtherInputFollowsTheMark() {
+    var h = speedy("Some text here.\n")
+    editSelecting("text", in: &h)
+    h.key(.char("4"))
+    h.key(.right)
+    h.key(.char("w"))
+    h.key(.char("s"))
+    XCTAssertEqual(h.model.edit?.source, "Some text wshere.\n", "only the key right after a mark sends")
+    var pasted = speedy("Some text here.\n")
+    editSelecting("text", in: &pasted)
+    pasted.key(.char("4"))
+    pasted.send(.paste("!"))
+    pasted.key(.char("w"))
+    XCTAssertEqual(pasted.model.edit?.source, "Some text!w here.\n")
+  }
+
   func testEditModeNoteFieldTakesTheKeysNotTheText() {
     var h = reviewing("Some text here.\n")
     editSelecting("text", in: &h)

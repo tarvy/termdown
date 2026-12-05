@@ -54,8 +54,8 @@ public enum AgentPrompt {
 
   /// The handoff for speedy review: the marks themselves, numbered, each with its type, line, the reviewer's note and
   /// the quoted passage, then a line for each type whose name does not say what it asks, then the rules. The agent needs
-  /// nothing else, so it runs no guide and opens no file; the edits file is named only as the log. It never starts with
-  /// "Review pass", so the standard review skill does not load for it.
+  /// nothing else, so it runs no guide and opens no file; the edits file is named only as termdown's own record, which
+  /// it is told to leave alone. It never starts with "Review pass", so the standard review skill does not load for it.
   public static func speedy(
     draft: String, edits: String, annotations: [ReviewAnnotation], hotkeys: [ReviewHotkey]
   ) -> String {
@@ -68,7 +68,8 @@ public enum AgentPrompt {
       let note = oneLine(plain(mark.note ?? "").replacingOccurrences(of: "\n", with: " "))
         .trimmingCharacters(in: .whitespaces)
       out.append("\(index + 1). \(oneLine(mark.type)), \(lines):" + (note.isEmpty ? "" : " " + note))
-      var excerpt = plain(mark.text).trimmingCharacters(in: .whitespacesAndNewlines)
+      // Only line breaks are trimmed: a space at either edge was part of what the reviewer marked.
+      var excerpt = plain(mark.text).trimmingCharacters(in: .newlines)
       if excerpt.count > speedyQuoteLimit { excerpt = String(excerpt.prefix(speedyQuoteLimit)) + "…" }
       out += excerpt.split(separator: "\n", omittingEmptySubsequences: false).map { "   > " + $0 }
     }
@@ -84,8 +85,9 @@ public enum AgentPrompt {
     out += [
       "",
       "Read each mark for what it asks. Answer a question in your reply and do not edit for it. Make only the edits the"
-        + " marks ask for, in the draft in place. \(reply), then carry on with the conversation."
-        + " Log, for reference only: \(oneLine(edits))",
+        + " marks ask for, in the draft in place, and change only the quoted text unless a note asks for more."
+        + " \(reply), then carry on with the conversation. termdown has already saved its own record of this send, so"
+        + " do not open or write it: \(oneLine(edits))",
     ]
     return out.joined(separator: "\n") + "\n\n"
   }

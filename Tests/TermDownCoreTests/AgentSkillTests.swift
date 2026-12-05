@@ -103,8 +103,11 @@ final class AgentSkillTests: XCTestCase {
     XCTAssertTrue(agentGuide.contains("`termdown review --speedy FILE`"))
     let message = AgentPrompt.speedy(
       draft: "/a/d.md", edits: "/s/e.json", annotations: [], hotkeys: ReviewHotkeys.load())
-    XCTAssertTrue(message.contains(" Log, for reference only: /s/e.json"))
-    XCTAssertTrue(guide.contains("The `Log, for reference only:` path"), "the guide quotes what the message says")
+    XCTAssertTrue(message.contains(" termdown has already saved its own record of this send, so do not open or write"))
+    XCTAssertTrue(message.contains(": /s/e.json\n"))
+    XCTAssertTrue(guide.contains("termdown's own record of the send"), "the guide says what the message says")
+    XCTAssertTrue(guide.contains("change only the quoted text unless the note asks for"))
+    XCTAssertFalse(guide.contains("for reference only"))
     XCTAssertFalse(guide.contains("`Log:`"))
   }
 
