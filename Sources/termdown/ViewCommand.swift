@@ -84,6 +84,7 @@ enum ViewCommand {
     }
     host.ide = ide
     host.agentCommand = settings.agent
+    host.reviewStyleSetting = { SettingsStore.load(paths).reviewStyle }
     ide.start()
     Terminal.beforeExit = {
       host.flushEdits()

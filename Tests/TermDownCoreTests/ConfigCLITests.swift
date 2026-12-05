@@ -28,6 +28,17 @@ final class ConfigCLITests: XCTestCase {
     try XCTUnwrap(try? ConfigCommandLine.parse(arguments).get())
   }
 
+  func testReviewStyleIsASettingWithTwoValues() throws {
+    XCTAssertEqual(try parsed(["set", "review-style", "speedy"]), .set(.reviewStyle, "speedy"))
+    XCTAssertEqual(runner().run(.get(.reviewStyle)).stdout, "standard\n")
+    XCTAssertEqual(runner().run(.set(.reviewStyle, "speedy")).stdout, "review-style = speedy\n")
+    XCTAssertEqual(SettingsStore.load(paths).reviewStyle, .speedy)
+    let refused = runner().run(.set(.reviewStyle, "fast"))
+    XCTAssertEqual(refused.status, 64)
+    XCTAssertEqual(refused.stderr, "invalid value for review-style: fast (expected standard, speedy)")
+    XCTAssertTrue(runner().run(.show).stdout.contains("review-style  speedy  (setting)"))
+  }
+
   func testParsesEveryForm() throws {
     XCTAssertEqual(try parsed([]), .show)
     XCTAssertEqual(try parsed(["get", "edit-mode"]), .get(.editMode))
@@ -138,6 +149,7 @@ final class ConfigCLITests: XCTestCase {
       editor-kind   neovim  (detected)
       agent-pairing opener  (default)
       agent         claude  (default)
+      review-style  standard  (default)
 
       Editor resolution: /login/bin/nvim ($VISUAL), neovim, live sync
       Detected editors: nvim (/login/bin/nvim), hx (/login/bin/hx)

@@ -63,6 +63,14 @@ public enum AgentPairing: String, Codable, Sendable, CaseIterable {
   case ask
 }
 
+/// How review hands marks to the agent.
+public enum ReviewStyle: String, Codable, Sendable, CaseIterable {
+  /// Each `s` writes a pass and points the agent at the edits file and the review guide.
+  case standard
+  /// The marks themselves go to the agent as one short message: one mark at a time (`w`) or all of them (`s`).
+  case speedy
+}
+
 public enum SettingKey: String, Sendable, CaseIterable {
   case previews
   case editMode
@@ -70,6 +78,7 @@ public enum SettingKey: String, Sendable, CaseIterable {
   case editorKind
   case agentPairing
   case agent
+  case reviewStyle
 
   public func isValid(_ value: String) -> Bool {
     switch self {
@@ -77,6 +86,7 @@ public enum SettingKey: String, Sendable, CaseIterable {
     case .editMode: EditMode(rawValue: value) != nil
     case .editorKind: EditorKind(rawValue: value) != nil
     case .agentPairing: AgentPairing(rawValue: value) != nil
+    case .reviewStyle: ReviewStyle(rawValue: value) != nil
     case .editor, .agent: !value.trimmingCharacters(in: .whitespaces).isEmpty
     }
   }
@@ -90,6 +100,7 @@ public struct Settings: Equatable, Sendable {
   public var agentPairing: AgentPairing = .opener
   /// The command that starts an agent pinned to a viewer.
   public var agent = Settings.defaultAgent
+  public var reviewStyle: ReviewStyle = .standard
 
   public static let defaultAgent = "claude"
 
@@ -112,6 +123,8 @@ public struct Settings: Equatable, Sendable {
     agent = (object[SettingKey.agent.rawValue] as? String)
       .map { $0.trimmingCharacters(in: .whitespaces) }
       .flatMap { $0.isEmpty ? nil : $0 } ?? Self.defaultAgent
+    reviewStyle =
+      (object[SettingKey.reviewStyle.rawValue] as? String).flatMap(ReviewStyle.init(rawValue:)) ?? .standard
   }
 }
 

@@ -131,6 +131,13 @@ public final class ViewerHost {
   var programStatus: String?
   /// A scan for an agent pane is running for `a`.
   var agentScanInFlight = false
+  /// Single marks waiting for the send in flight to come back, by press order, oldest first.
+  var queuedMarkSends: [Int] = []
+  /// The single mark on its way now, as it was sent, so a second `w` on it is not queued again unless it changed.
+  var markInFlight: ReviewMark?
+  /// Counts the reviews this viewer has started, so a send that comes back after its review ended, or after another
+  /// file loaded, leaves the review now shown alone.
+  var reviewGeneration = 0
   /// The Rex pane showing the changes since the last pass, while one is open.
   /// The Rex pane `D` opened, and the store of the draft it shows changes for.
   var changesPane: (block: String, store: ReviewStore)?
@@ -240,14 +247,15 @@ public final class ViewerHost {
     settle()
   }
 
-  /// `termdown review`: show the file and turn review on, now or when an agent connects.
-  public func review(_ url: URL) {
+  /// `termdown review`: show the file and turn review on, now or when an agent connects. `style` is speedy when
+  /// `termdown review --speedy` asked; a paged document ignores it.
+  public func review(_ url: URL, style: ReviewStyle? = nil) {
     if reviewDocument(url) { return settle() }
     if url.standardizedFileURL.path != interaction.file?.standardizedFileURL.path {
       leaveLiveBuffer()
       perform(interaction.clearEditorCursor())
     }
-    perform(interaction.openForReview(url, at: Self.now()))
+    perform(interaction.openForReview(url, style: style, at: Self.now()))
     settle()
   }
 
@@ -291,6 +299,9 @@ public final class ViewerHost {
 
   public func shutdown() {
     flushEdits()
+    // A restart comes here without the quit effect: a send in flight is finished, and the marks file matched to it.
+    finishReviewSends()
+    keepReviewSafe()
     releaseReviewLock()
     releaseDocumentReview()
     document?.close()
@@ -318,6 +329,8 @@ public final class ViewerHost {
   public var onRestart: (() -> Void)?
   /// The command "Start a new agent" runs (the `agent` setting).
   public var agentCommand = Settings.defaultAgent
+  /// The `review-style` setting, read each time review turns on so a changed setting needs no restart.
+  public var reviewStyleSetting: () -> ReviewStyle = { .standard }
   /// A pane started from the agent picker; the selection goes to its agent once it connects.
   var pendingAgentPane: String?
   /// Counts `refreshReviewAgent` calls, so a pane describe that lands after a newer refresh is dropped.
@@ -461,6 +474,7 @@ public final class ViewerHost {
       editor?.refreshEnvironment()
     case .quit:
       flushEdits()
+      finishReviewSends()
       keepReviewSafe()
       releaseReviewLock()
       closeChanges()
@@ -492,6 +506,8 @@ public final class ViewerHost {
       launchReview()
     case .submitReview:
       submitReview()
+    case .sendMark(let seq):
+      sendMark(seq)
     case .showChanges:
       showChanges()
     }
@@ -618,6 +634,7 @@ public final class ViewerHost {
       if forReview {
         // An agent outside Rex has no pane to send a pass to, so its review never starts.
         guard ide.reviewTarget != nil else {
+          interaction.dropReviewStyleRequest()
           return showStatus(ViewerInteraction.outsideRexMessage, kind: .info)
         }
         if let document { return performDocument(document.startReview(at: Self.now())) }

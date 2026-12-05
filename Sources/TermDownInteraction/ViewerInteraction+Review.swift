@@ -107,17 +107,22 @@ extension ViewerInteraction {
   }
 
   /// `termdown review` for the file already shown: start review the way `m` does. With no agent connected the request
-  /// waits and starts when one is chosen; with several and no choice it asks which.
+  /// waits and starts when one is chosen; with several and no choice it asks which. A request that cannot start drops
+  /// the style it asked for, so it never carries over to a later review.
   public mutating func requestReview(at now: UInt64) -> [InteractionEffect] {
     if review.isOn {
       reviewPending = false
+      reviewStyleRequest = nil
       return show("Review is already on", kind: .info, at: now)
     }
     if reviewAgent.connected == 0 {
       reviewPending = true
       return show(Self.noAgentMessage, kind: .info, at: now)
     }
-    if reviewAgent.outsideRex { return show(Self.outsideRexMessage, kind: .info, at: now) }
+    if reviewAgent.outsideRex {
+      reviewStyleRequest = nil
+      return show(Self.outsideRexMessage, kind: .info, at: now)
+    }
     if !reviewAgent.chosen { return [.chooseReviewAgent] }
     return startReview(at: now)
   }
@@ -128,9 +133,14 @@ extension ViewerInteraction {
   }
 
   /// `termdown review` for `url`: the file already shown is a plain request. Another file loads first (after the
-  /// discard question when marks are unsent) and review is requested once it has loaded.
-  public mutating func openForReview(_ url: URL, at now: UInt64) -> [InteractionEffect] {
-    if let file, url.standardizedFileURL.path == file.standardizedFileURL.path { return requestReview(at: now) }
+  /// discard question when marks are unsent) and review is requested once it has loaded. `style` is speedy when
+  /// `termdown review --speedy` asked, and is kept until review turns on or the request is dropped. The newest request
+  /// wins, so a plain one replaces a waiting speedy one.
+  public mutating func openForReview(_ url: URL, style: ReviewStyle? = nil, at now: UInt64) -> [InteractionEffect] {
+    reviewStyleRequest = style
+    if let file, url.standardizedFileURL.path == file.standardizedFileURL.path {
+      return requestReview(at: now)
+    }
     reviewAfterOpen = url
     return open(url)
   }
@@ -140,10 +150,22 @@ extension ViewerInteraction {
     reviewPending = false
     review.isOn = true
     review.snapshot = source
+    review.lastSent = nil
     if let file, reviewClient?.file != file {
       reviewClient = (file, ReviewStore(draft: file).about(pass: nil).client)
     }
     return [.reviewLaunched] + show("Review on: select text, then 1-9 to mark, s to send", kind: .info, at: now)
+  }
+
+  static let speedyReviewOnMessage = "Speedy review on: select text, then 1-9 to mark, w sends one, s sends all"
+
+  /// The host's `review-style` setting, read as review turns on. A `termdown review --speedy` request for this review
+  /// wins, and is spent.
+  public mutating func applyReviewStyle(_ setting: ReviewStyle, at now: UInt64) -> [InteractionEffect] {
+    review.style = reviewStyleRequest ?? setting
+    reviewStyleRequest = nil
+    guard review.style == .speedy else { return [.redrawStatusBar] }
+    return show(Self.speedyReviewOnMessage, kind: .info, at: now)
   }
 
   /// Marks kept from an earlier viewer run, already moved onto the text now shown. Only a review with no marks of its
@@ -165,9 +187,16 @@ extension ViewerInteraction {
       + show(unmatched > 0 ? "\(restored), \(lost)" : restored, kind: unmatched > 0 ? .error : .info, at: now)
   }
 
+  /// Drops a `termdown review --speedy` style whose review will not start: the host found the agent chosen in the
+  /// review picker is outside Rex.
+  public mutating func dropReviewStyleRequest() {
+    reviewStyleRequest = nil
+  }
+
   /// Turns review off without a "Review off" message and shows `message` instead: the host could not take the review
   /// lock after `startReview`, so no marks can exist yet.
   public mutating func cancelReview(message: String, at now: UInt64) -> [InteractionEffect] {
+    reviewStyleRequest = nil
     let redraws = endReview()
     return redraws + show(message, kind: .info, at: now)
   }
@@ -182,6 +211,7 @@ extension ViewerInteraction {
     let redraws = markRedraws(review.marks.marks.map(\.range)) + (marksList == nil ? [] : [.redrawAll])
     review.isOn = false
     review.marks.removeAll()
+    review.style = .standard
     confirm = nil
     return redraws
   }
@@ -215,6 +245,7 @@ extension ViewerInteraction {
     case .char("n"), .escape:
       confirm = nil
       reviewAfterOpen = nil
+      reviewStyleRequest = nil
       if let held = deferredNavigation {
         revertHistory(for: held)
         deferredNavigation = nil
@@ -228,6 +259,9 @@ extension ViewerInteraction {
   }
 
   mutating func annotate(_ hotkey: ReviewHotkey, range: Range<Int>, at now: UInt64) -> [InteractionEffect] {
+    // Every mark is made here, so this is the one gate: the pass on its way ends review, and a mark made now would be
+    // dropped with it, whether it came from a digit, a digit typed while editing, or a legend click.
+    if review.sending == .batch { return show(Self.sendingMessage, kind: .info, at: now) }
     if hotkey.prompt != nil {
       pendingNote = (range, hotkey)
       noteField = ""
@@ -240,8 +274,17 @@ extension ViewerInteraction {
 
   mutating func addMark(_ range: Range<Int>, hotkey: ReviewHotkey, note: String?, at now: UInt64) -> [InteractionEffect] {
     guard review.marks.add(range, type: hotkey.type, label: hotkey.label, note: note) != nil else { return [] }
-    // The mark is made, so the selection is spent; a repeated digit then asks for a new one.
-    let spent = edit == nil ? setSelection(nil) : []
+    // The mark is made, so the selection is spent; a repeated digit then asks for a new one. While editing, the caret
+    // stays where it was, so the next key types beside the marked text instead of over it.
+    var spent: [InteractionEffect] = []
+    if var session = edit {
+      if session.selection != nil { session.move(to: session.caret, extend: false) }
+      edit = session
+      editMarkJustMade = true
+      spent = syncEditOverlay(reveal: false)
+    } else {
+      spent = setSelection(nil)
+    }
     return markRedraws([range]) + spent + show("\(hotkey.label): \(marksCount)", kind: .info, at: now)
   }
 
@@ -255,15 +298,9 @@ extension ViewerInteraction {
     case .backspace:
       if noteField?.isEmpty == false { noteField?.removeLast() }
     case .enter:
-      let note = (noteField ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-      let pending = pendingNote
-      let target = noteTargetSeq
-      noteField = nil
-      pendingNote = nil
-      noteTargetSeq = nil
-      guard !note.isEmpty, let pending else { return [.redrawAll] }
-      if let target { return [.redrawAll] + setListedNote(seq: target, hotkey: pending.hotkey, note: note, at: now) }
-      return [.redrawAll] + addMark(pending.range, hotkey: pending.hotkey, note: note, at: now)
+      return saveNote(send: false, at: now)
+    case .modified(.enter, let modifiers) where modifiers == .control:
+      return saveNote(send: review.style == .speedy, at: now)
     case .escape:
       noteField = nil
       pendingNote = nil
@@ -274,6 +311,26 @@ extension ViewerInteraction {
       return []
     }
     return [.redrawAll]
+  }
+
+  /// Enter (or Ctrl+Enter, which also sends the mark in speedy review): record the typed note on a new mark or on the
+  /// listed one. An empty note records and sends nothing.
+  mutating func saveNote(send: Bool, at now: UInt64) -> [InteractionEffect] {
+    let note = (noteField ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+    let pending = pendingNote
+    let target = noteTargetSeq
+    noteField = nil
+    pendingNote = nil
+    noteTargetSeq = nil
+    guard !note.isEmpty, let pending else { return [.redrawAll] }
+    if let target {
+      let saved = [.redrawAll] + setListedNote(seq: target, hotkey: pending.hotkey, note: note, at: now)
+      return send ? saved + sendMark(review.marks.marks.first { $0.seq == target }, at: now) : saved
+    }
+    let saved = [.redrawAll] + addMark(pending.range, hotkey: pending.hotkey, note: note, at: now)
+    guard send else { return saved }
+    let made = review.marks.marks.first { $0.range == pending.range && $0.type == pending.hotkey.type }
+    return saved + sendMark(made, at: now)
   }
 
   mutating func removeLastMark(at now: UInt64) -> [InteractionEffect] {
@@ -297,6 +354,9 @@ extension ViewerInteraction {
   /// `s`: send this pass, which ends review. Each pass stands alone; `m` starts the next one.
   mutating func submitReview(at now: UInt64) -> [InteractionEffect] {
     guard review.isOn else { return show("Review is off: m starts it", kind: .info, at: now) }
+    if review.sending != .idle { return show(Self.stillSendingMessage, kind: .info, at: now) }
+    // Speedy sends only the marks, so typed edits alone give it nothing to send.
+    if review.style == .speedy, review.marks.isEmpty { return show(Self.noMarksToSendMessage, kind: .info, at: now) }
     // A pass with no marks and no typed edits would send the agent nothing.
     if review.marks.isEmpty, (edit?.source ?? source) == review.snapshot {
       return show("Nothing to send: mark text or edit the draft first", kind: .info, at: now)
@@ -314,10 +374,70 @@ extension ViewerInteraction {
     file == nil ? [] : [.showChanges]
   }
 
+  static let speedyOnlyMessage = "w sends one mark in speedy review; s sends the pass"
+
+  /// `w`: in speedy review, send one mark now: one in the selection (the latest pressed), else the last made.
+  mutating func sendOneMark(at now: UInt64) -> [InteractionEffect] {
+    let marks = review.marks.marks
+    let selected = reviewSelection.map { range in marks.filter { $0.range.overlaps(range) } } ?? []
+    return sendMark((selected.isEmpty ? marks : selected).max { $0.seq < $1.seq }, at: now)
+  }
+
+  /// Asks the host to send `mark`, after the checks `s` makes.
+  mutating func sendMark(_ mark: ReviewMark?, at now: UInt64) -> [InteractionEffect] {
+    guard review.isOn else { return show("Review is off: m starts it", kind: .info, at: now) }
+    guard review.style == .speedy else { return show(Self.speedyOnlyMessage, kind: .info, at: now) }
+    // The marks list takes keys before the batch-send gate does, so `w` there waits here too.
+    if review.sending == .batch { return show(Self.sendingMessage, kind: .info, at: now) }
+    if reviewAgent.connected == 0 { return show(Self.noAgentMessage, kind: .info, at: now) }
+    if reviewAgent.outsideRex { return show(Self.outsideRexMessage, kind: .info, at: now) }
+    if !reviewAgent.chosen { return show(Self.chooseAgentMessage, kind: .info, at: now) }
+    guard let mark else { return show(Self.noMarksToSendMessage, kind: .info, at: now) }
+    return [.sendMark(seq: mark.seq)]
+  }
+
+  static let sendingMessage = "Sending…"
+  static let stillSendingMessage = "Still sending: press s again in a moment"
+  public static let noMarksToSendMessage = "No marks to send: select text, then 1-9"
+
+  /// The host's report that a send started or came back; the review legend says `sending…` meanwhile.
+  public mutating func setReviewSending(_ sending: ReviewSendState) -> [InteractionEffect] {
+    guard sending != review.sending else { return [] }
+    review.sending = sending
+    return [.redrawStatusBar]
+  }
+
+  /// Keys that change or send marks wait while a pass is on its way: the pass already holds the marks it sends, and
+  /// review ends when it lands.
+  static func changesMarks(_ key: Key) -> Bool {
+    guard case .char(let character) = key else { return false }
+    return "mMUxsw".contains(character) || ("1"..."9").contains(character)
+  }
+
   /// After the host wrote a pass: the pass is complete on its own, so review ends with its marks cleared.
   public mutating func reviewSubmitted(pass: Int) -> [InteractionEffect] {
     review.pass = pass
     return endReview()
+  }
+
+  /// After the host sent one mark in speedy review: that mark leaves, the pass number moves on, and review stays on with
+  /// the snapshot and the other marks as they were. A mark retyped or given another note while it was on its way stays,
+  /// since the agent got the version `sent` holds. The hand edits the send recorded, from `launchText` to `finalText`,
+  /// move into the text the next send is diffed against.
+  public mutating func reviewMarkSent(
+    _ sent: ReviewMark, pass: Int, launchText: String, finalText: String
+  ) -> [InteractionEffect] {
+    if pass > 0 { review.pass = pass }
+    let base = review.lastSent ?? review.snapshot ?? launchText
+    let merged = LineMerge.merge(base: Array(launchText.utf8), disk: Array(finalText.utf8), mine: Array(base.utf8))
+    review.lastSent = String(decoding: merged.text, as: UTF8.self)
+    guard let mark = review.marks.marks.first(where: { $0.seq == sent.seq }) else { return [] }
+    guard mark.asksTheSame(as: sent) else { return [] }
+    let listed = marksList != nil
+    let redraws = markRedraws([mark.range])
+    review.marks.remove(seq: sent.seq)
+    refreshMarksList()
+    return redraws + (listed ? [.redrawAll] : []) + [.redrawStatusBar]
   }
 
   /// The passes already sent for this draft, read from its review log when review starts, so numbering carries on.
@@ -331,6 +451,10 @@ extension ViewerInteraction {
     guard review.isOn, let snapshot = review.snapshot, old != new else { return }
     let merged = LineMerge.merge(base: old, disk: new, mine: Array(snapshot.utf8))
     review.snapshot = String(decoding: merged.text, as: UTF8.self)
+    if let lastSent = review.lastSent {
+      review.lastSent = String(
+        decoding: LineMerge.merge(base: old, disk: new, mine: Array(lastSent.utf8)).text, as: UTF8.self)
+    }
   }
 
   /// Redraws the bands under marks over source ranges, the way selection changes are redrawn.
@@ -375,7 +499,8 @@ extension ViewerInteraction {
     }
     let seq = current.rows.indices.contains(current.selected) ? current.rows[current.selected].seq : nil
     let kept = seq.flatMap { seq in rows.firstIndex { $0.seq == seq } }
-    marksList = MarksListContent(rows: rows, selected: kept ?? current.selected, pass: review.pass + 1)
+    marksList = MarksListContent(
+      rows: rows, selected: kept ?? current.selected, pass: review.pass + 1, sends: review.style == .speedy)
   }
 
   /// `M`: the marks in a pop-up, in document order.
@@ -383,7 +508,7 @@ extension ViewerInteraction {
     guard review.isOn else { return show("Review is off: m starts it", kind: .info, at: now) }
     let rows = markRows()
     guard !rows.isEmpty else { return show(Self.noMarksMessage, kind: .info, at: now) }
-    marksList = MarksListContent(rows: rows, selected: 0, pass: review.pass + 1)
+    marksList = MarksListContent(rows: rows, selected: 0, pass: review.pass + 1, sends: review.style == .speedy)
     helpVisible = false
     overlay.hoverLink = nil
     return setPointerShape(.default) + [.redrawAll]
@@ -413,10 +538,16 @@ extension ViewerInteraction {
       return jumpToListedMark(list.selected, at: now)
     case .escape, .char("M"):
       return closeMarksList()
+    case .char(let character)
+    where review.sending == .batch && ("xn".contains(character) || ("1"..."9").contains(character)):
+      // The pass on its way holds every mark and ends review when it lands, so a change made now would be lost.
+      return show(Self.sendingMessage, kind: .info, at: now)
     case .char("x"):
       return deleteListedMark(at: now)
     case .char("n"):
       return editListedNote(at: now)
+    case .char("w"):
+      return sendMark(listedMark, at: now)
     case .char(let digit) where ("1"..."9").contains(digit):
       return retypeListedMark(to: digit, at: now)
     default:

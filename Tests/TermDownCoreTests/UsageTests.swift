@@ -20,7 +20,8 @@ final class UsageTests: XCTestCase {
   }
 
   func testReviewIsDescribed() {
-    XCTAssertTrue(commandUsage.contains("review [--check] <file>"))
+    XCTAssertTrue(commandUsage.contains("review [--check] [--speedy] <file>"))
+    XCTAssertTrue(commandUsage.contains("agent-pairing, agent, review-style"))
     XCTAssertTrue(commandUsage.contains("agent-guide [review]"))
   }
 }

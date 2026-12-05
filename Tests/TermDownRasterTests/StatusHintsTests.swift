@@ -181,14 +181,14 @@ final class StatusHintsTests: XCTestCase {
 
   func testHelpOverlayKeepsOneColumnWhenItFits() throws {
     let overlay = HelpOverlay(palette: palette, backingScale: 2)
-    let area = CGRect(x: 0, y: 0, width: 1400, height: 2400)
+    let area = CGRect(x: 0, y: 0, width: 1400, height: 2600)
     let layout = overlay.layout(in: area)
     XCTAssertEqual(layout.columns.count, 1)
     XCTAssertEqual(layout.columns[0].map(\.keys), overlay.entries.map(\.keys))
     let panel = overlay.panel(in: area)
     XCTAssertEqual(panel.height, overlay.contentHeight(layout.columns))
     XCTAssertTrue(area.contains(panel))
-    let bitmap = try XCTUnwrap(RasterBitmap(width: 1400, height: 2400))
+    let bitmap = try XCTUnwrap(RasterBitmap(width: 1400, height: 2600))
     overlay.draw(in: area, clip: area, bitmap: bitmap)
     XCTAssertGreaterThan(footerPixels(bitmap, in: panel), 0)
   }
@@ -528,5 +528,41 @@ final class StatusHintsTests: XCTestCase {
     let trailer = CGRect(x: 1300, y: 4, width: 300, height: 36)
     XCTAssertGreaterThan(inkedPixels(zero, in: trailer), 40, "the count and send key are drawn")
     XCTAssertNotEqual(Data(zero.bytes), Data(twelve.bytes), "the count follows the marks")
+  }
+
+  func testTheReviewTrailerSaysSendingWhileASendIsOnItsWay() {
+    XCTAssertEqual(
+      StatusBar.reviewTrailers(marks: 2, sending: true).first,
+      "sending…   2 marks   M list   U undo   x clear   D changes   s send")
+    XCTAssertEqual(
+      StatusBar.reviewTrailers(marks: 2).first, "2 marks   M list   U undo   x clear   D changes   s send")
+  }
+
+  func testSpeedyReviewShowsItsTagAndTheSendOneKey() {
+    XCTAssertEqual(StatusBar.reviewBadgeText, "IR")
+    XCTAssertEqual(StatusBar.speedyBadgeText, "Speedy")
+    let speedy = StatusBar.reviewTrailers(marks: 2, speedy: true)
+    XCTAssertEqual(speedy.first, "2 marks   M list   U undo   x clear   D changes   w send one   s send all")
+    XCTAssertEqual(speedy.last, "2   w   s")
+    XCTAssertEqual(StatusBar.reviewTrailers(marks: 2, speedy: true, sending: true).last, "sending…   2   w   s")
+    XCTAssertEqual(
+      HelpOverlay.entries(editMode: .split).first { $0.keys == "w" }?.action,
+      "Speedy review: send one mark now, the one in the selection or else the last made; review stays on")
+    XCTAssertTrue(
+      HelpOverlay.entries(editMode: .split).first { $0.keys == "9" }?.action.contains("Ctrl-Enter records and sends")
+        == true)
+    XCTAssertEqual(
+      HelpOverlay.entries(editMode: .split).first { $0.keys == "s" }?.action,
+      "Send the marks and your edits to the agent as one pass (speedy: the marks only); review ends, m starts the next")
+  }
+
+  func testTheMarksListFooterNamesWInSpeedyReview() {
+    XCTAssertEqual(MarksList.footer, "↑↓ move · Enter jump · x delete · 1-9 retype · n note · Esc close")
+    XCTAssertEqual(MarksList.speedyFooter, "↑↓ move · Enter jump · x delete · 1-9 retype · n note · w send · Esc close")
+    let row = MarksListRow(seq: 1, key: "1", label: "Delete", color: "#ef4444", quote: "x", line: 1)
+    let speedy = MarksList(content: MarksListContent(rows: [row], pass: 1, sends: true), backingScale: 2)
+    XCTAssertEqual(speedy.footerLines(width: 4000), [MarksList.speedyFooter])
+    let standard = MarksList(content: MarksListContent(rows: [row], pass: 1), backingScale: 2)
+    XCTAssertEqual(standard.footerLines(width: 4000), [MarksList.footer])
   }
 }

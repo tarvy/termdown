@@ -465,27 +465,33 @@ public func openAndDeliverEdit(
   }
 }
 
-public let reviewUsage = "usage: termdown review [--check] <file>"
+public let reviewUsage = "usage: termdown review [--check] [--speedy] <file>"
 
 public struct ReviewArguments: Equatable, Sendable {
   public var file: String
   /// Print the preflight verdict and change nothing.
   public var check: Bool
+  /// Run this review in speedy style, whatever the setting says.
+  public var speedy: Bool
 
-  public init(file: String, check: Bool = false) {
+  public init(file: String, check: Bool = false, speedy: Bool = false) {
     self.file = file
     self.check = check
+    self.speedy = speedy
   }
 
   public static func parse(_ arguments: [String]) -> Result<ReviewArguments, OpenArgumentsError> {
     var file: String?
     var check = false
+    var speedy = false
     var acceptsOptions = true
     for argument in arguments {
       if acceptsOptions, argument == "--" {
         acceptsOptions = false
       } else if acceptsOptions, argument == "--check" {
         check = true
+      } else if acceptsOptions, argument == "--speedy" {
+        speedy = true
       } else if acceptsOptions, argument.hasPrefix("-"), argument != "-" {
         return .failure(OpenArgumentsError(description: "unknown option: \(argument)\n\(reviewUsage)"))
       } else if file == nil {
@@ -495,7 +501,7 @@ public struct ReviewArguments: Equatable, Sendable {
       }
     }
     guard let file else { return .failure(OpenArgumentsError(description: reviewUsage)) }
-    return .success(ReviewArguments(file: file, check: check))
+    return .success(ReviewArguments(file: file, check: check, speedy: speedy))
   }
 }
 

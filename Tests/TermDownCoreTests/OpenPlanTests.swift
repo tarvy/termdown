@@ -438,7 +438,7 @@ final class OpenPlanTests: XCTestCase {
     for arguments in [[], ["a.md", "b.md"], ["--new", "a.md"], ["--"]] {
       XCTAssertThrowsError(try ReviewArguments.parse(arguments).get(), "\(arguments)")
     }
-    XCTAssertEqual(reviewUsage, "usage: termdown review [--check] <file>")
+    XCTAssertEqual(reviewUsage, "usage: termdown review [--check] [--speedy] <file>")
   }
 
   func testHereSendsTheModeThatIsNotSplit() {

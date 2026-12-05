@@ -16,6 +16,12 @@ public struct ReviewMark: Equatable, Sendable {
     self.note = note
     self.seq = seq
   }
+
+  /// Whether `other` asks the agent for the same thing: the same type, label and note. The range is left out, since a
+  /// mark moves with the text typed around it.
+  public func asksTheSame(as other: ReviewMark) -> Bool {
+    type == other.type && label == other.label && note == other.note
+  }
 }
 
 /// The span one source change replaced, found by common prefix and suffix: `old[prefix..<oldEnd]` became
@@ -228,6 +234,11 @@ public struct ReviewMarks: Equatable, Sendable {
   /// The marks as contract annotations against `source`, in press order.
   public func annotations(in source: [UInt8]) -> [ReviewAnnotation] {
     marks.compactMap { annotation(for: $0, in: source) }
+  }
+
+  /// The marks with these press orders as contract annotations against `source`, in press order.
+  public func annotations(in source: [UInt8], seqs: Set<Int>) -> [ReviewAnnotation] {
+    marks.filter { seqs.contains($0.seq) }.compactMap { annotation(for: $0, in: source) }
   }
 
   func annotation(for mark: ReviewMark, in source: [UInt8]) -> ReviewAnnotation? {

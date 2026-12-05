@@ -66,4 +66,17 @@ final class ReviewHotkeysTests: XCTestCase {
     let json = ##"{"hotkeys": [{"key": "1", "type": "delete", "label": "Cut", "hint": "h", "color": "#000000", "apply": "x"}]}"##
     XCTAssertEqual(try ReviewHotkeys.parse(Data(json.utf8)).map(\.label), ["Cut"])
   }
+
+  func testSpeedyTextsCoverTheTypesWhoseNameIsNotEnough() throws {
+    let hotkeys = ReviewHotkeys.load()
+    let speedy = Dictionary(uniqueKeysWithValues: hotkeys.map { ($0.type, $0.speedy) })
+    XCTAssertEqual(speedy["delete"], .some(nil))
+    XCTAssertEqual(speedy["note"], .some(nil))
+    XCTAssertEqual(speedy["awkward"], "rephrase it so it reads cleanly, same meaning.")
+    for type in ["awkward", "cringe", "shorten", "mannered", "expand", "source", "overstated"] {
+      let text = try XCTUnwrap(speedy[type] ?? nil, type)
+      XCTAssertFalse(text.contains("\u{2014}"), type)
+      XCTAssertLessThan(text.count, 140, "one short line: \(type)")
+    }
+  }
 }

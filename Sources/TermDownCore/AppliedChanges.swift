@@ -29,6 +29,9 @@ public struct AppliedChanges: Equatable, Sendable {
   public var more: Int
   /// Asks whose lines came back byte-identical: either a judgment call that should have been named, or a dropped edit.
   public var unanswered: [ReviewAnnotation]
+  /// Speedy review only: asks with a note whose lines came back unchanged. A note may have been a question, answered in
+  /// the agent's reply rather than by an edit.
+  public var answered: [ReviewAnnotation] = []
 
   /// The changes since the draft's last submitted pass, or nil when there is no pass to compare to. An empty `hunks`
   /// means it was compared and nothing moved, which says the last pass did not land.
@@ -36,7 +39,8 @@ public struct AppliedChanges: Equatable, Sendable {
     guard let baseline = lastSubmit(in: log), let snapshot = baseline["draft_snapshot"] as? String else { return nil }
     let asks = (baseline["annotations"] as? [Any] ?? []).compactMap { ($0 as? [String: Any]).map(annotation) }
     return compare(
-      old: snapshot, new: current, asks: asks, pass: number(baseline["pass"]) ?? 0)
+      old: snapshot, new: current, asks: asks, pass: number(baseline["pass"]) ?? 0,
+      speedy: baseline["style"] as? String == ReviewStyle.speedy.rawValue)
   }
 
   /// The newest record with a nonzero `pass` and a snapshot; launch records carry pass 0.
@@ -49,7 +53,10 @@ public struct AppliedChanges: Equatable, Sendable {
     return nil
   }
 
-  static func compare(old: String, new: String, asks: [ReviewAnnotation], pass: Int) -> AppliedChanges {
+  /// `speedy` moves the unchanged asks that carry a note from `unanswered` to `answered`.
+  static func compare(
+    old: String, new: String, asks: [ReviewAnnotation], pass: Int, speedy: Bool = false
+  ) -> AppliedChanges {
     let oldLines = ReviewStore.pythonLines(old)
     let newLines = ReviewStore.pythonLines(new)
     var hunks: [Hunk] = []
@@ -73,9 +80,15 @@ public struct AppliedChanges: Equatable, Sendable {
           kind: kind, lines: op.j2 > op.j1 ? dropBlankEdges(newLines, op.j1 + 1, op.j2) : nil,
           anchor: min(op.j1 + 1, max(newLines.count, 1)), removed: clip(removed), added: clip(added), asks: hunkAsks))
     }
-    return AppliedChanges(
+    var result = AppliedChanges(
       fromPass: pass, hunks: Array(hunks.prefix(maxHunks)), more: max(hunks.count - maxHunks, 0),
       unanswered: asks.enumerated().filter { !matched.contains($0.offset) }.map(\.element))
+    if speedy {
+      let noted = { (ask: ReviewAnnotation) in !(ask.note ?? "").isEmpty }
+      result.answered = result.unanswered.filter(noted)
+      result.unanswered.removeAll(where: noted)
+    }
+    return result
   }
 
   // MARK: Helpers
@@ -147,7 +160,7 @@ public struct AppliedChanges: Equatable, Sendable {
 
   // MARK: Markdown
 
-  public var isEmpty: Bool { hunks.isEmpty && unanswered.isEmpty }
+  public var isEmpty: Bool { hunks.isEmpty && unanswered.isEmpty && answered.isEmpty }
 
   /// The changes as a Markdown page for a preview pane. Hotkey keys and labels come from `hotkeys`, falling back to
   /// the label the log recorded for a type the set does not know.
@@ -174,16 +187,19 @@ public struct AppliedChanges: Equatable, Sendable {
       out += Self.change(hunk) + [""]
     }
     if more > 0 { out += ["And \(more) more change\(more == 1 ? "" : "s") not shown.", ""] }
+    if !answered.isEmpty {
+      out += ["## Answered without an edit", ""] + answered.map { Self.unchanged($0, hotkeys) } + [""]
+    }
     if !unanswered.isEmpty {
-      out += ["## Asked for, no change found", ""]
-      for ask in unanswered {
-        let note = ask.note.flatMap { $0.isEmpty ? nil : " (note: \(Self.literal($0)))" } ?? ""
-        out.append(
-          "- L\(ask.line) \(Self.literal(Self.title(ask, hotkeys))): \(Self.literal(Self.clip(ask.text)))\(note)")
-      }
-      out.append("")
+      out += ["## Asked for, no change found", ""] + unanswered.map { Self.unchanged($0, hotkeys) } + [""]
     }
     return out.joined(separator: "\n")
+  }
+
+  /// `- L3 2 Awkward: the passage (note: ...)`: one ask whose lines came back unchanged.
+  static func unchanged(_ ask: ReviewAnnotation, _ hotkeys: [ReviewHotkey]) -> String {
+    let note = ask.note.flatMap { $0.isEmpty ? nil : " (note: \(literal($0)))" } ?? ""
+    return "- L\(ask.line) \(literal(title(ask, hotkeys))): \(literal(clip(ask.text)))\(note)"
   }
 
   /// `3 Cringe`: the hotkey's key and label, which the set owns.

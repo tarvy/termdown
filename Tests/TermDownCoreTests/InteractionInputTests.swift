@@ -38,6 +38,7 @@ final class InteractionInputTests: XCTestCase {
     XCTAssertEqual(events("\u{1b}[3~\u{1b}[3;3~"), [.key(.delete), .key(.modified(.delete, .alt))])
     XCTAssertEqual(events("\u{1b}[127;3u"), [.key(.modified(.backspace, .alt))])
     XCTAssertEqual(events("\u{1b}[13;2u"), [.key(.modified(.enter, .shift))])
+    XCTAssertEqual(events("\u{1b}[13;5u"), [.key(.modified(.enter, .control))])
     XCTAssertEqual(events("\u{1b}[122;10u"), [.key(.modified(.command("z"), .shift))], "Cmd-Shift-Z is redo, not undo")
     XCTAssertEqual(events("\u{1b}[200~a\nb\u{1b}[201~x"), [.paste("a\nb"), .key(.char("x"))])
     var split = InputParser()
