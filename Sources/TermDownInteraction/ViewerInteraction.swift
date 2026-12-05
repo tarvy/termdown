@@ -317,7 +317,10 @@ public struct ViewerInteraction {
     }
     pendingNavigation = nil
     if url.standardizedFileURL != file?.standardizedFileURL {
+      // A send still on its way is the editor queue's, not the file's: the next file's sends wait for it as well.
+      let sending = review.sending
       review = ReviewState()
+      review.sending = sending
       reviewPending = false
       // A style request belongs to the file `termdown review` named, so only that file's load keeps it.
       if reviewAfterOpen?.standardizedFileURL.path != url.standardizedFileURL.path { reviewStyleRequest = nil }

@@ -236,6 +236,209 @@ final class ReviewHostTests: XCTestCase {
     XCTAssertFalse(FileManager.default.fileExists(atPath: review.passEditsFile(1).path))
   }
 
+  /// Holds the first paste back until the returned gate is signalled; later pastes go at once. Counts the pastes.
+  func holdFirstPaste(_ fixture: EditorFixture) -> (gate: DispatchSemaphore, pastes: Recorder<Int>) {
+    let gate = DispatchSemaphore(value: 0)
+    let pastes = Recorder<Int>()
+    let earlier = fixture.runner.onCall
+    fixture.runner.onCall = { arguments in
+      if arguments.first == "send" {
+        if pastes.values.isEmpty { _ = gate.wait(timeout: .now() + 5) }
+        pastes.add(1)
+      }
+      earlier?(arguments)
+    }
+    return (gate, pastes)
+  }
+
+  func shows(_ needle: String, in host: ViewerHost) -> Bool {
+    (host.interaction.layout?.prepared.text.range(of: needle).location ?? NSNotFound) != NSNotFound
+  }
+
+  /// Lets the held paste go from another thread, for a main thread that is about to wait for it.
+  func release(_ gate: DispatchSemaphore) {
+    DispatchQueue.global().asyncAfter(deadline: .now() + 0.2) { gate.signal() }
+  }
+
+  func testQuittingWhileAMarkIsOnItsWayWaitsForItAndRecordsIt() throws {
+    let fixture = try EditorFixture(Self.draft, opener: "block:claude")
+    let host = fixture.host
+    host.reviewStyleSetting = { .speedy }
+    let review = ReviewStore(draft: fixture.file)
+    var quits = 0
+    host.onQuit = { quits += 1 }
+    try agentPane("idle-placeholder", fixture: fixture)
+    let (gate, _) = holdFirstPaste(fixture)
+    connectAgent(host)
+    type("m", into: host)
+    try mark("quick", key: "1", in: host)
+    type("w", into: host)
+    XCTAssertEqual(host.interaction.review.sending, .single)
+    release(gate)
+    type("\u{11}", into: host)
+    XCTAssertEqual(quits, 1)
+    XCTAssertEqual(paneCalls(fixture), ["capture", "send", "capture", "send-key Enter"], "the send finished first")
+    let submits = try logRecords(review).filter { $0["event"] == nil }
+    XCTAssertEqual(submits.map { $0["scope"] as? String }, ["single"], "the send that reached the agent is recorded")
+    XCTAssertTrue(exists(review.passEditsFile(1)))
+    XCTAssertFalse(exists(review.marksFile), "the next review does not restore the mark it sent")
+    XCTAssertFalse(exists(review.lockFile))
+  }
+
+  func testRestartingWhileAMarkIsOnItsWayRecordsItAndKeepsOnlyTheOthers() throws {
+    let fixture = try EditorFixture(Self.draft, opener: "block:claude")
+    let host = fixture.host
+    host.reviewStyleSetting = { .speedy }
+    let review = ReviewStore(draft: fixture.file)
+    try agentPane("idle-placeholder", fixture: fixture)
+    let (gate, _) = holdFirstPaste(fixture)
+    connectAgent(host)
+    type("m", into: host)
+    try mark("quick", key: "1", in: host)
+    try mark("second", key: "2", in: host)
+    type("w", into: host)
+    release(gate)
+    host.shutdown()
+    XCTAssertEqual(try logRecords(review).filter { $0["event"] == nil }.map { $0["scope"] as? String }, ["single"])
+    XCTAssertEqual(review.loadMarks()?.marks.map(\.type), ["delete"], "only the mark not sent is kept for the restart")
+    XCTAssertFalse(exists(review.lockFile))
+  }
+
+  func testASendThatComesBackAfterAnotherFileLoadsLeavesThatFilesReviewAlone() throws {
+    let fixture = try EditorFixture(Self.draft, opener: "block:claude")
+    let host = fixture.host
+    host.reviewStyleSetting = { .speedy }
+    let review = ReviewStore(draft: fixture.file)
+    let other = try fixture.hostFixture.directory.write("other.md", "# Other\n\nAlpha beta gamma.\n")
+    try agentPane("idle-placeholder", fixture: fixture)
+    let (gate, pastes) = holdFirstPaste(fixture)
+    connectAgent(host)
+    type("m", into: host)
+    try mark("quick", key: "1", in: host)
+    try mark("second", key: "2", in: host)
+    type("w", into: host)
+    try mark("quick", key: "w", in: host)
+    XCTAssertEqual(fixture.status, ViewerHost.markQueuedMessage)
+    host.open(other)
+    type("y", into: host)
+    spin(until: { self.shows("Alpha", in: host) })
+    type("m", into: host)
+    try mark("Alpha", key: "1", in: host)
+    try mark("gamma", key: "2", in: host)
+    XCTAssertEqual(host.interaction.review.sending, .single, "the send on its way still holds the next one back")
+    gate.signal()
+    spin(until: { host.interaction.review.sending == .idle })
+    spin(0.3)
+    XCTAssertEqual(pastes.values.count, 1, "nothing queued on the first file goes to the agent")
+    XCTAssertEqual(
+      host.interaction.review.marks.marks.map(\.type), ["delete", "awkward"], "the new review keeps its marks")
+    XCTAssertTrue(host.interaction.review.isOn)
+    let submits = try logRecords(review).filter { $0["event"] == nil }
+    XCTAssertEqual(
+      submits.map { ($0["annotations"] as? [[String: Any]])?.map { $0["text"] as? String } }, [["second"]],
+      "the first file's send is still recorded")
+    let otherLog = try logRecords(ReviewStore(draft: other))
+    XCTAssertEqual(otherLog.map { $0["event"] as? String }, ["launch"])
+  }
+
+  func testAStandardPassThatComesBackAfterAnotherFileLoadsDoesNotEndThatFilesReview() throws {
+    let fixture = try EditorFixture(Self.draft, opener: "block:claude")
+    let host = fixture.host
+    let other = try fixture.hostFixture.directory.write("other.md", "# Other\n\nAlpha beta gamma.\n")
+    try agentPane("idle-placeholder", fixture: fixture)
+    let (gate, _) = holdFirstPaste(fixture)
+    connectAgent(host)
+    type("m", into: host)
+    try mark("quick", key: "1", in: host)
+    type("s", into: host)
+    host.open(other)
+    type("y", into: host)
+    spin(until: { self.shows("Alpha", in: host) })
+    type("m", into: host)
+    XCTAssertEqual(fixture.status, "Sending…", "the pass on its way holds the next review back")
+    gate.signal()
+    spin(until: { host.interaction.review.sending == .idle })
+    type("m", into: host)
+    try mark("Alpha", key: "1", in: host)
+    XCTAssertTrue(host.interaction.review.isOn)
+    XCTAssertEqual(host.interaction.review.marks.count, 1)
+  }
+
+  func testANoteChangedWhileItsMarkIsOnItsWayStaysAndCtrlEnterSendsTheNewVersion() throws {
+    let fixture = try EditorFixture(Self.draft, opener: "block:claude")
+    let host = fixture.host
+    host.reviewStyleSetting = { .speedy }
+    let review = ReviewStore(draft: fixture.file)
+    try agentPane("idle-placeholder", fixture: fixture)
+    let (gate, pastes) = holdFirstPaste(fixture)
+    connectAgent(host)
+    type("m", into: host)
+    try mark("quick", key: "9", in: host)
+    type("is this right?\r", into: host)
+    type("w", into: host)
+    type("M", into: host)
+    type("n", into: host)
+    type(String(repeating: "\u{7f}", count: 14) + "cut this", into: host)
+    host.perform(host.interaction.handle(.key(.modified(.enter, .control)), at: ViewerHost.now()))
+    XCTAssertEqual(fixture.status, ViewerHost.markQueuedMessage, "the new version follows the one on its way")
+    gate.signal()
+    spin(until: {
+      host.interaction.review.sending == .idle && host.queuedMarkSends.isEmpty && pastes.values.count == 2
+    })
+    let sent = fixture.runner.rexCalls.filter { $0.first == "send" }.compactMap(\.last)
+    XCTAssertEqual(sent.count, 2)
+    XCTAssertTrue(sent.first?.contains("is this right?") == true)
+    XCTAssertTrue(sent.last?.contains("cut this") == true)
+    XCTAssertTrue(host.interaction.review.marks.isEmpty)
+    let notes = try logRecords(review).filter { $0["event"] == nil }.map {
+      ($0["annotations"] as? [[String: Any]])?.first?["note"] as? String
+    }
+    XCTAssertEqual(notes, ["is this right?", "cut this"])
+  }
+
+  func testANoteChangedWhileItsMarkIsOnItsWayIsKeptForAnotherW() throws {
+    let fixture = try EditorFixture(Self.draft, opener: "block:claude")
+    let host = fixture.host
+    host.reviewStyleSetting = { .speedy }
+    try agentPane("idle-placeholder", fixture: fixture)
+    let (gate, _) = holdFirstPaste(fixture)
+    connectAgent(host)
+    type("m", into: host)
+    try mark("quick", key: "9", in: host)
+    type("is this right?\r", into: host)
+    type("w", into: host)
+    type("M", into: host)
+    type("n", into: host)
+    type(String(repeating: "\u{7f}", count: 14) + "cut this\r", into: host)
+    gate.signal()
+    spin(until: { host.interaction.review.sending == .idle })
+    XCTAssertEqual(host.interaction.review.marks.marks.map(\.note), ["cut this"])
+    XCTAssertEqual(fixture.status, "Mark sent to claude as it was before your change: w sends the new version")
+  }
+
+  func testAHandEditIsRecordedOnlyWithTheFirstMarkSentAfterIt() throws {
+    let fixture = try EditorFixture(Self.draft, opener: "block:claude")
+    let host = fixture.host
+    host.reviewStyleSetting = { .speedy }
+    let review = ReviewStore(draft: fixture.file)
+    try agentPane("idle-placeholder", fixture: fixture)
+    connectAgent(host)
+    type("m", into: host)
+    try mark("quick", key: "1", in: host)
+    try mark("second", key: "2", in: host)
+    type("i", into: host)
+    type("X", into: host)
+    type("\u{1b}", into: host)
+    spin(until: { host.interaction.edit == nil })
+    XCTAssertNotEqual(host.interaction.source, Self.draft, "the hand edit is saved")
+    send("w", in: host)
+    send("w", in: host)
+    let submits = try logRecords(review).filter { $0["event"] == nil }
+    XCTAssertEqual(submits.count, 2)
+    XCTAssertTrue(submits.first?["manual_edit_diff"] is String, "the first send carries the hand edit")
+    XCTAssertTrue(submits.last?["manual_edit_diff"] is NSNull, "the second does not count it again")
+  }
+
   func testAPassIsSentOffTheMainThreadWhileTheBarSaysSending() throws {
     let fixture = try EditorFixture(Self.draft, opener: "block:claude")
     let host = fixture.host

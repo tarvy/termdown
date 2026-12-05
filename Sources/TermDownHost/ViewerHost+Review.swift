@@ -14,6 +14,7 @@ extension ViewerHost {
       return
     }
     reviewSession = (store, ReviewMarks())
+    reviewGeneration += 1
     perform(interaction.applyReviewStyle(reviewStyleSetting(), at: Self.now()))
     interaction.setReviewPass(store.nextPass() - 1)
     pinReviewAgent()
@@ -81,6 +82,28 @@ extension ViewerHost {
   func releaseReviewLock() {
     reviewSession?.store.releaseLock()
     reviewSession = nil
+    // Mark seqs belong to the review that made them: the next review numbers its marks from 1 again.
+    queuedMarkSends.removeAll()
+    markInFlight = nil
+  }
+
+  /// Whether a send started in review `generation` came back to that review, still on: only then may it change the
+  /// marks, end the review or show how it went.
+  func isCurrentReview(_ generation: Int) -> Bool {
+    reviewSession != nil && reviewGeneration == generation && interaction.review.isOn
+  }
+
+  /// How long quitting waits for a send in flight; Rex gives each of its calls 10 seconds.
+  static let sendSettleTimeout: TimeInterval = 30
+
+  /// Quitting or restarting while a send is on its way: wait for it here and run what it does on coming back, so a
+  /// send that reached the agent is recorded and its marks dropped before the marks file is written for the last time.
+  /// Nothing queued behind it starts.
+  func finishReviewSends() {
+    queuedMarkSends.removeAll()
+    guard let editor, editor.isSending else { return }
+    trace("review waiting for the send in flight")
+    if !editor.finishSends(timeout: Self.sendSettleTimeout) { trace("review send still running at exit") }
   }
 
   /// `D`: what changed since the last pass sent for this draft, written to the review store and shown in a Rex pane to
@@ -148,6 +171,7 @@ extension ViewerHost {
     // The queue is serial and this viewer holds the review lock, so `submit` writes the pass number taken here.
     let pass = store.nextPass()
     let about = store.about(pass: pass)
+    let generation = reviewGeneration
     perform(interaction.setReviewSending(.batch))
     editor.sendReview(
       prompt: {
@@ -155,19 +179,27 @@ extension ViewerHost {
           action: .finish, annotations: annotations, launchText: launchText, finalText: text, about: about)
         return AgentPrompt.review(draft: store.draft.path, edits: store.passEditsFile(pass).path, pass: pass)
       }, agent: ide?.reviewAgent,
-      completion: { [weak self] outcome in self?.passSent(outcome, pass: pass, store: store) })
+      completion: { [weak self] outcome in
+        self?.passSent(outcome, pass: pass, store: store, generation: generation)
+      })
   }
 
   /// A standard pass came back from the agent's pane: the messages and tab reports are the ones the synchronous send
-  /// gave.
-  func passSent(_ outcome: Result<ReviewSendResult, any Error>, pass: Int, store: ReviewStore) {
+  /// gave. One whose review has ended, or whose file is no longer shown, changes nothing here: its record was written
+  /// before the paste.
+  func passSent(_ outcome: Result<ReviewSendResult, any Error>, pass: Int, store: ReviewStore, generation: Int) {
     perform(interaction.setReviewSending(.idle))
+    switch outcome {
+    case .success(.sent), .success(.pasted), .success(.unreachable):
+      trace("review pass \(pass) finish \(store.passEditsFile(pass).path)")
+    default: break
+    }
+    guard isCurrentReview(generation) else {
+      sendNextMark()
+      return trace("review pass \(pass) came back after its review ended")
+    }
     guard case .success(let result) = outcome else {
       return perform(interaction.show("Could not write the review files", kind: .error, at: Self.now()))
-    }
-    switch result {
-    case .sent, .pasted, .unreachable: trace("review pass \(pass) finish \(store.passEditsFile(pass).path)")
-    default: break
     }
     switch result {
     case .sent(let title):
@@ -212,13 +244,16 @@ extension ViewerHost {
     var key: String { self == .batch ? "s" : "w" }
   }
 
-  /// What a speedy send writes once its paste lands.
+  /// What a speedy send writes once its paste lands, and the review it was sent from.
   struct SpeedyRecord: Sendable {
     let store: ReviewStore
     let annotations: [ReviewAnnotation]
     let launchText: String
     let finalText: String
     let about: ReviewAbout
+    let generation: Int
+    /// The one mark a `w` sent, as it was sent.
+    let mark: ReviewMark?
   }
 
   /// Speedy review's send: the marks go to the agent's pane inline as one message, and the pass files and log record
@@ -250,10 +285,14 @@ extension ViewerHost {
     let message = AgentPrompt.speedy(
       draft: store.draft.path, edits: store.passEditsFile(pass).path, annotations: annotations,
       hotkeys: interaction.reviewHotkeys)
+    // Each send's manual-edits diff starts where the last delivered one ended, so a hand edit is recorded once.
+    let launchText = interaction.review.lastSent ?? interaction.review.snapshot ?? text
+    var sent: ReviewMark?
+    if case .single(let seq) = send { sent = marks.marks.first { $0.seq == seq } }
     let record = SpeedyRecord(
-      store: store, annotations: annotations, launchText: interaction.review.snapshot ?? text, finalText: text,
-      about: store.about(pass: pass))
-    if case .single(let seq) = send { markInFlight = seq }
+      store: store, annotations: annotations, launchText: launchText, finalText: text, about: store.about(pass: pass),
+      generation: reviewGeneration, mark: sent)
+    markInFlight = sent
     perform(interaction.setReviewSending(send == .batch ? .batch : .single))
     editor.sendReview(
       prompt: { message }, agent: ide?.reviewAgent,
@@ -263,9 +302,12 @@ extension ViewerHost {
   static let markQueuedMessage = "Queued: it goes when the one before it is through"
   static let markOnItsWayMessage = "That mark is already on its way"
 
-  /// `w`: send this mark now, or after the send in flight comes back. A mark is queued once.
+  /// `w`: send this mark now, or after the send in flight comes back. A mark is queued once. The mark on its way can be
+  /// queued again only once it changed, so the new version follows the one the agent is getting.
   func sendMark(_ seq: Int) {
-    if markInFlight == seq || queuedMarkSends.contains(seq) {
+    let current = interaction.review.marks.marks.first { $0.seq == seq }
+    let unchangedInFlight = markInFlight.map { $0.seq == seq && current?.asksTheSame(as: $0) != false } ?? false
+    if unchangedInFlight || queuedMarkSends.contains(seq) {
       return perform(interaction.show(Self.markOnItsWayMessage, kind: .info, at: Self.now()))
     }
     queuedMarkSends.append(seq)
@@ -287,10 +329,30 @@ extension ViewerHost {
   }
 
   /// A speedy send came back. Delivered (`.sent`, or pasted but not submitted): record it as a pass and drop its marks.
-  /// Anything else: record nothing, keep the marks, and stop the queue, since the agent is not ready.
+  /// Anything else: record nothing, keep the marks, and stop the queue, since the agent is not ready. A send whose
+  /// review has ended, or whose file is no longer shown, is still recorded once delivered, but leaves the review now
+  /// shown alone; that review's own queue then goes on.
   func speedySent(_ outcome: Result<ReviewSendResult, any Error>, send: SpeedySend, record: SpeedyRecord) {
     markInFlight = nil
     perform(interaction.setReviewSending(.idle))
+    var delivered: (pass: Int, logged: Bool)?
+    switch outcome {
+    case .success(.sent), .success(.pasted(dialog: false)):
+      do {
+        let pass = try record.store.submit(
+          action: .finish, annotations: record.annotations, launchText: record.launchText,
+          finalText: record.finalText, about: record.about, style: .speedy, scope: send.scope)
+        trace("review speedy pass \(pass) \(send.scope.rawValue) \(record.store.passEditsFile(pass).path)")
+        delivered = (pass, true)
+      } catch {
+        delivered = (0, false)
+      }
+    default: break
+    }
+    guard isCurrentReview(record.generation) else {
+      trace("review speedy send came back after its review ended")
+      return sendNextMark()
+    }
     guard case .success(let result) = outcome else {
       queuedMarkSends.removeAll()
       return
@@ -302,25 +364,24 @@ extension ViewerHost {
     }
     switch result {
     case .sent, .pasted(dialog: false):
-      var logged = true
-      var pass = 0
-      do {
-        pass = try record.store.submit(
-          action: .finish, annotations: record.annotations, launchText: record.launchText,
-          finalText: record.finalText, about: record.about, style: .speedy, scope: send.scope)
-        trace("review speedy pass \(pass) \(send.scope.rawValue) \(record.store.passEditsFile(pass).path)")
-      } catch {
-        logged = false
-      }
+      let (pass, logged) = delivered ?? (0, false)
+      var changed = false
       switch send {
       case .batch: perform(interaction.reviewSubmitted(pass: pass))
-      case .single(let seq): perform(interaction.reviewMarkSent(seq: seq, pass: pass))
+      case .single(let seq):
+        if let mark = record.mark {
+          perform(
+            interaction.reviewMarkSent(mark, pass: pass, launchText: record.launchText, finalText: record.finalText))
+        }
+        // Changed while on its way and not already queued again: the new version waits for another w.
+        changed = interaction.review.marks.marks.contains { $0.seq == seq } && !queuedMarkSends.contains(seq)
       }
       if case .sent(let title) = result {
         let agent = (title ?? interaction.reviewAgent.title).map { " to \($0)" } ?? ""
         let text =
           switch send {
           case .batch: "\(Self.marks(record.annotations.count)) sent\(agent)"
+          case .single where changed: "Mark sent\(agent) as it was before your change: w sends the new version"
           case .single: "Mark sent\(agent): \(Self.left(interaction.review.marks.count))"
           }
         perform(interaction.show(text, kind: .success, at: Self.now()))

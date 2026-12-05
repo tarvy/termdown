@@ -150,6 +150,7 @@ extension ViewerInteraction {
     reviewPending = false
     review.isOn = true
     review.snapshot = source
+    review.lastSent = nil
     if let file, reviewClient?.file != file {
       reviewClient = (file, ReviewStore(draft: file).about(pass: nil).client)
     }
@@ -411,13 +412,21 @@ extension ViewerInteraction {
   }
 
   /// After the host sent one mark in speedy review: that mark leaves, the pass number moves on, and review stays on with
-  /// the snapshot and the other marks as they were.
-  public mutating func reviewMarkSent(seq: Int, pass: Int) -> [InteractionEffect] {
+  /// the snapshot and the other marks as they were. A mark retyped or given another note while it was on its way stays,
+  /// since the agent got the version `sent` holds. The hand edits the send recorded, from `launchText` to `finalText`,
+  /// move into the text the next send is diffed against.
+  public mutating func reviewMarkSent(
+    _ sent: ReviewMark, pass: Int, launchText: String, finalText: String
+  ) -> [InteractionEffect] {
     if pass > 0 { review.pass = pass }
-    guard let mark = review.marks.marks.first(where: { $0.seq == seq }) else { return [] }
+    let base = review.lastSent ?? review.snapshot ?? launchText
+    let merged = LineMerge.merge(base: Array(launchText.utf8), disk: Array(finalText.utf8), mine: Array(base.utf8))
+    review.lastSent = String(decoding: merged.text, as: UTF8.self)
+    guard let mark = review.marks.marks.first(where: { $0.seq == sent.seq }) else { return [] }
+    guard mark.asksTheSame(as: sent) else { return [] }
     let listed = marksList != nil
     let redraws = markRedraws([mark.range])
-    review.marks.remove(seq: seq)
+    review.marks.remove(seq: sent.seq)
     refreshMarksList()
     return redraws + (listed ? [.redrawAll] : []) + [.redrawStatusBar]
   }
@@ -433,6 +442,10 @@ extension ViewerInteraction {
     guard review.isOn, let snapshot = review.snapshot, old != new else { return }
     let merged = LineMerge.merge(base: old, disk: new, mine: Array(snapshot.utf8))
     review.snapshot = String(decoding: merged.text, as: UTF8.self)
+    if let lastSent = review.lastSent {
+      review.lastSent = String(
+        decoding: LineMerge.merge(base: old, disk: new, mine: Array(lastSent.utf8)).text, as: UTF8.self)
+    }
   }
 
   /// Redraws the bands under marks over source ranges, the way selection changes are redrawn.
@@ -515,6 +528,10 @@ extension ViewerInteraction {
       return jumpToListedMark(list.selected, at: now)
     case .escape, .char("M"):
       return closeMarksList()
+    case .char(let character)
+    where review.sending == .batch && ("xn".contains(character) || ("1"..."9").contains(character)):
+      // The pass on its way holds every mark and ends review when it lands, so a change made now would be lost.
+      return show(Self.sendingMessage, kind: .info, at: now)
     case .char("x"):
       return deleteListedMark(at: now)
     case .char("n"):
