@@ -274,8 +274,17 @@ extension ViewerInteraction {
 
   mutating func addMark(_ range: Range<Int>, hotkey: ReviewHotkey, note: String?, at now: UInt64) -> [InteractionEffect] {
     guard review.marks.add(range, type: hotkey.type, label: hotkey.label, note: note) != nil else { return [] }
-    // The mark is made, so the selection is spent; a repeated digit then asks for a new one.
-    let spent = edit == nil ? setSelection(nil) : []
+    // The mark is made, so the selection is spent; a repeated digit then asks for a new one. While editing, the caret
+    // stays where it was, so the next key types beside the marked text instead of over it.
+    var spent: [InteractionEffect] = []
+    if var session = edit {
+      if session.selection != nil { session.move(to: session.caret, extend: false) }
+      edit = session
+      editMarkJustMade = true
+      spent = syncEditOverlay(reveal: false)
+    } else {
+      spent = setSelection(nil)
+    }
     return markRedraws([range]) + spent + show("\(hotkey.label): \(marksCount)", kind: .info, at: now)
   }
 

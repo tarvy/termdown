@@ -113,8 +113,9 @@ final class AgentPromptTests: XCTestCase {
       - awkward: rephrase it so it reads cleanly, same meaning.
 
       Read each mark for what it asks. Answer a question in your reply and do not edit for it. Make only the edits the \
-      marks ask for, in the draft in place. Reply in a line or two per mark, then carry on with the conversation. Log, \
-      for reference only: /s/draft.md.pass-4.edits.json
+      marks ask for, in the draft in place, and change only the quoted text unless a note asks for more. Reply in a \
+      line or two per mark, then carry on with the conversation. termdown has already saved its own record of this \
+      send, so do not open or write it: /s/draft.md.pass-4.edits.json
 
 
       """)
@@ -130,6 +131,13 @@ final class AgentPromptTests: XCTestCase {
     XCTAssertFalse(one.contains("Review pass"))
     XCTAssertFalse(one.contains("agent-guide"))
     XCTAssertFalse(one.contains("skill"))
+  }
+
+  func testASpeedyQuoteKeepsTheSpacesAtItsEdges() {
+    let message = AgentPrompt.speedy(
+      draft: "/a/d.md", edits: "/s/e.json", annotations: [mark("delete", " simple\n", line: 2, seq: 1)],
+      hotkeys: ReviewHotkeys.load())
+    XCTAssertTrue(message.contains("1. delete, line 2:\n   >  simple\n\n"), "the space was part of the mark")
   }
 
   func testSpeedyQuotesAreClippedQuotedAndCannotEndThePaste() {

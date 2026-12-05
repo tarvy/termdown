@@ -177,6 +177,8 @@ public struct ViewerInteraction {
   var pendingLink: (range: Range<Int>, text: String)?
   /// The listed mark whose note the field is editing, when the field was opened from the marks list.
   var noteTargetSeq: Int?
+  /// While editing, a mark was the last thing made: the next key, if it is `w` or `s`, sends instead of typing.
+  var editMarkJustMade = false
 
   public init(geometry: ViewGeometry, typography: Typography, environment: InteractionEnvironment) {
     self.geometry = geometry

@@ -245,3 +245,14 @@ never frozen.
   listed under "Answered without an edit" instead of "Asked for, no change found". Asks without a note stay where they
   are.
 - **The example message** in this spec uses neutral text in place of a draft excerpt.
+
+## Settled after live testing
+
+A live run in Rex with Claude Code on Haiku drove `w`, Ctrl+Enter, a question note, `s` with two marks and a queued `w`. Changes made from it:
+
+- **Marking while editing.** A click on text starts editing, and in edit mode a digit marked the selection but left it selected, so the `w` that followed was typed over the marked text and autosaved. A mark made while editing now collapses the selection to the caret, so no key can replace the marked text, and the key right after the mark, if it is `w` or `s`, sends (as when viewing) instead of typing. A digit right after the mark says "Select text to mark", as when viewing. Any other key, a paste or a click ends that, and typing goes on as usual.
+- **The log line.** "Log, for reference only: <path>" drew attempts to write the file and a line about it in every reply. The closing paragraph now ends "termdown has already saved its own record of this send, so do not open or write it: <path>", and the guide says the same.
+- **Edits outside the mark.** The agent also reworded text next to a shorten mark. The rules now add "change only the quoted text unless a note asks for more", in the message and the guide.
+- **Quote edges.** A quoted passage loses only line breaks at its edges, not spaces, so a mark that starts with a space shows it.
+- Not changed: `termdown claude` from a development build opens the preview with the configured `termdownPath`, and `TERMDOWN_REVIEW_HOME` reaches only previews started from the same environment. Both are how test runs are set up, not speedy review behaviour.
+
