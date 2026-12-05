@@ -407,11 +407,50 @@ final class ReviewKeysTests: XCTestCase {
     select("three", in: &h)
     h.key(.char("2"))
     let snapshot = h.model.review.snapshot
-    h.run(h.model.reviewMarkSent(seq: h.model.review.marks.marks[0].seq, pass: 4))
+    let text = h.model.source
+    h.run(h.model.reviewMarkSent(h.model.review.marks.marks[0], pass: 4, launchText: text, finalText: text))
     XCTAssertTrue(h.model.review.isOn)
     XCTAssertEqual(marked(h), ["three"])
     XCTAssertEqual(h.model.review.pass, 4)
     XCTAssertEqual(h.model.review.snapshot, snapshot, "the snapshot stays")
+  }
+
+  func testAMarkRetypedOrRenotedWhileOnItsWayStays() {
+    var h = speedy("One two three.\n")
+    select("One", in: &h)
+    h.key(.char("1"))
+    let sent = h.model.review.marks.marks[0]
+    h.key(.char("M"))
+    h.key(.char("2"))
+    let text = h.model.source
+    h.run(h.model.reviewMarkSent(sent, pass: 1, launchText: text, finalText: text))
+    XCTAssertEqual(h.model.review.marks.marks.map(\.type), ["awkward"], "the agent got the old type; the new one stays")
+    XCTAssertEqual(h.model.review.pass, 1)
+  }
+
+  func testEachSentMarkMovesTheTextTheNextSendIsDiffedAgainst() {
+    var h = speedy("One two three.\n")
+    select("One", in: &h)
+    h.key(.char("1"))
+    let launch = "One two three.\n"
+    let typed = "One two three!\n"
+    h.run(h.model.reviewMarkSent(h.model.review.marks.marks[0], pass: 1, launchText: launch, finalText: typed))
+    XCTAssertEqual(h.model.review.lastSent, typed)
+    XCTAssertEqual(h.model.review.snapshot, launch, "the typed-edits overlay still counts from review start")
+  }
+
+  func testTheMarksListKeepsItsMarksAsTheyAreWhileAPassIsOnItsWay() {
+    var h = speedy("One two three.\n")
+    select("One", in: &h)
+    h.key(.char("1"))
+    h.key(.char("M"))
+    h.run(h.model.setReviewSending(.batch))
+    for key: Character in ["x", "2", "9", "n"] {
+      h.key(.char(key))
+      XCTAssertEqual(h.model.status.message?.text, "Sending…")
+    }
+    XCTAssertEqual(h.model.review.marks.marks.map(\.type), ["delete"])
+    XCTAssertNil(h.model.noteField)
   }
 
   func testWInTheMarksListSendsTheListedMarkAndTheListStays() {

@@ -60,6 +60,9 @@ public struct ReviewState: Equatable, Sendable {
   /// Fixed when review turns on: the setting, or speedy when termdown review --speedy asked.
   public var style = ReviewStyle.standard
   public var sending = ReviewSendState.idle
+  /// Speedy review: the text the last delivered send was recorded against, moved by outside writes as the snapshot is,
+  /// so the next send's manual-edits diff holds only the hand edits made since. Nil until a send is delivered.
+  public var lastSent: String?
 
   public init() {}
 }

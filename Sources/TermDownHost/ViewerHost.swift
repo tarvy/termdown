@@ -133,8 +133,11 @@ public final class ViewerHost {
   var agentScanInFlight = false
   /// Single marks waiting for the send in flight to come back, by press order, oldest first.
   var queuedMarkSends: [Int] = []
-  /// The single mark on its way now, so a second `w` on it is not queued again.
-  var markInFlight: Int?
+  /// The single mark on its way now, as it was sent, so a second `w` on it is not queued again unless it changed.
+  var markInFlight: ReviewMark?
+  /// Counts the reviews this viewer has started, so a send that comes back after its review ended, or after another
+  /// file loaded, leaves the review now shown alone.
+  var reviewGeneration = 0
   /// The Rex pane showing the changes since the last pass, while one is open.
   /// The Rex pane `D` opened, and the store of the draft it shows changes for.
   var changesPane: (block: String, store: ReviewStore)?
@@ -296,6 +299,9 @@ public final class ViewerHost {
 
   public func shutdown() {
     flushEdits()
+    // A restart comes here without the quit effect: a send in flight is finished, and the marks file matched to it.
+    finishReviewSends()
+    keepReviewSafe()
     releaseReviewLock()
     releaseDocumentReview()
     document?.close()
@@ -468,6 +474,7 @@ public final class ViewerHost {
       editor?.refreshEnvironment()
     case .quit:
       flushEdits()
+      finishReviewSends()
       keepReviewSafe()
       releaseReviewLock()
       closeChanges()
