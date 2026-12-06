@@ -1,0 +1,15 @@
+{
+  "forwards": [
+    {
+      "session_id": "session:sample-1",
+      "block_id": "block:sample-2",
+      "state": "active",
+      "direction": "remote",
+      "client": "client:sample-cli",
+      "client_label": "sample-mac",
+      "listen": "127.0.0.1:40001",
+      "connect": "127.0.0.1:40002",
+      "connections": 0
+    }
+  ]
+}

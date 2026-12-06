@@ -61,6 +61,69 @@ final class PDFSessionTests: XCTestCase {
 
   // MARK: Opening and scrolling
 
+  func remoteSession() throws -> PDFSession {
+    let session = try makeSession()
+    session.remote = RemoteOrigin(host: "build-host", path: "/home/sample/papers/spec.pdf")
+    connect(session)
+    return session
+  }
+
+  func testARemotePDFNamesTheRemoteFile() throws {
+    let session = try remoteSession()
+    XCTAssertEqual(session.status.fileName, "spec.pdf")
+    XCTAssertEqual(session.status.folder, "build-host:/h/s/papers", "abbreviated as in a remote Markdown preview")
+    let effects = key("p", session)
+    XCTAssertTrue(
+      effects.contains {
+        if case .writeClipboard(let text, _) = $0 { text == "/home/sample/papers/spec.pdf" } else { false }
+      })
+    XCTAssertEqual(session.status.message?.text, "Copied build-host:/home/sample/papers/spec.pdf")
+  }
+
+  func testARemotePDFGatesReviewAndAgentKeys() throws {
+    let host = "build-host"
+    let review = ViewerInteraction.remoteReviewMessage(host)
+    let cases: [(Key, String)] = [
+      (.char("m"), review), (.char("M"), review), (.char("s"), review), (.char("2"), review),
+      (.char("e"), ViewerInteraction.remoteEditMessage(host)), (.char("i"), ViewerInteraction.remoteEditMessage(host)),
+      (.char("a"), ViewerInteraction.remoteAgentMessage(host)),
+      (.char("A"), ViewerInteraction.remoteAgentMessage(host)),
+      (.command("l"), ViewerInteraction.remoteAgentMessage(host)),
+      (.char("D"), ViewerInteraction.remoteChangesMessage(host)),
+    ]
+    for (pressed, message) in cases {
+      let session = try remoteSession()
+      let effects = session.handle(.key(pressed), at: 1)
+      XCTAssertFalse(session.reviewIsOn, "\(pressed)")
+      XCTAssertFalse(effects.contains { if case .openAgentPicker = $0 { true } else { false } }, "\(pressed)")
+      XCTAssertEqual(session.status.message?.text, message, "\(pressed)")
+    }
+    let session = try remoteSession()
+    _ = session.startReview(at: 1)
+    XCTAssertFalse(session.reviewIsOn)
+    _ = session.requestReview(at: 1)
+    XCTAssertFalse(session.reviewIsOn)
+    XCTAssertEqual(session.status.message?.text, review)
+  }
+
+  func testClearingANoticeLeavesALaterMessage() throws {
+    let session = try remoteSession()
+    _ = session.show("spec.pdf was deleted on build-host; showing the last copy", kind: .info, at: 1)
+    _ = key("p", session)
+    XCTAssertTrue(session.clearMessage("spec.pdf was deleted on build-host; showing the last copy").isEmpty)
+    XCTAssertEqual(session.status.message?.text, "Copied build-host:/home/sample/papers/spec.pdf")
+    XCTAssertEqual(session.clearMessage("Copied build-host:/home/sample/papers/spec.pdf"), [.redrawStatusBar])
+    XCTAssertNil(session.status.message)
+  }
+
+  func testALocalPDFStillReviews() throws {
+    let session = try makeSession()
+    connect(session)
+    _ = key("m", session)
+    XCTAssertTrue(session.reviewIsOn)
+    XCTAssertEqual(session.status.fileName, "doc.pdf")
+  }
+
   func testOpensWithEveryPageLaidOut() throws {
     let session = try makeSession()
     XCTAssertEqual(session.pageCount, 3)

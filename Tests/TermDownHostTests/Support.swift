@@ -105,7 +105,8 @@ struct HostFixture {
     _ markdown: String, files: [String: String] = [:], start: Bool = true, themeQueryTimedOut: Bool = false,
     resolve: (@Sendable (TerminalColorSet) -> ResolvedTheme)? = nil,
     posterFrame: (@Sendable (URL) -> CGImage?)? = nil,
-    fetchRemote: (@Sendable (URL, @escaping @Sendable (Data?) -> Void) -> Void)? = nil
+    fetchRemote: (@Sendable (URL, @escaping @Sendable (Data?) -> Void) -> Void)? = nil,
+    log: @escaping @Sendable (String) -> Void = { _ in }
   ) throws {
     directory = try TestDirectory()
     file = try directory.write("main.md", markdown)
@@ -123,7 +124,7 @@ struct HostFixture {
         calls.record(colors)
         return resolve?(colors) ?? fallback
       },
-      watchesFiles: false)
+      log: log, watchesFiles: false)
     host = ViewerHost(
       size: testPaneSize, theme: fallback, themeQueryTimedOut: themeQueryTimedOut, services: services)
     if start { host.start(file: file, windowSize: testPaneSize) }

@@ -209,6 +209,17 @@ final class RexTargetTests: XCTestCase {
     XCTAssertFalse(isSameExecutable(other.path, real.path))
   }
 
+  func testViewArgumentsReadRemoteOriginAndNotice() {
+    let view = ViewArguments(["--remote-host", "build-host", "--remote-path", "/h/a b.md", "--notice", "hi", "/m/a.md"])
+    XCTAssertEqual(view?.remote, RemoteOrigin(host: "build-host", path: "/h/a b.md"))
+    XCTAssertEqual(view?.notice, "hi")
+    XCTAssertEqual(view?.file, "/m/a.md")
+    XCTAssertNil(ViewArguments(["--remote-host", "build-host", "/m/a.md"]), "host without path")
+    XCTAssertNil(ViewArguments(["--remote-path", "/h/a.md", "/m/a.md"]), "path without host")
+    XCTAssertNil(ViewArguments(["/m/a.md"])?.remote)
+    XCTAssertEqual(RemoteOrigin.reviewNotice(host: "build-host"), "Review isn't available for files on build-host yet")
+  }
+
   func testViewArgumentsAcceptOptionalThemeSourceAndOpenerBlocks() {
     XCTAssertEqual(ViewArguments(["/tmp/a.md"])?.file, "/tmp/a.md")
     XCTAssertEqual(ViewArguments(["/tmp/a.md"])?.origin, ViewerOrigin())

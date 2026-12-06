@@ -11,18 +11,73 @@ public enum RexFindBinding {
 
   public static let lua = """
     \(beginMarker)
-    local function termdown_pane(block)
+    -- The label of the server termdown last found `session` on, from its server cache; nil for a session on this Mac
+    -- or one termdown does not know. `pane-files` and `open` write the entry before any relay pane exists, so a
+    -- session the cache does not know holds no termdown pane.
+    local function termdown_cached_label(session)
+      if session == nil then return nil end
+      local file = io.open((os.getenv("HOME") or "") .. "/Library/Caches/termdown/servers.json", "r")
+      if file == nil then return nil end
+      local text = file:read("*a")
+      file:close()
+      local ok, cache = pcall(rex.json.decode, text)
+      if not ok or type(cache) ~= "table" or type(cache.sessions) ~= "table" or type(cache.servers) ~= "table" then
+        return nil
+      end
+      local entry = cache.sessions[session]
+      if type(entry) ~= "table" or type(entry.instance) ~= "string" then return nil end
+      local known = cache.servers[entry.instance]
+      if type(known) ~= "table" or type(known.label) ~= "string" or known.label == "" then return nil end
+      return known.label
+    end
+
+    -- A pane on another server: the action's rex.block.call reaches only this Mac's server. Ask only the server the
+    -- cache names for the session (never every server); rex.server(label).block.call needs the session attached
+    -- first. rex.server raises for a label Rex no longer knows, so every call is guarded.
+    local function termdown_remote_call(method, params, session)
+      local label = termdown_cached_label(session)
+      if label == nil then return nil end
+      local ok, server = pcall(rex.server, label)
+      if not ok or server == nil then return nil end
+      local attached, _, attach_err = pcall(server.call, "session.attach", { session_id = session })
+      if not attached or attach_err ~= nil then return nil end
+      local called, result, err = pcall(server.block.call, "com.superlogical.terminal", method, params)
+      if called and err == nil and result ~= nil then return result, server end
+      return nil
+    end
+
+    local function termdown_label(block)
+      local listed = rex.session.list_blocks{}
+      for _, entry in ipairs((listed or {}).blocks or {}) do
+        if entry.block_id == block then return entry.label end
+      end
+      return nil
+    end
+
+    -- Returns is_termdown, server (server is nil for a block on this Mac). A relay pane runs python3 under the label
+    -- termdown, so a local python pane with that label counts; a remote one must be named termdown.
+    local function termdown_pane(block, session)
       if block == nil then return false end
       local terminal = "com.superlogical.terminal"
       local process = rex.block.call(terminal, "process", { block_id = block })
       if process ~= nil then
-        return process.foreground ~= nil and process.foreground.name == "termdown"
+        local name = process.foreground ~= nil and process.foreground.name or nil
+        if name == "termdown" then return true end
+        if name == "python3" or name == "python" then return termdown_label(block) == "termdown" end
+        return false
       end
-      local listed = rex.session.list_blocks{}
-      for _, entry in ipairs((listed or {}).blocks or {}) do
-        if entry.block_id == block then return entry.label == "termdown" end
+      local remote, server = termdown_remote_call("process", { block_id = block, session_id = session }, session)
+      if remote ~= nil then
+        return remote.foreground ~= nil and remote.foreground.name == "termdown", server
       end
-      return false
+      return termdown_label(block) == "termdown"
+    end
+
+    local function termdown_block_write(server, block, session, data)
+      if server ~= nil then
+        return server.block.call("com.superlogical.terminal", "write", { block_id = block, session_id = session, data = data })
+      end
+      return rex.block.call("com.superlogical.terminal", "write", { block_id = block, data = data })
     end
 
     rex.action{
@@ -30,9 +85,9 @@ public enum RexFindBinding {
       title = "Find (TermDown aware)",
       description = "Opens TermDown's find in a TermDown pane and Rex's Find everywhere else.",
       run = function(ctx, args)
-        if termdown_pane(ctx.block_id) then
-          local _, err = rex.block.call(
-            "com.superlogical.terminal", "write", { block_id = ctx.block_id, data = "\\27[102;9u" })
+        local is_termdown, server = termdown_pane(ctx.block_id, ctx.session_id)
+        if is_termdown then
+          local _, err = termdown_block_write(server, ctx.block_id, ctx.session_id, "\\27[102;9u")
           if err == nil then return { target = "termdown" } end
         end
         rex.client.queue("client.find.open")
@@ -68,7 +123,8 @@ public enum RexFindBinding {
 
     -- The termdown pane to act on: the focused one, else the only one in the session.
     local function termdown_target(ctx)
-      if termdown_pane(ctx.block_id) then return ctx.block_id end
+      local is_termdown, server = termdown_pane(ctx.block_id, ctx.session_id)
+      if is_termdown then return ctx.block_id, server end
       local listed = rex.session.list_blocks{}
       local found = {}
       for _, entry in ipairs((listed or {}).blocks or {}) do
@@ -76,12 +132,12 @@ public enum RexFindBinding {
       end
       if #found > 1 then error("focus a termdown pane first; " .. #found .. " are open", 0) end
       if #found == 0 then error("no termdown pane is open", 0) end
-      return found[1]
+      return found[1], nil
     end
 
     local function termdown_write(ctx, data)
-      local target = termdown_target(ctx)
-      local _, err = rex.block.call("com.superlogical.terminal", "write", { block_id = target, data = data })
+      local target, server = termdown_target(ctx)
+      local _, err = termdown_block_write(server, target, ctx.session_id, data)
       if err ~= nil then error(err, 0) end
       return { target = "termdown" }
     end
@@ -144,15 +200,20 @@ public enum RexFindBinding {
           argv[#argv + 1] = "--session"
           argv[#argv + 1] = ctx.session_id
         end
-        local found, failure = rex.exec(argv, { timeout = 15 })
+        local found, failure = rex.exec(argv, { timeout = 12 })
         if found == nil then error("termdown: " .. tostring(failure), 0) end
         if not found.ok then error(found.stderr ~= "" and found.stderr or "termdown pane-files failed", 0) end
         local decoded = rex.json.decode(found.stdout)
         local files = (type(decoded) == "table" and decoded.files) or {}
-        if args.list then return { files = files } end
+        local server = nil
+        if type(decoded) == "table" and type(decoded.server) == "table" and type(decoded.server.label) == "string"
+          and decoded.server.label ~= "" then
+          server = decoded.server
+        end
+        if args.list then return { files = files, server = server } end
         if #files == 0 then error("no Markdown file is named in this pane or its Claude Code session", 0) end
 
-        local review = not args.open
+        local review = not args.open and server == nil
         local path = files[1].path
         local toggle = "termdown:toggle"
         while #files > 1 and not args.first do
@@ -162,7 +223,7 @@ public enum RexFindBinding {
               id = file.path, title = termdown_file_title(file.path), subtitle = termdown_near_folders(file.path),
               detail = file.why, icon = "document",
             }
-            if index == 1 then
+            if index == 1 and server == nil then
               items[#items + 1] = {
                 id = toggle, title = review and "Open without review instead" or "Review instead",
                 subtitle = "Switches what choosing a file does", icon = "gear",
@@ -182,9 +243,25 @@ public enum RexFindBinding {
           review = not review
         end
 
-        local command = review and "review" or "open"
-        local result, problem = rex.exec(
-          { termdown, command, path }, { env = { REX_BLOCK = block, REX_SESSION = ctx.session_id }, timeout = 20 })
+        -- On a remote pane review is not available yet; `review --server` opens the preview and says so in its bar,
+        -- unless the caller asked only to open.
+        local command = (review or (server ~= nil and not args.open)) and "review" or "open"
+        local argv = { termdown, command }
+        local options = { timeout = 15 }
+        if server ~= nil then
+          argv[#argv + 1] = "--server"
+          argv[#argv + 1] = server.label
+          argv[#argv + 1] = "--block"
+          argv[#argv + 1] = block
+          if ctx.session_id ~= nil then
+            argv[#argv + 1] = "--session"
+            argv[#argv + 1] = ctx.session_id
+          end
+        else
+          options.env = { REX_BLOCK = block, REX_SESSION = ctx.session_id }
+        end
+        argv[#argv + 1] = path
+        local result, problem = rex.exec(argv, options)
         if result == nil then error("termdown: " .. tostring(problem), 0) end
         if not result.ok then error(result.stderr ~= "" and result.stderr or result.stdout, 0) end
         return { opened = path, command = command, candidates = #files }

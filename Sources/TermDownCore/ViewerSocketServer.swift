@@ -50,11 +50,18 @@ public final class ViewerStatus: @unchecked Sendable {
   private var file: URL?
   private var agents: [String] = []
   private var agentPIDs: [Int32] = []
+  private let remoteHost: String?
+  private let remotePath: String?
 
-  public init(file: URL? = nil, opener: String?, openedAt: Double = Date().timeIntervalSince1970) {
+  public init(
+    file: URL? = nil, opener: String?, openedAt: Double = Date().timeIntervalSince1970, remoteHost: String? = nil,
+    remotePath: String? = nil
+  ) {
     self.file = file
     self.opener = opener
     self.openedAt = openedAt
+    self.remoteHost = remoteHost
+    self.remotePath = remotePath
   }
 
   public func show(_ file: URL) {
@@ -71,7 +78,9 @@ public final class ViewerStatus: @unchecked Sendable {
 
   public var state: ViewerState {
     lock.withLock {
-      ViewerState(file: file?.path, openedAt: openedAt, opener: opener, agents: agents, agentPIDs: agentPIDs)
+      ViewerState(
+        file: file?.path, openedAt: openedAt, opener: opener, agents: agents, agentPIDs: agentPIDs,
+        remoteHost: remoteHost, remotePath: remotePath)
     }
   }
 }
@@ -82,6 +91,7 @@ public final class ViewerSocketServer: @unchecked Sendable {
   private let onOpen: (URL) -> Void
   private let onTheme: () -> Void
   private let onReview: (URL) -> Void
+  private let onNotice: (String?) -> Void
   private let onEditor: (EditorMessage) -> Void
   private let buffersDirectory: URL?
   private let descriptor: Int32
@@ -97,7 +107,7 @@ public final class ViewerSocketServer: @unchecked Sendable {
   public init(
     socket: URL, status: ViewerStatus? = nil, buffersDirectory: URL? = nil, onOpen: @escaping (URL) -> Void,
     onTheme: @escaping () -> Void = {}, onReview: @escaping (URL) -> Void = { _ in },
-    onEditor: @escaping (EditorMessage) -> Void = { _ in }
+    onEditor: @escaping (EditorMessage) -> Void = { _ in }, onNotice: @escaping (String?) -> Void = { _ in }
   ) throws {
     socketURL = socket
     self.status = status
@@ -105,6 +115,7 @@ public final class ViewerSocketServer: @unchecked Sendable {
     self.onTheme = onTheme
     self.onReview = onReview
     self.onEditor = onEditor
+    self.onNotice = onNotice
     self.buffersDirectory = buffersDirectory
     try FileManager.default.createDirectory(
       at: socket.deletingLastPathComponent(), withIntermediateDirectories: true,
@@ -178,6 +189,8 @@ public final class ViewerSocketServer: @unchecked Sendable {
     case .open(let url): onOpen(url)
     case .theme: onTheme()
     case .review(let url): onReview(url)
+    case .notice(let text): onNotice(text)
+    case .clearNotice: onNotice(nil)
     case .state: reply(client)
     case nil: break
     }

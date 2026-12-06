@@ -74,6 +74,9 @@ public struct ViewerInteraction {
   public internal(set) var file: URL?
   /// Roots the copied path is made relative to, outermost first (the opener's folder, then git roots).
   public var workspaceFolders: [String] = []
+  /// Set when the preview mirrors a file on another host: editing, review and agents are off, and the status bar and
+  /// copied path name the remote file.
+  public var remote: RemoteOrigin?
   public internal(set) var source = "" {
     didSet {
       if !review.marks.isEmpty, source != oldValue {
@@ -218,9 +221,26 @@ public struct ViewerInteraction {
     return prefix + (shortened + [last]).joined(separator: "/")
   }
 
+  public static func remoteEditMessage(_ host: String) -> String { "Editing files on \(host) isn't available yet" }
+  public static func remoteReviewMessage(_ host: String) -> String { RemoteOrigin.reviewNotice(host: host) }
+  public static func remoteAgentMessage(_ host: String) -> String {
+    "Agents can't pair with a preview of a file on \(host) yet"
+  }
+  public static func remoteChangesMessage(_ host: String) -> String {
+    "Changes since the last pass need review, which isn't available for files on \(host) yet"
+  }
+  public static func remoteLinkMessage(_ host: String) -> String {
+    "That file is on \(host): open it with Cmd-Shift-R in a pane that names it"
+  }
+
   public var status: StatusBarContent {
-    let name = file?.lastPathComponent ?? ""
-    let folder = file.map { Self.abbreviatedFolder($0.deletingLastPathComponent().path) }
+    var name = file?.lastPathComponent ?? ""
+    var folder = file.map { Self.abbreviatedFolder($0.deletingLastPathComponent().path) }
+    if let remote {
+      let remotePath = remote.path as NSString
+      name = remotePath.lastPathComponent
+      folder = remote.host + ":" + Self.abbreviatedFolder(remotePath.deletingLastPathComponent, home: "")
+    }
     var shown = message?.message
     if noteField != nil, pendingLink != nil { shown = StatusMessage(Self.linkPrompt) }
     if let confirm { shown = StatusMessage(confirm.prompt) }
@@ -958,6 +978,13 @@ public struct ViewerInteraction {
       case .info, .find: timing.infoNanoseconds
       }
     message = TimedMessage(message: StatusMessage(text, kind: kind), expires: now + duration)
+    return [.redrawStatusBar]
+  }
+
+  /// Takes the message back when it still reads `text`; a later message stays.
+  public mutating func clearMessage(_ text: String) -> [InteractionEffect] {
+    guard message?.message.text == text else { return [] }
+    message = nil
     return [.redrawStatusBar]
   }
 

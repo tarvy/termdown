@@ -1,0 +1,13 @@
+{
+  "results": [
+    {
+      "query": "session:sample-1",
+      "status": "resolved",
+      "target": {
+        "kind": "session",
+        "session_id": "session:sample-1",
+        "label": "sample"
+      }
+    }
+  ]
+}
