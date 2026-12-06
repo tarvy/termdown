@@ -81,6 +81,14 @@ final class ReviewStoreTests: XCTestCase {
     XCTAssertEqual(ReviewStore.directoryName(for: URL(fileURLWithPath: "/x/.md")).prefix(4), ".md-")
   }
 
+  func testCustomerParentIsCustomersOrEndsInDashCustomers() {
+    XCTAssertTrue(ReviewAbout.isCustomerParent("customers"))
+    XCTAssertTrue(ReviewAbout.isCustomerParent("01-customers"))
+    XCTAssertTrue(ReviewAbout.isCustomerParent("Customers"))
+    XCTAssertFalse(ReviewAbout.isCustomerParent("customers-old"))
+    XCTAssertFalse(ReviewAbout.isCustomerParent("mycustomers"))
+  }
+
   func testAboutNamesTheClientAndWhatTheDraftPertainsTo() throws {
     _ = try write(
       "---\nschema_version: 1\ncompany: acme\nengagement: assessment\nstarted: YYYY-MM-DD\n---\n",
