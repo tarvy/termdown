@@ -479,7 +479,12 @@ public struct ReviewAbout: Equatable, Sendable, Encodable {
 
   static let clientKeys = ["client", "customer"]
   static let aboutKeys = ["about", "re", "subject"]
-  static let customerParents: Set<String> = ["01-customers", "customers"]
+  /// A folder that holds one folder per client: `customers`, or a name ending in `-customers` (a numbered prefix such as
+  /// `01-customers` keeps a notes tree sorted).
+  static func isCustomerParent(_ folder: String) -> Bool {
+    let folder = folder.lowercased()
+    return folder == "customers" || folder.hasSuffix("-customers")
+  }
   static let overviewKinds = ["customer": "client", "project": "project"]
   static let maxWalk = 12
   static let frontmatterMax = 8192
@@ -638,7 +643,7 @@ public struct ReviewAbout: Equatable, Sendable, Encodable {
 
   static func nestedEngagement(_ dir: URL) -> Bool {
     let parent = dir.deletingLastPathComponent()
-    return !customerParents.contains(name(parent)) && customerParents.contains(name(parent.deletingLastPathComponent()))
+    return !isCustomerParent(name(parent)) && isCustomerParent(name(parent.deletingLastPathComponent()))
   }
 
   static func engagementLabel(_ dir: URL, _ fm: [String: String]) -> String {
@@ -659,7 +664,7 @@ public struct ReviewAbout: Equatable, Sendable, Encodable {
       if isEngagementManifest(fm) || fm["type"].map({ overviewKinds[$0] != nil }) == true {
         return (dir, fm, "overview.md")
       }
-      if customerParents.contains(name(dir.deletingLastPathComponent())) { return (dir, fm, "folder name") }
+      if isCustomerParent(name(dir.deletingLastPathComponent())) { return (dir, fm, "folder name") }
     }
     return nil
   }
