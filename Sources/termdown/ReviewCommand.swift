@@ -22,6 +22,8 @@ enum ReviewCommand {
         previewHere: ownTab.here, connected: ownTab.connected, pane: caller?.block, staleBlock: caller?.staleBlock)
       print(check.text, terminator: "")
       exit(check.status)
+    case .success(let review) where review.speedy && DocumentKind(url: URL(fileURLWithPath: review.file)) == .pdf:
+      fail("termdown review --speedy takes Markdown drafts: review \(review.file) without --speedy", status: 64)
     case .success(let review) where review.remote.server != nil:
       do {
         // The preview opens without review, and its bar says so.
@@ -31,7 +33,7 @@ enum ReviewCommand {
           exit(0)
         }
         // This Mac's own server: the ordinary local review.
-        runLocal(ReviewArguments(file: review.file))
+        runLocal(ReviewArguments(file: review.file, speedy: review.speedy))
       } catch {
         fail("\(error)", status: 1)
       }
@@ -54,7 +56,8 @@ enum ReviewCommand {
         lock: paths.openLock, open: { try OpenCommand.open(prepared, requiresBlock: true) },
         deliver: { block in
           deliverWithRetry(window: reviewDeliveryWindow) {
-            ViewerSocketClient.sendReview(path: prepared.file.path, to: paths.viewerSocket(block: block))
+            ViewerSocketClient.sendReview(
+              path: prepared.file.path, speedy: review.speedy, to: paths.viewerSocket(block: block))
           }
         })
       switch delivery {

@@ -258,6 +258,8 @@ public final class EditorCoordinator {
   nonisolated let work: EditorWork
   let watches: PaneWatches?
   private var isShutDown = false
+  /// Review sends not yet handed back, oldest first.
+  private var sendsInFlight: [ReviewSend] = []
 
   public init(context: EditorContext, system: EditorSystem = EditorSystem()) {
     self.context = context
@@ -359,6 +361,44 @@ public final class EditorCoordinator {
   /// at an idle, empty prompt, so a refused pass writes nothing.
   public func sendReview(prompt: @escaping () throws -> String, agent: ConnectedAgent?) rethrows -> ReviewSendResult {
     try work.sendReview(prompt: prompt, agent: agent)
+  }
+
+  /// `sendReview` on the editor queue, so the preview keeps drawing while Rex is asked. `completion` runs on the main
+  /// queue with the result, or with the error `prompt` threw, once: from the queue's hand-back, or earlier from
+  /// `finishSends` when the preview is going. The queue is serial, so sends never overlap.
+  public func sendReview(
+    prompt: @escaping @Sendable () throws -> String, agent: ConnectedAgent?,
+    completion: @escaping @MainActor @Sendable (Result<ReviewSendResult, any Error>) -> Void
+  ) {
+    let send = ReviewSend(completion: completion)
+    sendsInFlight.append(send)
+    queue.async { [work] in
+      send.finish(Result { try work.sendReview(prompt: prompt, agent: agent) })
+      DispatchQueue.main.async { MainActor.assumeIsolated { [self] in complete(send) } }
+    }
+  }
+
+  /// A review send is on the editor queue, or back from it with its completion still to run.
+  public var isSending: Bool { !sendsInFlight.isEmpty }
+
+  /// The preview is quitting or restarting: wait for the sends still on the queue, up to `timeout`, and run their
+  /// completions here, oldest first, so a send that reached the agent is recorded before the process goes. Waits on
+  /// each send rather than on the queue, since queue work can wait on the main queue. False when one was still running
+  /// at the deadline; its completion is then never run.
+  @discardableResult
+  public func finishSends(timeout: TimeInterval) -> Bool {
+    let deadline = DispatchTime.now() + timeout
+    while let send = sendsInFlight.first {
+      guard send.wait(until: deadline) else { return false }
+      complete(send)
+    }
+    return true
+  }
+
+  private func complete(_ send: ReviewSend) {
+    guard let index = sendsInFlight.firstIndex(where: { $0 === send }), let result = send.result else { return }
+    sendsInFlight.remove(at: index)
+    send.completion(result)
   }
 
   /// Finds the live pane `agent` runs in, or shows it. It asks Rex, so call it off the main queue.
@@ -1087,5 +1127,38 @@ final class EditorWork: @unchecked Sendable {
       system.log("editor: could not \(action): \(error)")
       return false
     }
+  }
+}
+
+/// One review send: the result the editor queue sets once Rex is through, which the main queue can wait for.
+final class ReviewSend: @unchecked Sendable {
+  let completion: @MainActor @Sendable (Result<ReviewSendResult, any Error>) -> Void
+  private let lock = NSLock()
+  private let done = DispatchSemaphore(value: 0)
+  private var stored: Result<ReviewSendResult, any Error>?
+
+  init(completion: @escaping @MainActor @Sendable (Result<ReviewSendResult, any Error>) -> Void) {
+    self.completion = completion
+  }
+
+  var result: Result<ReviewSendResult, any Error>? {
+    lock.lock()
+    defer { lock.unlock() }
+    return stored
+  }
+
+  func finish(_ result: Result<ReviewSendResult, any Error>) {
+    lock.lock()
+    stored = result
+    lock.unlock()
+    done.signal()
+  }
+
+  /// Whether the result is in by `deadline`.
+  func wait(until deadline: DispatchTime) -> Bool {
+    if result != nil { return true }
+    guard done.wait(timeout: deadline) == .success else { return false }
+    done.signal()
+    return true
   }
 }

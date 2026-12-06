@@ -74,6 +74,7 @@ enum ViewCommand {
     host.workspaceFolders = workspaceFolders
     let settings = SettingsStore.load(paths)
     host.agentCommand = settings.agent
+    host.reviewStyleSetting = { SettingsStore.load(paths).reviewStyle }
     host.onDocumentShown = { status.show($0) }
     host.setEditMode(settings.editMode)
     // A file mirrored from another host has no local editor, agents or IDE bridge: the interaction gates those.

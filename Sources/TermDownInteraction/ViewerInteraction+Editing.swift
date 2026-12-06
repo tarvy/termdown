@@ -24,6 +24,8 @@ extension ViewerInteraction {
     guard file != nil, edit == nil else { return [] }
     // A remote preview shows a mirror copy; an edit there would be lost at the next pull, so no route may start one.
     if let remote { return show(Self.remoteEditMessage(remote.host), kind: .info, at: now) }
+    // The agent is about to edit the draft for the pass on its way, so typed edits wait for it to land.
+    if review.sending == .batch { return show(Self.sendingMessage, kind: .info, at: now) }
     if let editRefusal { return show(editRefusal, kind: .error, at: now) }
     if liveBuffer || (editorLink?.syncsLive ?? false) {
       return show("Editing in place is off while an editor syncs this file live", kind: .error, at: now)
@@ -86,6 +88,7 @@ extension ViewerInteraction {
     caretRect = nil
     pendingExit = false
     editConflict = false
+    editMarkJustMade = false
     let old = overlay.caret
     overlay.caret = nil
     overlay.selection = nil
@@ -224,6 +227,16 @@ extension ViewerInteraction {
   // MARK: Keys
 
   mutating func handleEditing(key: Key, at now: UInt64) -> [InteractionEffect] {
+    // Mark, then press w (or s): the habit from viewing, so right after a mark those keys send rather than type.
+    let justMarked = editMarkJustMade
+    editMarkJustMade = false
+    if justMarked, key == .char("w") { return restartBlink(at: now) + sendOneMark(at: now) }
+    if justMarked, key == .char("s") { return restartBlink(at: now) + submitReview(at: now) }
+    // A repeated digit asks for a new selection, as when viewing, instead of typing beside the mark.
+    if justMarked, case .char(let digit) = key, ("1"..."9").contains(digit), review.isOn, reviewSelection == nil {
+      editMarkJustMade = true
+      return show("Select text to mark", kind: .info, at: now)
+    }
     let effects = handleEditingKey(key, at: now)
     return restartBlink(at: now) + effects
   }
@@ -381,6 +394,7 @@ extension ViewerInteraction {
 
   mutating func handleEditing(paste text: String, at now: UInt64 = 0) -> [InteractionEffect] {
     guard var session = edit else { return [] }
+    editMarkJustMade = false
     blinkDeadline = now + timing.blinkNanoseconds
     caretShown = true
     session.paste(text)
@@ -491,6 +505,7 @@ extension ViewerInteraction {
 
   /// A click (or drag) in edit mode places the caret (or selects) in source terms once the button is up.
   mutating func editingReleased(press current: Press) -> [InteractionEffect] {
+    editMarkJustMade = false
     guard layoutIsCurrent, var session = edit, let layout else { return [] }
     let prepared = layout.prepared
     if let selection = overlay.selection, !selection.isEmpty, current.moved || clicks?.count ?? 1 > 1 {

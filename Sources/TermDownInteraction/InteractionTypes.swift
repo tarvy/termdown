@@ -38,8 +38,16 @@ public enum InteractionEffect: Equatable {
   case reviewLaunched
   /// `s`: write the edits file and the log record, then hand the pass to the agent.
   case submitReview
+  /// `w` in speedy review (or Ctrl+Enter in the note dialog): send the mark with this press order now. The host drops
+  /// it from the marks once it is sent; review stays on.
+  case sendMark(seq: Int)
   /// `D` while reviewing: the host works out what changed since the last pass and shows it in a pane beside the preview.
   case showChanges
+}
+
+/// Whether a send is on its way to the agent's pane, and whether it carries every mark (`s`) or one (`w`).
+public enum ReviewSendState: Equatable, Sendable {
+  case idle, single, batch
 }
 
 /// A review pass over the shown file: whether review mode is on, its marks, and the source at review start or
@@ -49,6 +57,12 @@ public struct ReviewState: Equatable, Sendable {
   public var marks = ReviewMarks()
   public var snapshot: String?
   public var pass = 0
+  /// Fixed when review turns on: the setting, or speedy when termdown review --speedy asked.
+  public var style = ReviewStyle.standard
+  public var sending = ReviewSendState.idle
+  /// Speedy review: the text the last delivered send was recorded against, moved by outside writes as the snapshot is,
+  /// so the next send's manual-edits diff holds only the hand edits made since. Nil until a send is delivered.
+  public var lastSent: String?
 
   public init() {}
 }

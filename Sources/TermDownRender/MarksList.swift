@@ -46,10 +46,13 @@ public struct MarksListContent: Equatable, Sendable {
   public var selected: Int
   /// The pass the marks are for.
   public var pass: Int
+  /// Speedy review: `w` sends the listed mark.
+  public var sends: Bool
 
-  public init(rows: [MarksListRow], selected: Int = 0, pass: Int) {
+  public init(rows: [MarksListRow], selected: Int = 0, pass: Int, sends: Bool = false) {
     self.rows = rows
     self.pass = pass
+    self.sends = sends
     self.selected = min(max(selected, 0), max(rows.count - 1, 0))
   }
 }
@@ -58,6 +61,9 @@ public struct MarksListContent: Equatable, Sendable {
 public struct MarksList {
   public static let footer =
     "\u{2191}\u{2193} move \u{00B7} Enter jump \u{00B7} x delete \u{00B7} 1-9 retype \u{00B7} n note \u{00B7} Esc close"
+  public static let speedyFooter =
+    "\u{2191}\u{2193} move \u{00B7} Enter jump \u{00B7} x delete \u{00B7} 1-9 retype \u{00B7} n note \u{00B7} w send"
+    + " \u{00B7} Esc close"
 
   public static func header(_ content: MarksListContent) -> String {
     "Marks \u{00B7} \(content.rows.count) \u{00B7} pass \(content.pass)"
@@ -81,7 +87,7 @@ public struct MarksList {
   func panelWidth(in area: CGRect) -> CGFloat { max(min(points(560), area.width - margin * 2), 0) }
 
   func footerLines(width: CGFloat) -> [String] {
-    wrapped(Self.footer, font: textFont, width: width - inset * 2, maximumLines: 2)
+    wrapped(content.sends ? Self.speedyFooter : Self.footer, font: textFont, width: width - inset * 2, maximumLines: 2)
   }
 
   /// How many rows fit under the header and above the footer.

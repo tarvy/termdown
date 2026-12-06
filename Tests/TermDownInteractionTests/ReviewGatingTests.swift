@@ -1,4 +1,6 @@
 import Foundation
+import TermDownCore
+import TermDownRender
 import XCTest
 
 @testable import TermDownInteraction
@@ -539,5 +541,97 @@ final class ReviewGatingTests: XCTestCase {
     h.run(h.model.open(Self.otherURL))
     h.connectAgent()
     XCTAssertFalse(h.model.review.isOn)
+  }
+
+  // MARK: termdown review --speedy
+
+  static var guideURL: URL { URL(fileURLWithPath: "/docs/guide.md") }
+
+  func testASpeedyRequestDeclinedAtTheDiscardPromptLeavesTheNextReviewStandard() {
+    var h = Harness(Self.guide, files: ["/docs/other.md": Self.other])
+    startAndMark(&h)
+    h.run(h.model.openForReview(Self.otherURL, style: .speedy, at: h.now))
+    XCTAssertEqual(h.model.reviewStyleRequest, .speedy)
+    h.key(.char("n"))
+    XCTAssertNil(h.model.reviewStyleRequest)
+    h.key(.char("m"))
+    h.key(.char("y"))
+    h.key(.char("m"))
+    XCTAssertTrue(h.model.review.isOn)
+    h.run(h.model.applyReviewStyle(.standard, at: h.now))
+    XCTAssertEqual(h.model.review.style, .standard, "the refused request does not reach the reviewer's own review")
+  }
+
+  func testAPlainRequestReplacesAWaitingSpeedyOne() {
+    var h = Harness(Self.guide)
+    h.run(h.model.openForReview(Self.guideURL, style: .speedy, at: h.now))
+    XCTAssertTrue(h.model.reviewPending)
+    XCTAssertEqual(h.model.reviewStyleRequest, .speedy)
+    h.run(h.model.openForReview(Self.guideURL, at: h.now))
+    XCTAssertNil(h.model.reviewStyleRequest, "the newest termdown review wins")
+    h.connectAgent()
+    h.run(h.model.applyReviewStyle(.standard, at: h.now))
+    XCTAssertEqual(h.model.review.style, .standard)
+  }
+
+  func testASpeedyRequestForAnotherFileSurvivesItsLoad() {
+    var h = Harness(Self.guide, files: ["/docs/other.md": Self.other])
+    h.run(h.model.openForReview(Self.otherURL, style: .speedy, at: h.now))
+    XCTAssertEqual(h.model.file?.lastPathComponent, "other.md")
+    XCTAssertEqual(h.model.reviewStyleRequest, .speedy)
+    h.connectAgent()
+    XCTAssertTrue(h.model.review.isOn)
+    h.run(h.model.applyReviewStyle(.standard, at: h.now))
+    XCTAssertEqual(h.model.review.style, .speedy)
+  }
+
+  func testAFileThatCannotBeReadDropsTheSpeedyRequest() {
+    var h = Harness(Self.guide)
+    h.connectAgent()
+    h.run(h.model.openForReview(Self.otherURL, style: .speedy, at: h.now))
+    XCTAssertEqual(h.model.file?.lastPathComponent, "guide.md")
+    XCTAssertNil(h.model.reviewStyleRequest)
+  }
+
+  func testMovingToAnotherFileDropsAWaitingSpeedyRequest() {
+    var h = Harness(Self.guide, files: ["/docs/other.md": Self.other])
+    h.run(h.model.openForReview(Self.guideURL, style: .speedy, at: h.now))
+    XCTAssertEqual(h.model.reviewStyleRequest, .speedy)
+    h.run(h.model.open(Self.otherURL))
+    XCTAssertNil(h.model.reviewStyleRequest)
+  }
+
+  func testARefusedLockDropsTheSpeedyRequest() {
+    var h = Harness(Self.guide)
+    h.connectAgent()
+    h.run(h.model.openForReview(Self.guideURL, style: .speedy, at: h.now))
+    XCTAssertTrue(h.model.review.isOn)
+    h.run(h.model.cancelReview(message: "Another viewer is reviewing this draft", at: h.now))
+    XCTAssertNil(h.model.reviewStyleRequest)
+    h.key(.char("m"))
+    h.run(h.model.applyReviewStyle(.standard, at: h.now))
+    XCTAssertEqual(h.model.review.style, .standard)
+  }
+
+  func testAnAgentOutsideRexDropsTheSpeedyRequest() {
+    var h = Harness(Self.guide)
+    let status = ReviewAgentStatus(connected: 1, title: nil, chosen: false, outsideRex: true)
+    h.run(h.model.setReviewAgent(status, at: h.now))
+    h.run(h.model.openForReview(Self.guideURL, style: .speedy, at: h.now))
+    XCTAssertFalse(h.model.review.isOn)
+    XCTAssertNil(h.model.reviewStyleRequest)
+  }
+
+  func testClosingTheReviewPickerDropsTheSpeedyRequest() {
+    var h = Harness(Self.guide)
+    h.run(h.model.setReviewAgent(ReviewAgentStatus(connected: 2, title: nil, chosen: false), at: h.now))
+    XCTAssertEqual(h.model.openForReview(Self.guideURL, style: .speedy, at: h.now), [.chooseReviewAgent])
+    let agents = [ConnectedAgent(id: 1, block: "block:a"), ConnectedAgent(id: 2, block: "block:b")]
+    let picker = AgentPickerContent.make(agents: agents, recipients: [], agentCommand: "claude", forReview: true)
+    h.run(h.model.showAgentPicker(picker))
+    XCTAssertEqual(h.model.reviewStyleRequest, .speedy, "the request waits on the choice")
+    h.key(.escape)
+    XCTAssertNil(h.model.agentPicker)
+    XCTAssertNil(h.model.reviewStyleRequest)
   }
 }

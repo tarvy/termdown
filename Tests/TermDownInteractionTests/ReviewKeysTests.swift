@@ -19,6 +19,12 @@ final class ReviewKeysTests: XCTestCase {
     return h
   }
 
+  private func speedy(_ markdown: String) -> Harness {
+    var h = reviewing(markdown)
+    h.run(h.model.applyReviewStyle(.speedy, at: 0))
+    return h
+  }
+
   private func select(_ needle: String, in h: inout Harness) {
     h.run(h.model.setSelection(h.range(of: needle)))
   }
@@ -137,6 +143,24 @@ final class ReviewKeysTests: XCTestCase {
     XCTAssertTrue(h.key(.char("s")).contains(.submitReview))
   }
 
+  func testDuringABatchSendTheMarkKeysWaitAndDuringASingleSendSWaits() {
+    var h = reviewing("One two three.\n")
+    select("One", in: &h)
+    h.key(.char("1"))
+    h.run(h.model.setReviewSending(.batch))
+    select("three", in: &h)
+    for key in "2Uxswm" {
+      h.key(.char(key))
+      XCTAssertEqual(h.model.status.message?.text, "Sending…", String(key))
+    }
+    XCTAssertEqual(marked(h), ["One"])
+    h.key(.char("j"))
+    XCTAssertEqual(h.model.status.message?.text, "Sending…", "scrolling still works and shows nothing new")
+    h.run(h.model.setReviewSending(.single))
+    XCTAssertFalse(h.key(.char("s")).contains(.submitReview))
+    XCTAssertEqual(h.model.status.message?.text, "Still sending: press s again in a moment")
+  }
+
   func testSubmitNeedsReviewMode() {
     var h = Harness("Some text here.\n")
     XCTAssertFalse(h.key(.char("s")).contains(.submitReview))
@@ -159,6 +183,81 @@ final class ReviewKeysTests: XCTestCase {
     XCTAssertEqual(h.model.edit?.source, "Some text here.\n")
     XCTAssertEqual(marked(h), ["text"])
     XCTAssertEqual(h.model.review.marks.marks.first?.type, "shorten")
+  }
+
+  func testEditModeMarkSpendsTheSelectionSoTheNextKeyCannotReplaceTheMarkedText() {
+    var h = reviewing("Some text here.\n")
+    editSelecting("text", in: &h)
+    h.key(.char("4"))
+    XCTAssertNil(h.model.edit?.selection, "the mark is made, so the selection is spent")
+    h.key(.right)
+    h.key(.char("x"))
+    XCTAssertEqual(h.model.edit?.source, "Some text xhere.\n")
+    XCTAssertEqual(marked(h), ["text"], "the marked text is still there to send")
+  }
+
+  func testSpeedyEditModeWRightAfterAMarkSendsItInsteadOfTypingOverIt() throws {
+    var h = speedy("Some text here.\n")
+    editSelecting("text", in: &h)
+    h.key(.char("4"))
+    let mark = try XCTUnwrap(h.model.review.marks.marks.first)
+    XCTAssertTrue(h.key(.char("w")).contains(.sendMark(seq: mark.seq)))
+    XCTAssertEqual(h.model.edit?.source, "Some text here.\n", "neither the w nor the marked text is typed over")
+    XCTAssertEqual(marked(h), ["text"])
+    XCTAssertNotNil(h.model.edit, "editing goes on while one mark is on its way")
+  }
+
+  func testEditModeSRightAfterAMarkSendsThePass() {
+    var h = reviewing("Some text here.\n")
+    editSelecting("text", in: &h)
+    h.key(.char("4"))
+    XCTAssertTrue(h.key(.char("s")).contains(.submitReview))
+    XCTAssertEqual(h.model.review.marks.count, 1)
+    var w = reviewing("Some text here.\n")
+    editSelecting("text", in: &w)
+    w.key(.char("4"))
+    w.key(.char("w"))
+    XCTAssertEqual(w.model.edit?.source, "Some text here.\n")
+    XCTAssertEqual(w.model.status.message?.text, "w sends one mark in speedy review; s sends the pass")
+  }
+
+  func testEditModeWAfterANoteSavedWithEnterSendsItsMark() throws {
+    var h = speedy("Some text here.\n")
+    editSelecting("text", in: &h)
+    h.key(.char("9"))
+    h.keys("why")
+    h.key(.enter)
+    let mark = try XCTUnwrap(h.model.review.marks.marks.first)
+    XCTAssertTrue(h.key(.char("w")).contains(.sendMark(seq: mark.seq)))
+    XCTAssertEqual(h.model.edit?.source, "Some text here.\n")
+  }
+
+  func testEditModeDigitRightAfterAMarkAsksForANewSelectionLikeViewing() throws {
+    var h = speedy("Some text here.\n")
+    editSelecting("text", in: &h)
+    h.key(.char("4"))
+    h.key(.char("2"))
+    XCTAssertEqual(h.model.edit?.source, "Some text here.\n", "a repeated digit types nothing")
+    XCTAssertEqual(h.model.status.message?.text, "Select text to mark")
+    XCTAssertEqual(h.model.review.marks.count, 1)
+    let mark = try XCTUnwrap(h.model.review.marks.marks.first)
+    XCTAssertTrue(h.key(.char("w")).contains(.sendMark(seq: mark.seq)), "w still sends the mark")
+  }
+
+  func testEditModeWTypesOnceAnyOtherInputFollowsTheMark() {
+    var h = speedy("Some text here.\n")
+    editSelecting("text", in: &h)
+    h.key(.char("4"))
+    h.key(.right)
+    h.key(.char("w"))
+    h.key(.char("s"))
+    XCTAssertEqual(h.model.edit?.source, "Some text wshere.\n", "only the key right after a mark sends")
+    var pasted = speedy("Some text here.\n")
+    editSelecting("text", in: &pasted)
+    pasted.key(.char("4"))
+    pasted.send(.paste("!"))
+    pasted.key(.char("w"))
+    XCTAssertEqual(pasted.model.edit?.source, "Some text!w here.\n")
   }
 
   func testEditModeNoteFieldTakesTheKeysNotTheText() {
@@ -185,6 +284,27 @@ final class ReviewKeysTests: XCTestCase {
     h.key(.char("1"))
     XCTAssertEqual(h.model.edit?.source, "Some 1 here.\n")
     XCTAssertTrue(h.model.review.marks.isEmpty)
+  }
+
+  func testDuringABatchSendEditingWaits() {
+    var h = reviewing("Some text here.\n")
+    h.run(h.model.setReviewSending(.batch))
+    h.key(.char("i"))
+    XCTAssertNil(h.model.edit, "the agent is about to edit the draft for the pass on its way")
+    XCTAssertEqual(h.model.status.message?.text, "Sending…")
+    h.run(h.model.setReviewSending(.idle))
+    h.key(.char("i"))
+    XCTAssertNotNil(h.model.edit)
+  }
+
+  func testDuringABatchSendAnEditModeDigitMakesNoMark() {
+    var h = reviewing("Some text here.\n")
+    editSelecting("text", in: &h)
+    h.run(h.model.setReviewSending(.batch))
+    h.key(.char("2"))
+    XCTAssertEqual(marked(h), [], "the pass on its way ends review, so a mark made now would be lost")
+    XCTAssertEqual(h.model.edit?.source, "Some text here.\n", "the digit neither marks nor types")
+    XCTAssertEqual(h.model.status.message?.text, "Sending…")
   }
 
   func testZeroStillResetsZoomInReviewMode() {
@@ -234,6 +354,16 @@ final class ReviewKeysTests: XCTestCase {
     XCTAssertTrue(edited.key(.char("s")).contains(.submitReview))
   }
 
+  func testSpeedySWithNoMarksSendsNothingEvenWithTypedEdits() {
+    var h = reviewing("Some text here.\n")
+    h.run(h.model.applyReviewStyle(.speedy, at: 0))
+    h.key(.char("i"))
+    h.key(.char("x"))
+    h.key(.escape)
+    XCTAssertFalse(h.key(.char("s")).contains(.submitReview))
+    XCTAssertEqual(h.model.status.message?.text, "No marks to send: select text, then 1-9")
+  }
+
   /// The pane pixel at the center of a legend key, found with a status bar built like the host's.
   private func legendCenter(_ key: String, in h: Harness) throws -> (x: Int, y: Int) {
     let geometry = h.model.geometry
@@ -255,6 +385,16 @@ final class ReviewKeysTests: XCTestCase {
     XCTAssertNil(h.model.selection, "the selection is spent once the mark is made")
     h.paneMouse(.release, x: point.x, y: point.y)
     XCTAssertEqual(h.model.review.marks.count, 1)
+  }
+
+  func testClickingALegendDigitDuringABatchSendWaitsToo() throws {
+    var h = reviewing("An intro then a target and more.\n")
+    h.run(h.model.setReviewSending(.batch))
+    select("target", in: &h)
+    let point = try legendCenter("1", in: h)
+    h.paneMouse(.press, x: point.x, y: point.y)
+    XCTAssertEqual(marked(h), [], "the pass on its way ends review, so a mark made now would be lost")
+    XCTAssertEqual(h.model.status.message?.text, "Sending…")
   }
 
   func testClickingALegendDigitMarksANumericSelectionToo() throws {
@@ -291,5 +431,159 @@ final class ReviewKeysTests: XCTestCase {
     var h = Harness("Some text here.\n")
     XCTAssertEqual(h.key(.char("D")), [.showChanges], "the changes since a pass are worth seeing after review ends")
     XCTAssertFalse(h.model.review.isOn)
+  }
+
+  func testTheStyleIsTheSettingUnlessTheRequestAskedForSpeedy() {
+    var h = Harness("Some text here.\n")
+    h.connectAgent()
+    h.key(.char("m"))
+    XCTAssertEqual(h.model.review.style, .standard)
+    h.run(h.model.applyReviewStyle(.speedy, at: 0))
+    XCTAssertEqual(h.model.review.style, .speedy)
+    XCTAssertEqual(
+      h.model.status.message?.text, "Speedy review on: select text, then 1-9 to mark, w sends one, s sends all")
+    h.key(.char("m"))
+    XCTAssertFalse(h.model.review.isOn)
+    XCTAssertEqual(h.model.review.style, .standard, "the style ends with the review")
+
+    h.run(h.model.openForReview(URL(fileURLWithPath: "/docs/guide.md"), style: .speedy, at: 0))
+    XCTAssertTrue(h.model.review.isOn)
+    h.run(h.model.applyReviewStyle(.standard, at: 0))
+    XCTAssertEqual(h.model.review.style, .speedy, "termdown review --speedy wins over the setting for that review")
+    XCTAssertNil(h.model.reviewStyleRequest, "the request is spent")
+  }
+
+  func testWSendsTheMarkInTheSelectionElseTheLastMade() {
+    var h = speedy("One two three four.\n")
+    select("One", in: &h)
+    h.key(.char("1"))
+    select("three", in: &h)
+    h.key(.char("2"))
+    let seqs = h.model.review.marks.marks.map(\.seq)
+    XCTAssertEqual(h.key(.char("w")), [.sendMark(seq: seqs[1])], "no selection: the mark made last")
+    select("One two", in: &h)
+    XCTAssertEqual(h.key(.char("w")), [.sendMark(seq: seqs[0])], "the mark in the selection")
+    XCTAssertEqual(h.model.review.marks.count, 2, "the host drops a mark only once it is sent")
+  }
+
+  func testWOutsideSpeedyReviewOrWithNoMarksSaysSo() {
+    var h = reviewing("Some text here.\n")
+    h.key(.char("w"))
+    XCTAssertEqual(h.model.status.message?.text, "w sends one mark in speedy review; s sends the pass")
+    h.run(h.model.applyReviewStyle(.speedy, at: 0))
+    h.key(.char("w"))
+    XCTAssertEqual(h.model.status.message?.text, "No marks to send: select text, then 1-9")
+  }
+
+  func testASentMarkLeavesAndReviewStaysOnWithTheRest() {
+    var h = speedy("One two three.\n")
+    select("One", in: &h)
+    h.key(.char("1"))
+    select("three", in: &h)
+    h.key(.char("2"))
+    let snapshot = h.model.review.snapshot
+    let text = h.model.source
+    h.run(h.model.reviewMarkSent(h.model.review.marks.marks[0], pass: 4, launchText: text, finalText: text))
+    XCTAssertTrue(h.model.review.isOn)
+    XCTAssertEqual(marked(h), ["three"])
+    XCTAssertEqual(h.model.review.pass, 4)
+    XCTAssertEqual(h.model.review.snapshot, snapshot, "the snapshot stays")
+  }
+
+  func testAMarkRetypedOrRenotedWhileOnItsWayStays() {
+    var h = speedy("One two three.\n")
+    select("One", in: &h)
+    h.key(.char("1"))
+    let sent = h.model.review.marks.marks[0]
+    h.key(.char("M"))
+    h.key(.char("2"))
+    let text = h.model.source
+    h.run(h.model.reviewMarkSent(sent, pass: 1, launchText: text, finalText: text))
+    XCTAssertEqual(h.model.review.marks.marks.map(\.type), ["awkward"], "the agent got the old type; the new one stays")
+    XCTAssertEqual(h.model.review.pass, 1)
+  }
+
+  func testEachSentMarkMovesTheTextTheNextSendIsDiffedAgainst() {
+    var h = speedy("One two three.\n")
+    select("One", in: &h)
+    h.key(.char("1"))
+    let launch = "One two three.\n"
+    let typed = "One two three!\n"
+    h.run(h.model.reviewMarkSent(h.model.review.marks.marks[0], pass: 1, launchText: launch, finalText: typed))
+    XCTAssertEqual(h.model.review.lastSent, typed)
+    XCTAssertEqual(h.model.review.snapshot, launch, "the typed-edits overlay still counts from review start")
+  }
+
+  func testTheMarksListKeepsItsMarksAsTheyAreWhileAPassIsOnItsWay() {
+    var h = speedy("One two three.\n")
+    select("One", in: &h)
+    h.key(.char("1"))
+    h.key(.char("M"))
+    h.run(h.model.setReviewSending(.batch))
+    for key: Character in ["x", "2", "9", "n"] {
+      h.key(.char(key))
+      XCTAssertEqual(h.model.status.message?.text, "Sending…")
+    }
+    XCTAssertEqual(h.model.review.marks.marks.map(\.type), ["delete"])
+    XCTAssertNil(h.model.noteField)
+  }
+
+  func testWInTheMarksListSendsTheListedMarkAndTheListStays() {
+    var h = speedy("One two three.\n")
+    select("three", in: &h)
+    h.key(.char("2"))
+    select("One", in: &h)
+    h.key(.char("1"))
+    h.key(.char("M"))
+    let first = h.model.review.marks.marks.first { $0.type == "delete" }!.seq
+    XCTAssertEqual(h.key(.char("w")), [.sendMark(seq: first)], "row 0 is the first mark in document order")
+    XCTAssertNotNil(h.model.marksList)
+  }
+
+  func testCtrlEnterInTheNoteDialogRecordsTheNoteAndSendsItsMark() throws {
+    var h = speedy("Some text here.\n")
+    select("text", in: &h)
+    h.key(.char("9"))
+    XCTAssertEqual(h.model.noteDialog?.sends, true)
+    XCTAssertEqual(
+      h.model.noteDialog?.footer, "Enter adds the note  \u{00B7}  Ctrl-Enter adds and sends  \u{00B7}  Esc cancels")
+    for character in "why?" { h.key(.char(character)) }
+    let effects = h.key(.modified(.enter, .control))
+    let mark = try XCTUnwrap(h.model.review.marks.marks.first)
+    XCTAssertEqual(mark.note, "why?")
+    XCTAssertTrue(effects.contains(.sendMark(seq: mark.seq)))
+    XCTAssertNil(h.model.noteField)
+  }
+
+  func testCtrlEnterOutsideSpeedyReviewOnlyRecordsTheNote() {
+    var h = reviewing("Some text here.\n")
+    select("text", in: &h)
+    h.key(.char("9"))
+    XCTAssertEqual(h.model.noteDialog?.sends, false)
+    XCTAssertEqual(h.model.noteDialog?.footer, "Enter adds the note  \u{00B7}  Esc cancels")
+    h.key(.char("x"))
+    let effects = h.key(.modified(.enter, .control))
+    XCTAssertEqual(h.model.review.marks.marks.first?.note, "x")
+    XCTAssertFalse(effects.contains { if case .sendMark = $0 { true } else { false } })
+  }
+
+  func testCtrlEnterOnAListedNoteSendsThatMark() {
+    var h = speedy("One two.\n")
+    select("One", in: &h)
+    h.key(.char("1"))
+    h.key(.char("M"))
+    h.key(.char("9"))
+    for character in "keep?" { h.key(.char(character)) }
+    let seq = h.model.review.marks.marks[0].seq
+    XCTAssertTrue(h.key(.modified(.enter, .control)).contains(.sendMark(seq: seq)))
+    XCTAssertEqual(h.model.review.marks.marks[0].note, "keep?")
+  }
+
+  func testAnEmptyNoteWithCtrlEnterRecordsAndSendsNothing() {
+    var h = speedy("Some text here.\n")
+    select("text", in: &h)
+    h.key(.char("9"))
+    XCTAssertFalse(h.key(.modified(.enter, .control)).contains { if case .sendMark = $0 { true } else { false } })
+    XCTAssertTrue(h.model.review.marks.isEmpty)
   }
 }

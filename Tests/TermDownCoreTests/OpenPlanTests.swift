@@ -439,7 +439,8 @@ final class OpenPlanTests: XCTestCase {
       XCTAssertThrowsError(try ReviewArguments.parse(arguments).get(), "\(arguments)")
     }
     XCTAssertEqual(
-      reviewUsage, "usage: termdown review [--check] [--server HOST (--block BLOCK | --session SESSION)] <file>")
+      reviewUsage,
+      "usage: termdown review [--check] [--speedy] [--server HOST (--block BLOCK | --session SESSION)] <file>")
   }
 
   func testHereSendsTheModeThatIsNotSplit() {

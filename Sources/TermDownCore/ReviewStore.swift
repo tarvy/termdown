@@ -90,6 +90,11 @@ public enum ReviewAction: String, Sendable, Encodable {
   case go, finish
 }
 
+/// Whether a send carried every mark (`s`) or one (`w`, speedy review only).
+public enum ReviewScope: String, Sendable, Encodable {
+  case batch, single
+}
+
 /// The review sidecars for one draft: its edits, pass files, log, marks and lock, in one folder named for the draft.
 public struct ReviewStore: Sendable {
   public static let format = "viewer"
@@ -195,14 +200,15 @@ public struct ReviewStore: Sendable {
   }
 
   /// Writes the pass's edits file and `.edits.json` whole, then appends the submit record. Returns the pass number.
+  /// `style` and `scope` go into the log record only.
   @discardableResult
   public func submit(
     action: ReviewAction, annotations: [ReviewAnnotation], launchText: String, finalText: String,
-    about: ReviewAbout?, now: Date = Date()
+    about: ReviewAbout?, style: ReviewStyle = .standard, scope: ReviewScope = .batch, now: Date = Date()
   ) throws -> Int {
     try submit(
       action: action, annotations: annotations, document: nil, launchText: launchText, finalText: finalText,
-      about: about, now: now)
+      about: about, style: style, scope: scope, now: now)
   }
 
   /// The quoted page text in an HTML pass is the reviewer's selection, so the agent reads it as data.
@@ -214,16 +220,16 @@ public struct ReviewStore: Sendable {
   @discardableResult
   public func submitHTML(
     action: ReviewAction, annotations: [HTMLReviewAnnotation], launchText: String, finalText: String,
-    about: ReviewAbout?, now: Date = Date()
+    about: ReviewAbout?, style: ReviewStyle = .standard, scope: ReviewScope = .batch, now: Date = Date()
   ) throws -> Int {
     try submit(
       action: action, annotations: annotations, document: .html, launchText: launchText, finalText: finalText,
-      about: about, now: now)
+      about: about, style: style, scope: scope, now: now)
   }
 
   private func submit<Annotation: Encodable>(
     action: ReviewAction, annotations: [Annotation], document: DocumentKind?, launchText: String, finalText: String,
-    about: ReviewAbout?, now: Date
+    about: ReviewAbout?, style: ReviewStyle, scope: ReviewScope, now: Date
   ) throws -> Int {
     try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
     let diff = Self.manualEditDiff(from: launchText, to: finalText)
@@ -239,8 +245,8 @@ public struct ReviewStore: Sendable {
     try data.write(to: editsFile, options: .atomic)
     try append(
       SubmitRecord(
-        pass: pass, ts: Self.timestamp(now), about: about, action: action, snapshot: finalText, diff: diff,
-        annotations: annotations))
+        pass: pass, ts: Self.timestamp(now), about: about, action: action, style: style, scope: scope,
+        snapshot: finalText, diff: diff, annotations: annotations))
     return pass
   }
 
@@ -438,12 +444,14 @@ public struct ReviewStore: Sendable {
     let ts: String
     let about: ReviewAbout?
     let action: ReviewAction
+    let style: ReviewStyle
+    let scope: ReviewScope
     let snapshot: String
     let diff: String?
     let annotations: [Annotation]
 
     enum CodingKeys: String, CodingKey {
-      case pass, ts, format, about, action, annotations
+      case pass, ts, format, about, action, style, scope, annotations
       case snapshot = "draft_snapshot"
       case diff = "manual_edit_diff"
     }
@@ -455,6 +463,8 @@ public struct ReviewStore: Sendable {
       try c.encode(ReviewStore.format, forKey: .format)
       try c.encode(about, forKey: .about)
       try c.encode(action, forKey: .action)
+      try c.encode(style, forKey: .style)
+      try c.encode(scope, forKey: .scope)
       try c.encode(snapshot, forKey: .snapshot)
       try c.encode(diff, forKey: .diff)
       try c.encode(annotations, forKey: .annotations)
@@ -479,7 +489,12 @@ public struct ReviewAbout: Equatable, Sendable, Encodable {
 
   static let clientKeys = ["client", "customer"]
   static let aboutKeys = ["about", "re", "subject"]
-  static let customerParents: Set<String> = ["01-customers", "customers"]
+  /// A folder that holds one folder per client: `customers`, or a name ending in `-customers` (a numbered prefix such as
+  /// `01-customers` keeps a notes tree sorted).
+  static func isCustomerParent(_ folder: String) -> Bool {
+    let folder = folder.lowercased()
+    return folder == "customers" || folder.hasSuffix("-customers")
+  }
   static let overviewKinds = ["customer": "client", "project": "project"]
   static let maxWalk = 12
   static let frontmatterMax = 8192
@@ -638,7 +653,7 @@ public struct ReviewAbout: Equatable, Sendable, Encodable {
 
   static func nestedEngagement(_ dir: URL) -> Bool {
     let parent = dir.deletingLastPathComponent()
-    return !customerParents.contains(name(parent)) && customerParents.contains(name(parent.deletingLastPathComponent()))
+    return !isCustomerParent(name(parent)) && isCustomerParent(name(parent.deletingLastPathComponent()))
   }
 
   static func engagementLabel(_ dir: URL, _ fm: [String: String]) -> String {
@@ -659,7 +674,7 @@ public struct ReviewAbout: Equatable, Sendable, Encodable {
       if isEngagementManifest(fm) || fm["type"].map({ overviewKinds[$0] != nil }) == true {
         return (dir, fm, "overview.md")
       }
-      if customerParents.contains(name(dir.deletingLastPathComponent())) { return (dir, fm, "folder name") }
+      if isCustomerParent(name(dir.deletingLastPathComponent())) { return (dir, fm, "folder name") }
     }
     return nil
   }

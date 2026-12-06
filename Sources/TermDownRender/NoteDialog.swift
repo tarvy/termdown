@@ -11,13 +11,21 @@ public struct NoteDialogContent: Equatable, Sendable {
   public var text: String
   /// The hotkey's colour, as `#rrggbb`.
   public var color: String
+  /// Speedy review: Ctrl-Enter adds the note and sends its mark.
+  public var sends: Bool
 
-  public init(title: String, prompt: String, excerpt: String, text: String, color: String) {
+  public init(title: String, prompt: String, excerpt: String, text: String, color: String, sends: Bool = false) {
     self.title = title
     self.prompt = prompt
     self.excerpt = excerpt
     self.text = text
     self.color = color
+    self.sends = sends
+  }
+
+  /// The keys line under the field.
+  public var footer: String {
+    sends ? "Enter adds the note  \u{00B7}  Ctrl-Enter adds and sends  \u{00B7}  Esc cancels" : NoteDialog.footer
   }
 }
 
@@ -202,7 +210,7 @@ public struct NoteDialog {
         x: caretX, y: (caretBand.midY - caretHeight / 2).rounded(), width: max(points(1.5), 1), height: caretHeight))
     y = field.maxY + gap
 
-    let footer = TextLine(Self.footer, font: footerFont, truncateTo: room)
+    let footer = TextLine(content.footer, font: footerFont, truncateTo: room)
     context.setFillColor(palette.statusMutedText.cgColor)
     footer.draw(
       in: context,

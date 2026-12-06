@@ -80,6 +80,7 @@ extension ViewerInteraction {
     if let remote, let message = Self.remoteGateMessage(for: key, host: remote.host) {
       return show(message, kind: .info, at: now)
     }
+    if review.sending == .batch, Self.changesMarks(key) { return show(Self.sendingMessage, kind: .info, at: now) }
     let view = geometry.contentHeight
     switch key {
     case .char("j"), .down: return scroll(by: lineStep)
@@ -143,6 +144,7 @@ extension ViewerInteraction {
     case .char("U"): return removeLastMark(at: now)
     case .char("x"): return removeSelectedMarks(at: now)
     case .char("s"): return submitReview(at: now)
+    case .char("w"): return sendOneMark(at: now)
     case .char("D"): return showChanges(at: now)
     default: return []
     }
@@ -152,7 +154,7 @@ extension ViewerInteraction {
   public static func remoteGateMessage(for key: Key, host: String) -> String? {
     switch key {
     case .char("e"), .char("E"), .char(","), .char("i"): remoteEditMessage(host)
-    case .char("m"), .char("M"), .char("s"): remoteReviewMessage(host)
+    case .char("m"), .char("M"), .char("s"), .char("w"): remoteReviewMessage(host)
     case .char(let digit) where ("1"..."9").contains(digit): remoteReviewMessage(host)
     case .char("a"), .command("l"), .char("A"): remoteAgentMessage(host)
     case .char("D"): remoteChangesMessage(host)
@@ -166,7 +168,7 @@ extension ViewerInteraction {
     guard var picker = agentPicker else { return [] }
     if key == .ctrl("c") || key == .ctrl("q") { return [.quit] }
     let count = picker.rows.count
-    guard count > 0 else { return closeAgentPicker() }
+    guard count > 0 else { return dismissAgentPicker() }
     switch key {
     case .char(let digit) where ("1"..."9").contains(digit):
       guard let number = digit.wholeNumberValue, number <= count else { return [] }
@@ -177,7 +179,7 @@ extension ViewerInteraction {
     case .enter:
       return chooseAgentRow(picker.selected)
     case .escape, .char("q"), .char("A"):
-      return closeAgentPicker()
+      return dismissAgentPicker()
     default:
       return []
     }
@@ -190,7 +192,7 @@ extension ViewerInteraction {
     let view = AgentPicker(content: picker, backingScale: typography.backingScale)
     let area = CGRect(x: 0, y: 0, width: geometry.width, height: geometry.contentHeight)
     if let row = view.row(at: point, in: area) { return chooseAgentRow(row) }
-    return view.panel(in: area).contains(point) ? [] : closeAgentPicker()
+    return view.panel(in: area).contains(point) ? [] : dismissAgentPicker()
   }
 
   mutating func chooseAgentRow(_ index: Int) -> [InteractionEffect] {
@@ -201,6 +203,13 @@ extension ViewerInteraction {
   mutating func closeAgentPicker() -> [InteractionEffect] {
     agentPicker = nil
     return [.redrawAll]
+  }
+
+  /// The picker closed with no choice. Closing the review picker leaves the review unstarted, so a `termdown review
+  /// --speedy` style waiting on it is dropped.
+  mutating func dismissAgentPicker() -> [InteractionEffect] {
+    if agentPicker?.title == AgentPicker.reviewTitle { reviewStyleRequest = nil }
+    return closeAgentPicker()
   }
 
   // MARK: Editor picker

@@ -19,7 +19,7 @@ final class RemoteModeTests: XCTestCase {
     let agent = ViewerInteraction.remoteAgentMessage(host)
     let cases: [(Key, String)] = [
       (.char("e"), edit), (.char("E"), edit), (.char(","), edit), (.char("i"), edit),
-      (.char("m"), review), (.char("M"), review), (.char("s"), review), (.char("3"), review),
+      (.char("m"), review), (.char("M"), review), (.char("s"), review), (.char("w"), review), (.char("3"), review),
       (.char("a"), agent), (.command("l"), agent), (.char("A"), agent),
       (.char("D"), ViewerInteraction.remoteChangesMessage(host)),
     ]
@@ -57,6 +57,16 @@ final class RemoteModeTests: XCTestCase {
     var h = remote()
     h.run(h.model.startReview(at: h.now))
     XCTAssertFalse(h.model.review.isOn)
+    XCTAssertEqual(h.model.status.message?.text, ViewerInteraction.remoteReviewMessage("build-host"))
+  }
+
+  /// A `termdown review --speedy` style asked of a remote preview is dropped with the review it asked for.
+  func testASpeedyReviewRequestIsDroppedWithTheReview() {
+    var h = remote()
+    h.model.reviewStyleRequest = .speedy
+    h.run(h.model.startReview(at: h.now))
+    XCTAssertFalse(h.model.review.isOn)
+    XCTAssertNil(h.model.reviewStyleRequest)
     XCTAssertEqual(h.model.status.message?.text, ViewerInteraction.remoteReviewMessage("build-host"))
   }
 

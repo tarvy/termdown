@@ -41,12 +41,20 @@ public struct HelpOverlay {
       (",", "Choose the editor"),
       ("m", "Review mode on (needs a connected session) or off (asks before discarding marks)"),
       ("1-8", "Review mode: mark the selection (delete, awkward, cringe, shorten, mannered, detail, source, overstated)"),
-      ("9", "Review mode: mark the selection with a typed note; Enter records, Esc cancels"),
-      ("M", "Review mode: list the marks; Enter jumps, x deletes, 1-9 retypes, n edits a note"),
+      (
+        "9",
+        "Review mode: mark the selection with a typed note; Enter records, Ctrl-Enter records and sends (speedy), "
+          + "Esc cancels"
+      ),
+      ("M", "Review mode: list the marks; Enter jumps, x deletes, 1-9 retypes, n edits a note, w sends (speedy)"),
       ("Cmd-B  Cmd-I  Cmd-K", "Review mode, editing: bold, italic or link the selection or word"),
       ("U", "Remove the last review mark"),
       ("x", "Remove the review marks in the selection"),
-      ("s", "Send the marks and your edits to the agent as one pass; review ends, m starts the next"),
+      ("w", "Speedy review: send one mark now, the one in the selection or else the last made; review stays on"),
+      (
+        "s",
+        "Send the marks and your edits to the agent as one pass (speedy: the marks only); review ends, m starts the next"
+      ),
       ("D", "Show what changed since the last pass sent, beside the preview"),
       ("r", "Refresh: reload the file and the theme"),
       ("Esc", "Close find, clear the selection or focus"),

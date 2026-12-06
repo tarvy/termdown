@@ -605,17 +605,22 @@ public func openAndDeliverEdit(
 }
 
 public let reviewUsage =
-  "usage: termdown review [--check] [--server HOST (--block BLOCK | --session SESSION)] <file>"
+  "usage: termdown review [--check] [--speedy] [--server HOST (--block BLOCK | --session SESSION)] <file>"
 
 public struct ReviewArguments: Equatable, Sendable {
   public var file: String
   /// Print the preflight verdict and change nothing.
   public var check: Bool
+  /// Run this review in speedy style, whatever the setting says.
+  public var speedy: Bool
   public var remote: RemoteTargetOptions
 
-  public init(file: String, check: Bool = false, remote: RemoteTargetOptions = RemoteTargetOptions()) {
+  public init(
+    file: String, check: Bool = false, speedy: Bool = false, remote: RemoteTargetOptions = RemoteTargetOptions()
+  ) {
     self.file = file
     self.check = check
+    self.speedy = speedy
     self.remote = remote
   }
 
@@ -625,6 +630,7 @@ public struct ReviewArguments: Equatable, Sendable {
   ) -> Result<ReviewArguments, OpenArgumentsError> {
     var file: String?
     var check = false
+    var speedy = false
     var remote = RemoteTargetOptions()
     var acceptsOptions = true
     var index = 0
@@ -635,6 +641,8 @@ public struct ReviewArguments: Equatable, Sendable {
         acceptsOptions = false
       } else if acceptsOptions, argument == "--check" {
         check = true
+      } else if acceptsOptions, argument == "--speedy" {
+        speedy = true
       } else if acceptsOptions, case var at = index - 1,
         let taken = remote.parse(arguments, at: &at, usage: reviewUsage)
       {
@@ -651,7 +659,7 @@ public struct ReviewArguments: Equatable, Sendable {
     guard var file else { return .failure(OpenArgumentsError(description: reviewUsage)) }
     remote = remote.resolving(file: &file, knownHosts: knownHosts, localFileExists: localFileExists)
     if let error = remote.targetError(usage: reviewUsage, file: file) { return .failure(error) }
-    return .success(ReviewArguments(file: file, check: check, remote: remote))
+    return .success(ReviewArguments(file: file, check: check, speedy: speedy, remote: remote))
   }
 }
 

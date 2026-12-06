@@ -30,6 +30,7 @@ extension SettingKey {
     case .editorKind: "editor-kind"
     case .agentPairing: "agent-pairing"
     case .agent: "agent"
+    case .reviewStyle: "review-style"
     }
   }
 
@@ -44,6 +45,7 @@ extension SettingKey {
     case .editMode: EditMode.allCases.map(\.rawValue)
     case .editorKind: EditorKind.allCases.map(\.rawValue)
     case .agentPairing: AgentPairing.allCases.map(\.rawValue)
+    case .reviewStyle: ReviewStyle.allCases.map(\.rawValue)
     case .editor, .agent: nil
     }
   }
@@ -106,6 +108,8 @@ public struct ConfigRunner {
     case .agentPairing:
       return Effective(value: settings.agentPairing.rawValue, source: explicit ? "setting" : "default")
     case .agent: return Effective(value: settings.agent, source: explicit ? "setting" : "default")
+    case .reviewStyle:
+      return Effective(value: settings.reviewStyle.rawValue, source: explicit ? "setting" : "default")
     case .editor:
       if let editor = settings.editor { return Effective(value: editor, source: "setting") }
       guard case .resolved(let resolved) = resolution.outcome else { return Effective(value: nil, source: "unset") }

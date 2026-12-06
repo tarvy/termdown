@@ -139,6 +139,21 @@ final class ReviewCheckTests: XCTestCase {
     XCTAssertThrowsError(try ReviewArguments.parse(["--check"]).get())
   }
 
+  func testReviewArgumentsTakeTheSpeedyFlag() throws {
+    XCTAssertEqual(try ReviewArguments.parse(["--speedy", "a.md"]).get(), ReviewArguments(file: "a.md", speedy: true))
+    XCTAssertEqual(try ReviewArguments.parse(["a.md", "--speedy"]).get(), ReviewArguments(file: "a.md", speedy: true))
+    XCTAssertEqual(
+      try ReviewArguments.parse(["--check", "--speedy", "a.md"]).get(),
+      ReviewArguments(file: "a.md", check: true, speedy: true))
+    XCTAssertEqual(
+      try ReviewArguments.parse(["--speedy", "--server", "build-host", "--block", "block:sample-1", "/h/a.md"]).get(),
+      ReviewArguments(
+        file: "/h/a.md", speedy: true, remote: RemoteTargetOptions(server: "build-host", block: "block:sample-1")))
+    XCTAssertEqual(
+      reviewUsage,
+      "usage: termdown review [--check] [--speedy] [--server HOST (--block BLOCK | --session SESSION)] <file>")
+  }
+
   func testTheGuideTopicsListReview() {
     XCTAssertEqual(agentGuideTopics, ["review"])
   }
