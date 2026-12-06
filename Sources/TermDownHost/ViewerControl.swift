@@ -6,6 +6,8 @@ public enum ViewerControlEvent: Equatable, Sendable {
   case review(URL, style: ReviewStyle? = nil)
   case theme
   case editor(EditorMessage)
+  /// A notice to show in the status bar, or nil to take the last one back.
+  case notice(String?)
 }
 
 @MainActor
@@ -36,6 +38,10 @@ public final class ViewerControl {
 
   public func themeChanged() {
     receive(.theme)
+  }
+
+  public func notice(_ text: String?) {
+    receive(.notice(text))
   }
 
   public func receive(editor message: EditorMessage) {
@@ -75,7 +81,7 @@ public final class ViewerControl {
       case .editor(.edit): event
       case .editor(.cursor): index == lastCursor ? event : nil
       case .editor: nil
-      case .open, .review, .theme: event
+      case .open, .review, .theme, .notice: event
       }
     }
   }
@@ -103,6 +109,11 @@ public final class ViewerControl {
       onEditor: { message in
         DispatchQueue.main.async {
           MainActor.assumeIsolated { self.receive(editor: message) }
+        }
+      },
+      onNotice: { text in
+        DispatchQueue.main.async {
+          MainActor.assumeIsolated { self.notice(text) }
         }
       })
   }
@@ -139,6 +150,8 @@ public final class ViewerControl {
     case .review(let url, let style): host?.review(url, style: style)
     case .theme: host?.themeChanged()
     case .editor(let message): onEditorMessage?(message)
+    case .notice(let text):
+      if let text { host?.showNotice(text) } else { host?.clearNotice() }
     }
   }
 }

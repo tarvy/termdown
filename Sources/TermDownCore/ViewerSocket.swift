@@ -19,6 +19,29 @@ public enum ViewerMessage: Equatable, Sendable {
   public static let stateQuery = "state"
   public static let reviewCommand = "review"
   public static let speedyReviewCommand = "review-speedy"
+  public static let noticeCommand = "notice"
+  public static let clearNoticeCommand = "notice-clear"
+  public static let maxNoticeCharacters = 500
+
+  /// `text` as a notice line accepts it: control characters and runs of white space become one space, and text over
+  /// `limit` characters is cut, ending in "…". Every notice built from outside text (Rex's messages) goes through it.
+  public static func noticeText(_ text: String, limit: Int = maxNoticeCharacters) -> String {
+    var flat = ""
+    var space = false
+    for character in text {
+      if character.isWhitespace
+        || character.unicodeScalars.contains(where: { $0.properties.generalCategory == .control })
+      {
+        space = !flat.isEmpty
+        continue
+      }
+      if space { flat.append(" ") }
+      space = false
+      flat.append(character)
+    }
+    guard flat.count > limit else { return flat }
+    return String(flat.prefix(max(limit - 1, 0))) + "…"
+  }
 
   case open(URL)
   case theme
@@ -26,11 +49,24 @@ public enum ViewerMessage: Equatable, Sendable {
   /// Show the file and turn review on, as `termdown review` asks: the line is `review <absolute path>`, or
   /// `review-speedy <absolute path>` for a review in speedy style.
   case review(URL, style: ReviewStyle? = nil)
+  /// Show `text` in the status bar: the line is `notice <text>`, 1 to 500 characters on one line.
+  case notice(String)
+  /// Take back the last notice: the line is `notice-clear`.
+  case clearNotice
 }
 
 public func parseViewerMessage(_ line: String, fileExists: (String) -> Bool) -> ViewerMessage? {
   if line == ViewerMessage.themeCommand { return .theme }
   if line == ViewerMessage.stateQuery { return .state }
+  if line == ViewerMessage.clearNoticeCommand { return .clearNotice }
+  let noticePrefix = ViewerMessage.noticeCommand + " "
+  if line.hasPrefix(noticePrefix) {
+    let text = String(line.dropFirst(noticePrefix.count))
+    guard (1...ViewerMessage.maxNoticeCharacters).contains(text.count), !text.contains(where: \.isNewline),
+      !text.unicodeScalars.contains("\u{0}")
+    else { return nil }
+    return .notice(text)
+  }
   let speedyPrefix = ViewerMessage.speedyReviewCommand + " "
   if line.hasPrefix(speedyPrefix) {
     return validateOpenMessage(String(line.dropFirst(speedyPrefix.count)), fileExists: fileExists)
@@ -195,13 +231,21 @@ public struct ViewerState: Codable, Equatable, Sendable {
   /// The processes of those agents. A caller is connected when one of them is the caller or its parent, whatever its
   /// `REX_BLOCK` says. Nil from a viewer too old to say.
   public var agentPIDs: [Int32]?
+  /// The host a remote file lives on and its path there. Nil for a local preview, and from a viewer too old to say.
+  public var remoteHost: String?
+  public var remotePath: String?
 
-  public init(file: String?, openedAt: Double, opener: String?, agents: [String]? = nil, agentPIDs: [Int32]? = nil) {
+  public init(
+    file: String?, openedAt: Double, opener: String?, agents: [String]? = nil, agentPIDs: [Int32]? = nil,
+    remoteHost: String? = nil, remotePath: String? = nil
+  ) {
     self.file = file
     self.openedAt = openedAt
     self.opener = opener
     self.agents = agents
     self.agentPIDs = agentPIDs
+    self.remoteHost = remoteHost
+    self.remotePath = remotePath
   }
 
   enum CodingKeys: String, CodingKey {
@@ -210,6 +254,8 @@ public struct ViewerState: Codable, Equatable, Sendable {
     case opener
     case agents
     case agentPIDs = "agent_pids"
+    case remoteHost = "remote_host"
+    case remotePath = "remote_path"
   }
 }
 
@@ -255,6 +301,19 @@ public enum ViewerSocketClient {
 
   public static func sendReview(path: String, speedy: Bool = false, to socket: URL) -> Bool {
     sendLine("\(speedy ? ViewerMessage.speedyReviewCommand : ViewerMessage.reviewCommand) \(path)", to: socket)
+  }
+
+  /// False when the text is not a valid notice (empty, over 500 characters, or more than one line) or the viewer is
+  /// not listening.
+  public static func sendNotice(_ text: String, to socket: URL) -> Bool {
+    guard parseViewerMessage("\(ViewerMessage.noticeCommand) \(text)", fileExists: { _ in false }) != nil else {
+      return false
+    }
+    return sendLine("\(ViewerMessage.noticeCommand) \(text)", to: socket)
+  }
+
+  public static func clearNotice(to socket: URL) -> Bool {
+    sendLine(ViewerMessage.clearNoticeCommand, to: socket)
   }
 
   public static func sendEdit(mode: EditRequestMode, line: Int, to socket: URL) -> Bool {

@@ -82,6 +82,8 @@ public final class ViewerHost {
   public var onQuit: () -> Void = {}
   public var onDocumentShown: (URL) -> Void = { _ in }
   public private(set) var editor: EditorCoordinator?
+  /// The viewer's own pane, for sizing it when Rex never did. Set in local and remote mode alike.
+  public var paneTarget: PaneNudge.Target?
   public private(set) var handoffActive = false
   public private(set) var pendingDeviceAttributes: Int
 
@@ -117,6 +119,7 @@ public final class ViewerHost {
   var tickTimerDeadline: UInt64?
   var lastAnimationTick: UInt64 = 0
   var liveBufferNoticeShown = false
+  var lastNotice: String?
   var liveBufferSession = 0
   var diskCheckSession: Int?
   var displaySuspended = false
@@ -292,6 +295,33 @@ public final class ViewerHost {
     settle()
   }
 
+  /// Set when the previewed file is a mirror of one on another host; the interaction gates editing and review on it.
+  public var remote: RemoteOrigin? {
+    get { interaction.remote }
+    set { interaction.remote = newValue }
+  }
+
+  var statusForTesting: StatusBarContent { interaction.status }
+
+  /// A notice from the preview's opener, shown as an info message.
+  public func showNotice(_ text: String) {
+    lastNotice = text
+    showStatus(text, kind: .info)
+    settle()
+  }
+
+  /// Takes the bar's message back if it is still the last notice shown.
+  public func clearNotice() {
+    guard let text = lastNotice else { return }
+    lastNotice = nil
+    if let document {
+      performDocument(document.clearMessage(text))
+    } else {
+      perform(interaction.clearMessage(text))
+    }
+    settle()
+  }
+
   public func themeChanged() {
     requestTheme(.reload)
     settle()
@@ -407,7 +437,7 @@ public final class ViewerHost {
 
   func nudgeUnsizedPane(_ size: PaneSize) {
     guard paneNudge.observe(size) else { return }
-    PaneNudge.nudgeInBackground(context: editor?.context, log: services.log)
+    PaneNudge.nudgeInBackground(target: paneTarget, log: services.log)
   }
 
   // MARK: Effects

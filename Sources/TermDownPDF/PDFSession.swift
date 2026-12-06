@@ -57,6 +57,9 @@ public final class PDFSession: DocumentSession {
   /// Where `h` and Backspace go: the Markdown file the PDF was opened from.
   public let returnTo: URL?
   public var log: (String) -> Void = { _ in }
+  /// Set when the PDF is the mirror copy of a file on another host: the bar and the copied path name the remote file,
+  /// and keys that review, edit or pair an agent explain that they are not available, as in a remote Markdown preview.
+  public var remote: RemoteOrigin?
   let environment: InteractionEnvironment
   let renderer: PDFPageRenderer
   let pdfCanvas: PDFCanvas
@@ -443,9 +446,16 @@ public final class PDFSession: DocumentSession {
         : StatusMessage(
           "\((currentMatch ?? 0) + 1)/\(matches.count)\(matches.count >= Self.findLimit ? "+" : "")", kind: .find)
     }
+    var name = file.lastPathComponent
+    var folder = ViewerInteraction.abbreviatedFolder(file.deletingLastPathComponent().path)
+    if let remote {
+      let remotePath = remote.path as NSString
+      name = remotePath.lastPathComponent
+      folder = remote.host + ":" + ViewerInteraction.abbreviatedFolder(remotePath.deletingLastPathComponent, home: "")
+    }
     return StatusBarContent(
-      fileName: file.lastPathComponent,
-      folder: ViewerInteraction.abbreviatedFolder(file.deletingLastPathComponent().path),
+      fileName: name,
+      folder: folder,
       progress: ScrollProgress(offset: offset, viewport: geometry.contentHeight, content: pageHeight),
       message: shown, findField: findField, editor: "Page \(min(currentPage + 1, max(pageCount, 1)))/\(pageCount)",
       agent: reviewAgent.connected == 0 ? nil : reviewAgent.title ?? "",
@@ -460,6 +470,12 @@ public final class PDFSession: DocumentSession {
       case .info, .find: timing.infoNanoseconds
       }
     message = TimedMessage(message: StatusMessage(text, kind: kind), expires: now + duration)
+    return [.redrawStatusBar]
+  }
+
+  public func clearMessage(_ text: String) -> [InteractionEffect] {
+    guard message?.message.text == text else { return [] }
+    message = nil
     return [.redrawStatusBar]
   }
 

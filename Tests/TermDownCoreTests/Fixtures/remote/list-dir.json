@@ -1,0 +1,12 @@
+{
+  "path": "/home/sample/notes",
+  "home": "/home/sample",
+  "status": "ok",
+  "entries": [
+    {
+      "name": "plan.md",
+      "file": true
+    }
+  ],
+  "truncated": false
+}

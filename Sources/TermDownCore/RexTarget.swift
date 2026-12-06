@@ -284,21 +284,52 @@ public func tabArguments(session: String, file: URL, termDown: String, origin: V
   ["run", "--session", session] + viewerCommand(file: file, termDown: termDown, origin: origin)
 }
 
+public let remoteHostOption = "--remote-host"
+public let remotePathOption = "--remote-path"
+public let noticeOption = "--notice"
+
+/// Where a mirrored preview's file really lives: a host label and the path on that host.
+public struct RemoteOrigin: Equatable, Sendable {
+  public var host: String
+  public var path: String
+
+  public init(host: String, path: String) {
+    self.host = host
+    self.path = path
+  }
+
+  public static func reviewNotice(host: String) -> String {
+    "Review isn't available for files on \(host) yet"
+  }
+}
+
 public struct ViewArguments: Equatable, Sendable {
   public var file: String
   public var origin = ViewerOrigin()
+  public var remote: RemoteOrigin?
+  public var notice: String?
 
   public init?(_ arguments: [String]) {
     guard let last = arguments.last, arguments.count % 2 == 1 else { return nil }
     file = last
+    var remoteHost: String?
+    var remotePath: String?
     for index in stride(from: 0, to: arguments.count - 1, by: 2) {
       let value = arguments[index + 1]
       guard !value.isEmpty else { return nil }
       switch arguments[index] {
       case themeSourceBlockOption where origin.themeSourceBlock == nil: origin.themeSourceBlock = value
       case openerBlockOption where origin.opener == nil: origin.opener = value
+      case remoteHostOption where remoteHost == nil: remoteHost = value
+      case remotePathOption where remotePath == nil: remotePath = value
+      case noticeOption where notice == nil: notice = value
       default: return nil
       }
+    }
+    switch (remoteHost, remotePath) {
+    case (let host?, let path?): remote = RemoteOrigin(host: host, path: path)
+    case (nil, nil): break
+    default: return nil
     }
   }
 }
@@ -366,28 +397,131 @@ public enum OpenChoice: Equatable, Sendable {
   case replace
 }
 
-public let openUsage = "usage: termdown open [--new | --replace] <file>"
+public let openUsage =
+  "usage: termdown open [--new | --replace] [--server HOST (--block BLOCK | --session SESSION)] <file>"
 
 public struct OpenArgumentsError: Error, Equatable, CustomStringConvertible {
   public let description: String
 }
 
+/// The `--server`, `--block` and `--session` options shared by `open` and `review`.
+public struct RemoteTargetOptions: Equatable, Sendable {
+  public var server: String?
+  public var block: String?
+  public var session: String?
+
+  public init(server: String? = nil, block: String? = nil, session: String? = nil) {
+    self.server = server
+    self.block = block
+    self.session = session
+  }
+
+  /// Stores the value for one of the three flags: nil once stored, false for any other flag. An empty value, one
+  /// that is itself a flag, or a flag given twice is a usage error.
+  public mutating func take(_ flag: String, _ value: String, usage: String) -> Result<Bool?, OpenArgumentsError> {
+    let path: WritableKeyPath<RemoteTargetOptions, String?>
+    switch flag {
+    case "--server": path = \.server
+    case "--block": path = \.block
+    case "--session": path = \.session
+    default: return .success(false)
+    }
+    func failure(_ text: String) -> Result<Bool?, OpenArgumentsError> {
+      .failure(OpenArgumentsError(description: "termdown: \(text)\n\(usage)"))
+    }
+    if value.isEmpty { return failure("\(flag) needs a value") }
+    if value.hasPrefix("--") { return failure("\(flag) needs a value, not \(value)") }
+    if self[keyPath: path] != nil { return failure("\(flag) is given twice") }
+    self[keyPath: path] = value
+    return .success(nil)
+  }
+
+  /// Reads the three flags at `arguments[index]` (the flag) and `index + 1` (its value), moving `index` past them.
+  /// Nil when the argument is not one of them.
+  mutating func parse(_ arguments: [String], at index: inout Int, usage: String) -> OpenArgumentsError?? {
+    let flag = arguments[index]
+    guard ["--server", "--block", "--session"].contains(flag) else { return nil }
+    guard index + 1 < arguments.count else {
+      return .some(OpenArgumentsError(description: "\(flag) needs a value\n\(usage)"))
+    }
+    let value = arguments[index + 1]
+    index += 2
+    if case .failure(let error) = take(flag, value, usage: usage) { return .some(error) }
+    return .some(nil)
+  }
+
+  /// Rewrites `HOST:PATH` into `server` and `file` when the file does not exist locally and HOST is a known host.
+  /// Returns the options with the server filled in.
+  public func resolving(
+    file: inout String, knownHosts: [String], localFileExists: (String) -> Bool
+  ) -> RemoteTargetOptions {
+    var resolved = self
+    if let colon = file.firstIndex(of: ":") {
+      let host = String(file[..<colon])
+      if knownHosts.contains(host), server == nil || server == host, !localFileExists(file) {
+        resolved.server = host
+        file = String(file[file.index(after: colon)...])
+      }
+    }
+    return resolved
+  }
+
+  /// Checks that a remote target names the pane to open beside, and that `--block` and `--session` have a server.
+  public var targetError: OpenArgumentsError? { targetError(usage: openUsage) }
+
+  /// `targetError` with the usage line of the command that is parsing. `file` is the path after any `HOST:`.
+  public func targetError(usage: String, file: String? = nil) -> OpenArgumentsError? {
+    if let server, file?.isEmpty == true {
+      return OpenArgumentsError(description: "termdown: name the file on \(server) to open\n\(usage)")
+    }
+    if server == nil, block != nil || session != nil {
+      return OpenArgumentsError(
+        description: "termdown: --block and --session need --server or a HOST:PATH file\n\(usage)")
+    }
+    if server != nil, block == nil, session == nil {
+      return OpenArgumentsError(
+        description: "termdown: with --server, name the pane to open beside: --block or --session\n\(usage)")
+    }
+    return nil
+  }
+}
+
 public struct OpenArguments: Equatable, Sendable {
   public var file: String
   public var choice: OpenChoice
+  public var server: String?
+  public var block: String?
+  public var session: String?
 
-  public init(file: String, choice: OpenChoice = .configured) {
+  public init(
+    file: String, choice: OpenChoice = .configured, server: String? = nil, block: String? = nil,
+    session: String? = nil
+  ) {
     self.file = file
     self.choice = choice
+    self.server = server
+    self.block = block
+    self.session = session
   }
 
-  public static func parse(_ arguments: [String]) -> Result<OpenArguments, OpenArgumentsError> {
+  public static func parse(
+    _ arguments: [String], knownHosts: [String] = [],
+    localFileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+  ) -> Result<OpenArguments, OpenArgumentsError> {
     var file: String?
     var choice = OpenChoice.configured
+    var remote = RemoteTargetOptions()
+    var index = 0
     var acceptsOptions = true
-    for argument in arguments {
+    while index < arguments.count {
+      let argument = arguments[index]
+      index += 1
       if acceptsOptions, argument == "--" {
         acceptsOptions = false
+      } else if acceptsOptions, case var at = index - 1, let taken = remote.parse(arguments, at: &at, usage: openUsage)
+      {
+        if let error = taken { return .failure(error) }
+        index = at
       } else if acceptsOptions, argument.hasPrefix("-"), argument != "-" {
         let requested: OpenChoice
         switch argument {
@@ -405,8 +539,13 @@ public struct OpenArguments: Equatable, Sendable {
         return .failure(OpenArgumentsError(description: openUsage))
       }
     }
-    guard let file else { return .failure(OpenArgumentsError(description: openUsage)) }
-    return .success(OpenArguments(file: file, choice: choice))
+    guard var file else { return .failure(OpenArgumentsError(description: openUsage)) }
+    remote = remote.resolving(file: &file, knownHosts: knownHosts, localFileExists: localFileExists)
+    if let error = remote.targetError(usage: openUsage, file: file) { return .failure(error) }
+    return .success(
+      OpenArguments(
+        file: file, choice: choice, server: remote.server, block: remote.block,
+        session: remote.session))
   }
 
   public func policy(_ mode: PreviewMode) -> OpenPolicy {
@@ -465,7 +604,8 @@ public func openAndDeliverEdit(
   }
 }
 
-public let reviewUsage = "usage: termdown review [--check] [--speedy] <file>"
+public let reviewUsage =
+  "usage: termdown review [--check] [--speedy] [--server HOST (--block BLOCK | --session SESSION)] <file>"
 
 public struct ReviewArguments: Equatable, Sendable {
   public var file: String
@@ -473,25 +613,41 @@ public struct ReviewArguments: Equatable, Sendable {
   public var check: Bool
   /// Run this review in speedy style, whatever the setting says.
   public var speedy: Bool
+  public var remote: RemoteTargetOptions
 
-  public init(file: String, check: Bool = false, speedy: Bool = false) {
+  public init(
+    file: String, check: Bool = false, speedy: Bool = false, remote: RemoteTargetOptions = RemoteTargetOptions()
+  ) {
     self.file = file
     self.check = check
     self.speedy = speedy
+    self.remote = remote
   }
 
-  public static func parse(_ arguments: [String]) -> Result<ReviewArguments, OpenArgumentsError> {
+  public static func parse(
+    _ arguments: [String], knownHosts: [String] = [],
+    localFileExists: (String) -> Bool = { FileManager.default.fileExists(atPath: $0) }
+  ) -> Result<ReviewArguments, OpenArgumentsError> {
     var file: String?
     var check = false
     var speedy = false
+    var remote = RemoteTargetOptions()
     var acceptsOptions = true
-    for argument in arguments {
+    var index = 0
+    while index < arguments.count {
+      let argument = arguments[index]
+      index += 1
       if acceptsOptions, argument == "--" {
         acceptsOptions = false
       } else if acceptsOptions, argument == "--check" {
         check = true
       } else if acceptsOptions, argument == "--speedy" {
         speedy = true
+      } else if acceptsOptions, case var at = index - 1,
+        let taken = remote.parse(arguments, at: &at, usage: reviewUsage)
+      {
+        if let error = taken { return .failure(error) }
+        index = at
       } else if acceptsOptions, argument.hasPrefix("-"), argument != "-" {
         return .failure(OpenArgumentsError(description: "unknown option: \(argument)\n\(reviewUsage)"))
       } else if file == nil {
@@ -500,8 +656,10 @@ public struct ReviewArguments: Equatable, Sendable {
         return .failure(OpenArgumentsError(description: reviewUsage))
       }
     }
-    guard let file else { return .failure(OpenArgumentsError(description: reviewUsage)) }
-    return .success(ReviewArguments(file: file, check: check, speedy: speedy))
+    guard var file else { return .failure(OpenArgumentsError(description: reviewUsage)) }
+    remote = remote.resolving(file: &file, knownHosts: knownHosts, localFileExists: localFileExists)
+    if let error = remote.targetError(usage: reviewUsage, file: file) { return .failure(error) }
+    return .success(ReviewArguments(file: file, check: check, speedy: speedy, remote: remote))
   }
 }
 

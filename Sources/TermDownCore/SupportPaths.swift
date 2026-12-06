@@ -12,6 +12,10 @@ public struct SupportPaths: Sendable {
     home.appendingPathComponent("Library/Application Support/termdown", isDirectory: true)
   }
 
+  public var cachesRoot: URL {
+    home.appendingPathComponent("Library/Caches/termdown", isDirectory: true)
+  }
+
   public var configFile: URL { root.appendingPathComponent("config.json") }
   public var handlerLog: URL { root.appendingPathComponent("handler.log") }
   public var viewersDirectory: URL { root.appendingPathComponent("viewers", isDirectory: true) }
@@ -19,6 +23,10 @@ public struct SupportPaths: Sendable {
   public var openLock: URL { root.appendingPathComponent("open.lock") }
   public var configLock: URL { root.appendingPathComponent("config.lock") }
   public var editLock: URL { root.appendingPathComponent("edit.lock") }
+  public var serverCache: URL { cachesRoot.appendingPathComponent("servers.json") }
+  public var serverCacheLock: URL { root.appendingPathComponent("servers.lock") }
+  public var mirrorRoot: URL { cachesRoot.appendingPathComponent("remote", isDirectory: true) }
+  public var remoteRecordsDirectory: URL { root.appendingPathComponent("remote", isDirectory: true) }
   public var buffersDirectory: URL { root.appendingPathComponent("buffers", isDirectory: true) }
   public var reviewsDirectory: URL { root.appendingPathComponent("reviews", isDirectory: true) }
   public var editorsDirectory: URL { root.appendingPathComponent("editors", isDirectory: true) }

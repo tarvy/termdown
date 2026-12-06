@@ -69,8 +69,9 @@ final class HTMLViewerHostTests: XCTestCase {
   /// Without a Rex to ask, the viewer says so in its log instead of saying nothing.
   func testANudgeWithoutRexIsLogged() {
     let lines = LockedLines()
-    PaneNudge.nudgeInBackground(context: nil, log: { lines.append($0) })
-    XCTAssertEqual(lines.all, ["pane size: Rex left this pane at 80x24 but it cannot be asked: no editor context"])
+    PaneNudge.nudgeInBackground(target: nil, log: { lines.append($0) })
+    XCTAssertEqual(
+      lines.all, ["pane size: Rex left this pane at 80x24 but it cannot be asked: no rex, Rex session or block"])
   }
 }
 

@@ -1,0 +1,37 @@
+{
+  "principal": {
+    "kind": "tailscale",
+    "transport": "tailscale",
+    "display": "sample@github",
+    "remote_addr": "100.64.0.1:40003",
+    "user_id": "userid:1000000000000001",
+    "login_name": "sample@github",
+    "node": "sample-mac",
+    "path": [
+      "tailscale"
+    ]
+  },
+  "account": "sample",
+  "endpoint": "https://build-host.example.net",
+  "pid": 1003,
+  "instance_id": "00000000-0000-4000-8000-0000000000c2",
+  "host_id": "00000000-0000-4000-8000-000000000002",
+  "started_at": "2026-01-01T00:00:00Z",
+  "rex_version": "0.1.0",
+  "api_revision": 23,
+  "exit_empty": false,
+  "session_count": 4,
+  "tailscale": {
+    "state": "running",
+    "dns_name": "build-host.example.net",
+    "account": {
+      "login_name": "sample@github"
+    },
+    "tailnet_name": "sample.github",
+    "allow_tailnet_members": false,
+    "https": {
+      "state": "available",
+      "url": "https://build-host.example.net"
+    }
+  }
+}

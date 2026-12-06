@@ -148,6 +148,10 @@ extension ViewerInteraction {
   /// Turns review on, after a review agent is chosen.
   public mutating func startReview(at now: UInt64) -> [InteractionEffect] {
     reviewPending = false
+    if let remote {
+      reviewStyleRequest = nil
+      return show(Self.remoteReviewMessage(remote.host), kind: .info, at: now)
+    }
     review.isOn = true
     review.snapshot = source
     review.lastSent = nil

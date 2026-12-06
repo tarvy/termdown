@@ -438,7 +438,9 @@ final class OpenPlanTests: XCTestCase {
     for arguments in [[], ["a.md", "b.md"], ["--new", "a.md"], ["--"]] {
       XCTAssertThrowsError(try ReviewArguments.parse(arguments).get(), "\(arguments)")
     }
-    XCTAssertEqual(reviewUsage, "usage: termdown review [--check] [--speedy] <file>")
+    XCTAssertEqual(
+      reviewUsage,
+      "usage: termdown review [--check] [--speedy] [--server HOST (--block BLOCK | --session SESSION)] <file>")
   }
 
   func testHereSendsTheModeThatIsNotSplit() {
@@ -481,5 +483,101 @@ final class OpenPlanTests: XCTestCase {
       })
     XCTAssertTrue(delivered)
     XCTAssertEqual(attempts, 3)
+  }
+
+  func testRemoteTargetOptionsTakeOnlyTheirFlags() {
+    var options = RemoteTargetOptions()
+    XCTAssertNil(try options.take("--server", "build-host", usage: openUsage).get())
+    XCTAssertEqual(try options.take("--new", "", usage: openUsage).get(), false)
+    var file = "/h/a.md"
+    XCTAssertEqual(
+      options.resolving(file: &file, knownHosts: [], localFileExists: { _ in false }).targetError?.description
+        .hasPrefix("termdown: with --server, name the pane to open beside: --block or --session"), true)
+  }
+
+  private func failure(_ arguments: [String], hosts: [String] = ["build-host"]) -> String? {
+    guard case .failure(let error) = OpenArguments.parse(arguments, knownHosts: hosts, localFileExists: { _ in false })
+    else { return nil }
+    return error.description
+  }
+
+  private func reviewFailure(_ arguments: [String]) -> String? {
+    guard
+      case .failure(let error) = ReviewArguments.parse(
+        arguments, knownHosts: ["build-host"], localFileExists: { _ in false })
+    else { return nil }
+    return error.description
+  }
+
+  func testRemoteTargetErrorsSayWhatIsMissing() {
+    XCTAssertEqual(
+      failure(["--block", "block:sample-1", "a.md"]),
+      "termdown: --block and --session need --server or a HOST:PATH file\n\(openUsage)")
+    XCTAssertEqual(
+      failure(["--session", "session:sample-1", "a.md"]),
+      "termdown: --block and --session need --server or a HOST:PATH file\n\(openUsage)")
+    XCTAssertEqual(
+      failure(["--server", "build-host", "/h/a.md"]),
+      "termdown: with --server, name the pane to open beside: --block or --session\n\(openUsage)")
+    XCTAssertEqual(failure(["a.md", "--block"]), "--block needs a value\n\(openUsage)")
+    XCTAssertEqual(reviewFailure(["a.md", "--server"]), "--server needs a value\n\(reviewUsage)")
+  }
+
+  /// An empty value, a value that is another flag, or a flag given twice is a usage error, not a silent local open.
+  func testRemoteTargetValuesMustBeReal() {
+    XCTAssertEqual(
+      failure(["--server", "", "--block", "block:sample-1", "a.md"]), "termdown: --server needs a value\n\(openUsage)")
+    XCTAssertEqual(
+      failure(["--server", "build-host", "--block", "--session", "session:sample-1", "a.md"]),
+      "termdown: --block needs a value, not --session\n\(openUsage)")
+    XCTAssertEqual(
+      failure(["--server", "build-host", "--server", "lab", "--block", "block:sample-1", "a.md"]),
+      "termdown: --server is given twice\n\(openUsage)")
+    XCTAssertEqual(
+      reviewFailure(["--server", "build-host", "--block", "b", "--block", "c", "a.md"]),
+      "termdown: --block is given twice\n\(reviewUsage)")
+  }
+
+  func testAHostWithNoPathIsAUsageError() {
+    XCTAssertEqual(
+      failure(["--block", "block:sample-1", "build-host:"]),
+      "termdown: name the file on build-host to open\n\(openUsage)")
+    XCTAssertEqual(
+      reviewFailure(["--block", "block:sample-1", "build-host:"]),
+      "termdown: name the file on build-host to open\n\(reviewUsage)")
+  }
+
+  /// `--server` and a `HOST:PATH` for another host: the argument stays a path on the named server.
+  func testAServerAndADifferentHostPathKeepThePath() throws {
+    XCTAssertEqual(
+      try OpenArguments.parse(
+        ["--server", "build-host", "--block", "block:sample-1", "lab:/h/a.md"], knownHosts: ["build-host", "lab"],
+        localFileExists: { _ in false }
+      ).get(),
+      OpenArguments(file: "lab:/h/a.md", server: "build-host", block: "block:sample-1"))
+  }
+
+  func testOpenArgumentsParseRemoteTargets() throws {
+    XCTAssertEqual(
+      try OpenArguments.parse(["--server", "build-host", "--block", "block:sample-1", "/h/a b.md"]).get(),
+      OpenArguments(file: "/h/a b.md", choice: .configured, server: "build-host", block: "block:sample-1"))
+    XCTAssertEqual(
+      try OpenArguments.parse(
+        ["--session", "session:sample-1", "build-host:/h/a.md"], knownHosts: ["build-host"],
+        localFileExists: { _ in false }
+      ).get(),
+      OpenArguments(file: "/h/a.md", choice: .configured, server: "build-host", session: "session:sample-1"))
+    XCTAssertEqual(
+      try OpenArguments.parse(["build-host:/h/a.md"], knownHosts: ["build-host"], localFileExists: { _ in true }).get(),
+      OpenArguments(file: "build-host:/h/a.md"))
+    XCTAssertEqual(
+      try OpenArguments.parse(["lab:/h/a.md"], knownHosts: ["build-host"], localFileExists: { _ in false }).get(),
+      OpenArguments(file: "lab:/h/a.md"))
+    guard case .failure(let error) = OpenArguments.parse(["--server", "build-host", "/h/a.md"]) else {
+      return XCTFail()
+    }
+    XCTAssertTrue(
+      error.description.hasPrefix("termdown: with --server, name the pane to open beside: --block or --session"))
+    guard case .failure = OpenArguments.parse(["--block", "block:sample-1", "a.md"]) else { return XCTFail() }
   }
 }

@@ -22,7 +22,9 @@ case nil, "--help", "-h":
 case "-v", "--version":
   print("termdown \(termDownVersion)")
 case "open":
-  switch OpenArguments.parse(Array(arguments.dropFirst())) {
+  switch OpenArguments.parse(
+    Array(arguments.dropFirst()), knownHosts: OpenCommand.knownHosts(for: arguments))
+  {
   case .success(let open): OpenCommand.run(open)
   case .failure(let error): fail(error.description, status: 64)
   }
@@ -44,6 +46,8 @@ case PaneFilesCommand.command:
   PaneFilesCommand.run(Array(arguments.dropFirst()))
 case BridgeCommand.command:
   await BridgeCommand.run(Array(arguments.dropFirst()))
+case RemotePreviewCommand.command:
+  RemotePreviewCommand.run(Array(arguments.dropFirst()))
 case "agent-guide":
   switch arguments.count > 1 ? arguments[1] : nil {
   case nil: print(agentGuide, terminator: "")

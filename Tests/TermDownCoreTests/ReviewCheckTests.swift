@@ -145,7 +145,13 @@ final class ReviewCheckTests: XCTestCase {
     XCTAssertEqual(
       try ReviewArguments.parse(["--check", "--speedy", "a.md"]).get(),
       ReviewArguments(file: "a.md", check: true, speedy: true))
-    XCTAssertEqual(reviewUsage, "usage: termdown review [--check] [--speedy] <file>")
+    XCTAssertEqual(
+      try ReviewArguments.parse(["--speedy", "--server", "build-host", "--block", "block:sample-1", "/h/a.md"]).get(),
+      ReviewArguments(
+        file: "/h/a.md", speedy: true, remote: RemoteTargetOptions(server: "build-host", block: "block:sample-1")))
+    XCTAssertEqual(
+      reviewUsage,
+      "usage: termdown review [--check] [--speedy] [--server HOST (--block BLOCK | --session SESSION)] <file>")
   }
 
   func testTheGuideTopicsListReview() {

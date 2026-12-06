@@ -1,0 +1,37 @@
+{
+  "principal": {
+    "kind": "peer",
+    "transport": "unix",
+    "display": "uid 501",
+    "uid": 501,
+    "gid": 20,
+    "pid": 1001
+  },
+  "account": "sample",
+  "endpoint": "unix:///Users/sample/Library/Application%20Support/rex/server.sock",
+  "pid": 1002,
+  "instance_id": "00000000-0000-4000-8000-0000000000c1",
+  "host_id": "00000000-0000-4000-8000-000000000001",
+  "started_at": "2026-01-01T00:00:00Z",
+  "rex_version": "0.1.0-preview.27",
+  "api_revision": 31,
+  "exit_empty": false,
+  "session_count": 5,
+  "log_path": "/Users/sample/Library/Application Support/rex/servers/sample.log",
+  "tailscale": {
+    "state": "running",
+    "dns_name": "sample-mac-rex.example.net",
+    "account": {
+      "login_name": "sample@github"
+    },
+    "tailnet_name": "sample.github",
+    "allow_tailnet_members": false,
+    "https": {
+      "state": "available",
+      "url": "https://sample-mac-rex.example.net"
+    }
+  },
+  "session_id": "session:local-1",
+  "window_id": "window:local-1",
+  "block_id": "block:local-1"
+}
