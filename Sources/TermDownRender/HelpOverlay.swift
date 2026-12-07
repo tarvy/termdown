@@ -53,7 +53,7 @@ public struct HelpOverlay {
       ("w", "Speedy review: send one mark now, the one in the selection or else the last made; review stays on"),
       (
         "s",
-        "Send the marks and your edits to the agent as one pass (speedy: the marks only); review ends, m starts the next"
+        "Send the marks and your edits to the agent as one pass (speedy: the marks only); review stays on, m ends it"
       ),
       ("D", "Show what changed since the last pass sent, beside the preview"),
       ("r", "Refresh: reload the file and the theme"),
