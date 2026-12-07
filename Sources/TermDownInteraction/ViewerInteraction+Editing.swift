@@ -364,10 +364,14 @@ extension ViewerInteraction {
       return nil
     case .nothing:
       return []
-    case .applied:
+    case .applied(let change):
       edit = session
       if session.isDirty, !editConflict { autosaveDeadline = now + timing.autosaveNanoseconds }
-      return editLayout() + [.redrawStatusBar]
+      // Marks follow the edit's own byte map, and one it cannot keep is reported with the key press that lost it.
+      structuralEdit = change
+      let effects = editLayout()
+      structuralEdit = nil
+      return effects + [.redrawStatusBar] + unmatchedMarksNotice(at: now)
     }
   }
 

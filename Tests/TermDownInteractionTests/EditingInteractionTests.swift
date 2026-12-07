@@ -509,6 +509,46 @@ final class CaretBlinkTests: XCTestCase {
     h.run(h.model.tick(at: h.now))
     XCTAssertEqual(h.saves.last?.text, "- a\n  - b\n")
   }
+
+  /// Review on, a mark on the first `marked` text, and editing with the caret at a source offset.
+  private func reviewing(_ markdown: String, mark marked: String, caret: Int) -> Harness {
+    var h = Harness(markdown)
+    h.connectAgent()
+    h.key(.char("m"))
+    h.key(.char("i"))
+    XCTAssertTrue(h.model.review.isOn)
+    let start = Array(markdown.utf8).firstRange(of: Array(marked.utf8))!.lowerBound
+    h.model.review.marks.add(start..<(start + marked.utf8.count), type: "cringe", label: "Cringe")
+    h.model.edit?.move(to: caret, extend: false)
+    return h
+  }
+
+  private func markedText(_ h: Harness) -> [String] {
+    let bytes = Array(h.model.source.utf8)
+    return h.model.review.marks.marks.map { String(decoding: bytes[$0.range], as: UTF8.self) }
+  }
+
+  func testMovingAMarkedItemKeepsItsMarkOnItsText() {
+    var h = reviewing("- alpha\n- beta\n", mark: "beta", caret: 14)
+    h.key(.modified(.up, .alt))
+    XCTAssertEqual(h.model.source, "- beta\n- alpha\n")
+    XCTAssertEqual(markedText(h), ["beta"])
+    XCTAssertFalse(h.model.status.message?.text.contains("Removed") ?? false)
+  }
+
+  func testALostMarkIsReportedAtOnce() {
+    var h = reviewing("- alpha\n- beta\n", mark: "alpha\n- beta", caret: 14)
+    h.key(.modified(.up, .alt))
+    XCTAssertEqual(h.model.source, "- beta\n- alpha\n")
+    XCTAssertTrue(h.model.review.marks.isEmpty)
+    XCTAssertEqual(h.model.status.message?.text, "Removed 1 mark that no longer matches the text")
+  }
+
+  func testAMoveIsReportedAsAHandEdit() {
+    var h = reviewing("- alpha\n- beta\n", mark: "beta", caret: 14)
+    h.key(.modified(.up, .alt))
+    XCTAssertFalse(h.model.typedRanges.isEmpty)
+  }
 }
 
 final class ReviewFormattingTests: XCTestCase {

@@ -156,6 +156,24 @@ public struct ReviewMarks: Equatable, Sendable {
     marks[index].note = note
   }
 
+  /// Moves every mark through a structural edit (an indent, an outdent or a move), which knows where every byte went:
+  /// each mark runs from its first surviving byte to its last. A mark none of whose text survives, or whose ends were
+  /// carried apart out of order (it spanned two units that swapped), is dropped. Returns how many marks that dropped.
+  @discardableResult
+  public mutating func follow(_ edit: OutlineEdit) -> Int {
+    var dropped = 0
+    marks = marks.compactMap { mark in
+      guard let range = edit.map(mark.range), !range.isEmpty else {
+        dropped += 1
+        return nil
+      }
+      var moved = mark
+      moved.range = range
+      return moved
+    }
+    return dropped
+  }
+
   /// Moves every mark across a change from `old` to `new`, one changed run of lines at a time. A mark clear of every
   /// changed run shifts by the runs before it. A mark whose lines changed is placed by the bytes that changed inside
   /// them: an end before them stays, an end after them shifts, and an end inside them clamps to their edge.
