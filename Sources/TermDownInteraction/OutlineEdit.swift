@@ -136,16 +136,39 @@ struct OutlineItem {
   var item: ListItem { list.items[index] }
 }
 
-/// The item under the caret, and the item its list is nested in (none at the top level, or across a block quote).
+/// The item under the caret, the item its list is nested in (none at the top level, or across a block quote), and
+/// how many items hold it, itself included, counted inside its innermost block quote.
 struct OutlinePlace {
   var item: OutlineItem
   var parent: OutlineItem?
+  var level: Int
 }
 
-/// A list marker on a line: the column of its bullet or first digit, and the column its text starts at.
+/// A list marker on a line.
 struct OutlineMarker {
+  /// The column of the bullet or the first digit.
   var column: Int
+  /// The column the item's text starts at.
   var contentColumn: Int
+  /// The bytes of the bullet, or of the number and its delimiter.
+  var token: Range<Int>
+  /// The number of a numbered item; nil for a bullet.
+  var number: Int?
+  /// The bullet character, or the delimiter after the number.
+  var symbol: UInt8
+  /// Nothing follows the marker on its line.
+  var isEmpty: Bool
+
+  /// Whether two items can sit in one list: the same bullet character, or numbers with the same delimiter.
+  func isSameKind(as other: OutlineMarker) -> Bool {
+    (number == nil) == (other.number == nil) && symbol == other.symbol
+  }
+}
+
+/// A list item as written: its lines, nested items included, and its marker.
+struct OutlineEntry {
+  var lines: ClosedRange<Int>
+  var marker: OutlineMarker
 }
 
 /// The source split into lines, with the questions an outline edit asks of them. Lines are 1-based like
@@ -214,6 +237,7 @@ struct OutlineSource {
     let indent = indentation(number, depth: depth)
     let start = indent.bytes.upperBound
     var index = start
+    var value: Int?
     if index < line.upperBound, [UInt8(ascii: "-"), UInt8(ascii: "*"), UInt8(ascii: "+")].contains(bytes[index]) {
       index += 1
     } else {
@@ -223,36 +247,53 @@ struct OutlineSource {
       guard index > start, index < line.upperBound,
         bytes[index] == UInt8(ascii: ".") || bytes[index] == UInt8(ascii: ")")
       else { return nil }
+      value = Int(String(decoding: bytes[start..<index], as: UTF8.self))
       index += 1
     }
-    let markerEnd = indent.column + (index - start)
+    let token = start..<index
+    let markerEnd = indent.column + token.count
     var after = index
     var column = markerEnd
     while after < line.upperBound, isIndentation(bytes[after]) {
       column = advance(column, over: bytes[after])
       after += 1
     }
-    if after == line.upperBound { return OutlineMarker(column: indent.column, contentColumn: markerEnd + 1) }
-    guard after > index else { return nil }
-    return OutlineMarker(column: indent.column, contentColumn: column - markerEnd > 4 ? markerEnd + 1 : column)
+    let isEmpty = after == line.upperBound
+    guard isEmpty || after > index else { return nil }
+    let contentColumn = isEmpty || column - markerEnd > 4 ? markerEnd + 1 : column
+    return OutlineMarker(
+      column: indent.column, contentColumn: contentColumn, token: token, number: value, symbol: bytes[index - 1],
+      isEmpty: isEmpty)
   }
 
   /// The lines of an item: its marker line through its last non-blank line, nested items included.
-  func lines(of item: OutlineItem) -> ClosedRange<Int> {
-    let first = item.item.range.start.line
-    var last = min(max(item.item.range.end.line, first), lineStarts.count)
-    while last > first, isBlank(last, depth: item.quoteDepth) { last -= 1 }
+  func lines(of item: ListItem, depth: Int) -> ClosedRange<Int> {
+    let first = item.range.start.line
+    var last = min(max(item.range.end.line, first), lineStarts.count)
+    while last > first, isBlank(last, depth: depth) { last -= 1 }
     return first...last
+  }
+
+  /// Every item of a list as written. Nil when a marker line cannot be read.
+  func entries(of list: List, depth: Int) -> [OutlineEntry]? {
+    var result: [OutlineEntry] = []
+    for item in list.items {
+      guard let marker = marker(item.range.start.line, depth: depth) else { return nil }
+      result.append(OutlineEntry(lines: lines(of: item, depth: depth), marker: marker))
+    }
+    return result.isEmpty ? nil : result
   }
 
   // MARK: Finding the item
 
   /// The innermost list item holding a line, walking lists and Markdown block quotes.
   func place(ofLine number: Int, in blocks: [Block]) -> OutlinePlace? {
-    place(ofLine: number, in: blocks, quoteDepth: 0, parent: nil)
+    place(ofLine: number, in: blocks, quoteDepth: 0, parent: nil, level: 0)
   }
 
-  private func place(ofLine number: Int, in blocks: [Block], quoteDepth: Int, parent: OutlineItem?) -> OutlinePlace? {
+  private func place(ofLine number: Int, in blocks: [Block], quoteDepth: Int, parent: OutlineItem?, level: Int)
+    -> OutlinePlace?
+  {
     guard let block = blocks.first(where: { $0.range.start.line <= number && number <= $0.range.end.line }) else {
       return nil
     }
@@ -260,13 +301,13 @@ struct OutlineSource {
     case .blockQuote(let children):
       guard isMarkdownQuote(block) else { return nil }
       // An item does not leave the quote it is in, so a list inside a quote has no parent item here.
-      return place(ofLine: number, in: children, quoteDepth: quoteDepth + 1, parent: nil)
+      return place(ofLine: number, in: children, quoteDepth: quoteDepth + 1, parent: nil, level: 0)
     case .list(let list):
       guard let index = list.items.firstIndex(where: { $0.range.start.line <= number && number <= $0.range.end.line })
       else { return nil }
       let here = OutlineItem(list: list, index: index, quoteDepth: quoteDepth)
-      return place(ofLine: number, in: list.items[index].blocks, quoteDepth: quoteDepth, parent: here)
-        ?? OutlinePlace(item: here, parent: parent)
+      return place(ofLine: number, in: list.items[index].blocks, quoteDepth: quoteDepth, parent: here, level: level + 1)
+        ?? OutlinePlace(item: here, parent: parent, level: level + 1)
     default:
       return nil
     }
@@ -281,73 +322,208 @@ struct OutlineSource {
 
   // MARK: Indent and outdent
 
-  /// Tab: the item becomes the last child of the sibling above it.
+  /// Tab: the item becomes the last child of the sibling above it. It joins that sibling's nested list when the
+  /// sibling ends with one, and otherwise starts a new list of its own kind.
   func indent(_ place: OutlinePlace) -> OutlineOutcome {
     let item = place.item
     guard item.index > 0 else { return .nothing }
     let depth = item.quoteDepth
-    let sibling = item.list.items[item.index - 1]
-    guard let own = marker(item.item.range.start.line, depth: depth),
-      let above = marker(sibling.range.start.line, depth: depth)
-    else { return .nothing }
-    var column = above.contentColumn
-    if let last = sibling.blocks.last, case .list(let nested) = last.kind, let first = nested.items.first,
-      let nestedMarker = marker(first.range.start.line, depth: depth)
-    {
-      column = nestedMarker.column
+    guard let siblings = entries(of: item.list, depth: depth) else { return .nothing }
+    let unit = siblings[item.index]
+    let above = siblings[item.index - 1]
+    var changes = OutlineChanges(source: self, depth: depth)
+    var rest = siblings
+    rest.remove(at: item.index)
+    changes.renumber(rest, leftOf: siblings)
+    var column = above.marker.contentColumn
+    if let last = item.list.items[item.index - 1].blocks.last, case .list(let nested) = last.kind {
+      guard let joined = entries(of: nested, depth: depth) else { return .nothing }
+      column = joined[0].marker.column
+      changes.join(unit, to: joined, at: joined.count)
+    } else if unit.marker.number != nil {
+      // A numbered item that starts a new list starts it at 1.
+      changes.write(OutlineChanges.token(1, unit.marker.symbol), on: unit)
     }
-    return shift(lines(of: item), depth: depth, by: column - own.column)
+    // A renumbered sibling whose number changed width has moved its text, and what hangs under it, with it.
+    column += changes.widthChange(of: above)
+    changes.shift(unit, by: column - unit.marker.column)
+    return finish(changes, unit: unit, place: place, levelChange: 1)
   }
 
-  /// Shift-Tab: the item moves out one level, its marker lining up with its parent's.
+  /// Shift-Tab: the item moves out one level, its marker lining up with its parent's, and joins its parent's list
+  /// after the parent. The siblings that followed it become its children.
   func outdent(_ place: OutlinePlace) -> OutlineOutcome {
     guard let parent = place.parent else { return .nothing }
     let item = place.item
     let depth = item.quoteDepth
-    guard let own = marker(item.item.range.start.line, depth: depth),
-      let outer = marker(parent.item.range.start.line, depth: depth)
+    guard let siblings = entries(of: item.list, depth: depth), let outer = entries(of: parent.list, depth: depth)
     else { return .nothing }
-    return shift(lines(of: item), depth: depth, by: outer.column - own.column)
+    let unit = siblings[item.index]
+    let followers = Array(siblings[(item.index + 1)...])
+    var changes = OutlineChanges(source: self, depth: depth)
+    changes.join(unit, to: outer, at: parent.index + 1)
+    let markerShift = outer[parent.index].marker.column - unit.marker.column
+    changes.shift(unit, by: markerShift)
+    changes.renumber(Array(siblings[..<item.index]), leftOf: siblings)
+    guard !followers.isEmpty else { return finish(changes, unit: unit, place: place, levelChange: -1) }
+    // The followers must sit at or right of the item's new content column to be its children.
+    let contentColumn = unit.marker.contentColumn + markerShift + changes.widthChange(of: unit)
+    for follower in followers {
+      changes.shift(follower, by: max(contentColumn - follower.marker.column, 0))
+    }
+    // They continue the item's own nested list when it ends with one of their kind, and otherwise start a new list.
+    if let last = item.item.blocks.last, case .list(let nested) = last.kind,
+      let children = entries(of: nested, depth: depth), children[0].marker.isSameKind(as: followers[0].marker)
+    {
+      let all = children + followers
+      if let start = children[0].marker.number, !OutlineChanges.isLazy(all) { changes.renumber(all, from: start) }
+    } else if !OutlineChanges.isLazy(siblings) {
+      changes.renumber(followers, from: 1)
+    }
+    return finish(changes, unit: unit, place: place, levelChange: -1)
   }
 
-  /// Moves the text of every non-blank line by `delta` columns, adding or removing spaces just before it. Tabs before
-  /// the new column are kept; a tab that reaches past it is removed and the spaces still needed are added.
-  func shift(_ lines: ClosedRange<Int>, depth: Int, by delta: Int) -> OutlineOutcome {
+  private func finish(_ changes: OutlineChanges, unit: OutlineEntry, place: OutlinePlace, levelChange: Int)
+    -> OutlineOutcome
+  {
+    guard let edit = changes.edit() else { return .nothing }
+    assert(keepsItem(edit, unit: unit, place: place, levelChange: levelChange), "an outline edit broke its list")
+    return .applied(edit)
+  }
+
+  /// Debug check: after the edit the unit's marker line still starts a list item, `levelChange` levels deeper. An
+  /// empty item is let off: it cannot interrupt a paragraph, so the parser may read it as text.
+  private func keepsItem(_ edit: OutlineEdit, unit: OutlineEntry, place: OutlinePlace, levelChange: Int) -> Bool {
+    guard !unit.marker.isEmpty else { return true }
+    var next = bytes
+    next.replaceSubrange(edit.range, with: edit.replacement)
+    let line = unit.lines.lowerBound
+    let document = Document.parse(String(decoding: next, as: UTF8.self))
+    guard let found = OutlineSource(next).place(ofLine: line, in: document.blocks) else { return false }
+    return found.item.item.range.start.line == line && found.level == place.level + levelChange
+  }
+
+  func isIndentation(_ byte: UInt8) -> Bool { byte == UInt8(ascii: " ") || byte == UInt8(ascii: "\t") }
+
+  func advance(_ column: Int, over byte: UInt8) -> Int {
+    byte == UInt8(ascii: "\t") ? column + 4 - column % 4 : column + 1
+  }
+}
+
+/// The line changes one structural edit is made of: columns to move each line's text by, and new marker tokens.
+/// Changes to the same line add up, so an item can move with its parent and be renumbered in one edit.
+struct OutlineChanges {
+  let source: OutlineSource
+  let depth: Int
+  var shifts: [Int: Int] = [:]
+  var tokens: [Int: [UInt8]] = [:]
+
+  init(source: OutlineSource, depth: Int) {
+    self.source = source
+    self.depth = depth
+  }
+
+  static func token(_ number: Int, _ delimiter: UInt8) -> [UInt8] { Array(String(number).utf8) + [delimiter] }
+
+  /// An ordered list of two or more items that all carry the same number.
+  static func isLazy(_ list: [OutlineEntry]) -> Bool {
+    guard list.count >= 2, let first = list[0].marker.number else { return false }
+    return list.allSatisfy { $0.marker.number == first }
+  }
+
+  /// Rule 1: every non-blank line of the item moves by `delta` columns.
+  mutating func shift(_ entry: OutlineEntry, by delta: Int) {
+    shift(entry.lines, by: delta)
+  }
+
+  private mutating func shift(_ lines: ClosedRange<Int>, by delta: Int) {
+    guard delta != 0 else { return }
+    for number in lines where !source.isBlank(number, depth: depth) { shifts[number, default: 0] += delta }
+  }
+
+  /// Gives the item a new marker token. When its width changes, the item's other lines move with its text.
+  mutating func write(_ token: [UInt8], on entry: OutlineEntry) {
+    guard !source.bytes[entry.marker.token].elementsEqual(token) else { return }
+    tokens[entry.lines.lowerBound] = token
+    let delta = token.count - entry.marker.token.count
+    guard entry.lines.count > 1 else { return }
+    shift((entry.lines.lowerBound + 1)...entry.lines.upperBound, by: delta)
+  }
+
+  /// How far a token written on the item moved its text.
+  func widthChange(of entry: OutlineEntry) -> Int {
+    tokens[entry.lines.lowerBound].map { $0.count - entry.marker.token.count } ?? 0
+  }
+
+  /// Rule 3: the numbered items count up from `start`, each keeping its delimiter.
+  mutating func renumber(_ entries: [OutlineEntry], from start: Int) {
+    for (offset, entry) in entries.enumerated() where entry.marker.number != nil {
+      write(Self.token(start + offset, entry.marker.symbol), on: entry)
+    }
+  }
+
+  /// Rule 3 for a list that lost items: what is left counts up from the list's first number, unless the list was
+  /// lazily numbered.
+  mutating func renumber(_ rest: [OutlineEntry], leftOf list: [OutlineEntry]) {
+    guard let start = list.first?.marker.number, !Self.isLazy(list) else { return }
+    renumber(rest, from: start)
+  }
+
+  /// Rule 2: the item joins `list` at `position` and takes its marker: its bullet character, or its delimiter and
+  /// the number its place gives it, the list being renumbered around it. A lazily numbered list gives it its number.
+  mutating func join(_ entry: OutlineEntry, to list: [OutlineEntry], at position: Int) {
+    let first = list[0].marker
+    guard let start = first.number else { return write([first.symbol], on: entry) }
+    if Self.isLazy(list) { return write(Self.token(start, first.symbol), on: entry) }
+    // Counted as a numbered item with the list's delimiter; its old token's bytes are what get replaced.
+    var joining = entry
+    joining.marker.number = start
+    joining.marker.symbol = first.symbol
+    var all = list
+    all.insert(joining, at: position)
+    renumber(all, from: start)
+  }
+
+  /// The edit these changes make. Nil when they change nothing.
+  func edit() -> OutlineEdit? {
     var pieces: [OutlineEdit.Piece] = []
     var first: Int?
     var cursor = 0
     var last = 0
-    for number in lines where !isBlank(number, depth: depth) {
-      let indent = indentation(number, depth: depth)
-      let target = max(indent.column + delta, 0)
-      guard target != indent.column else { continue }
-      var kept = indent.bytes.lowerBound
-      var keptColumn = 0
-      while kept < indent.bytes.upperBound {
-        let next = advance(keptColumn, over: bytes[kept])
-        guard next <= target else { break }
-        keptColumn = next
-        kept += 1
-      }
-      let line = self.line(number)
+    for number in Set(shifts.keys).union(tokens.keys).sorted() {
+      let indent = source.indentation(number, depth: depth)
+      let target = max(indent.column + (shifts[number] ?? 0), 0)
+      let token = tokens[number]
+      guard target != indent.column || token != nil else { continue }
+      let line = source.line(number)
       if first == nil {
         first = line.lowerBound
         cursor = line.lowerBound
       }
-      pieces.append(.keep(cursor..<kept))
-      pieces.append(.insert([UInt8](repeating: UInt8(ascii: " "), count: target - keptColumn)))
-      cursor = indent.bytes.upperBound
+      if target != indent.column {
+        // Spaces are added or removed just before the text. Tabs before the new column are kept; a tab that reaches
+        // past it is removed and the spaces still needed are added.
+        var kept = indent.bytes.lowerBound
+        var keptColumn = 0
+        while kept < indent.bytes.upperBound {
+          let next = source.advance(keptColumn, over: source.bytes[kept])
+          guard next <= target else { break }
+          keptColumn = next
+          kept += 1
+        }
+        pieces.append(.keep(cursor..<kept))
+        pieces.append(.insert([UInt8](repeating: UInt8(ascii: " "), count: target - keptColumn)))
+        cursor = indent.bytes.upperBound
+      }
+      if let token, let marker = source.marker(number, depth: depth) {
+        pieces.append(.keep(cursor..<marker.token.lowerBound))
+        pieces.append(.insert(token))
+        cursor = marker.token.upperBound
+      }
       last = line.upperBound
     }
-    guard let first else { return .nothing }
+    guard let first else { return nil }
     pieces.append(.keep(cursor..<last))
-    guard let edit = OutlineEdit(source: bytes, range: first..<last, pieces: pieces) else { return .nothing }
-    return .applied(edit)
-  }
-
-  private func isIndentation(_ byte: UInt8) -> Bool { byte == UInt8(ascii: " ") || byte == UInt8(ascii: "\t") }
-
-  private func advance(_ column: Int, over byte: UInt8) -> Int {
-    byte == UInt8(ascii: "\t") ? column + 4 - column % 4 : column + 1
+    return OutlineEdit(source: source.bytes, range: first..<last, pieces: pieces)
   }
 }

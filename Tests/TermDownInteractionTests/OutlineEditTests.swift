@@ -74,6 +74,46 @@ final class OutlineEditTests: XCTestCase {
     XCTAssertEqual(outline("Para|\n", .outdent), "notApplicable")
   }
 
+  func testAnItemTakesTheMarkerOfTheListItJoins() {
+    XCTAssertEqual(outline("- a\n  * x\n- b|\n", .indent), "- a\n  * x\n  * b|\n")
+    XCTAssertEqual(outline("- a\n  1. x\n- b|\n", .indent), "- a\n  1. x\n  2. b|\n")
+    XCTAssertEqual(outline("- a\n  1) x\n- b|\n", .indent), "- a\n  1) x\n  2) b|\n")
+    XCTAssertEqual(outline("* a\n  - b|\n", .outdent), "* a\n* b|\n")
+    XCTAssertEqual(outline("- a\n  - [ ] b|\n", .outdent), "- a\n- [ ] b|\n")
+  }
+
+  func testNumberedListsAreRenumbered() {
+    XCTAssertEqual(outline("1. a\n2. b|\n3. c\n", .indent), "1. a\n   1. b|\n2. c\n")
+    XCTAssertEqual(outline("10. a\n11. b|\n", .indent), "10. a\n    1. b|\n")
+    XCTAssertEqual(outline("1. a\n   1. b|\n   2. c\n2. d\n", .outdent), "1. a\n2. b|\n   1. c\n3. d\n")
+    XCTAssertEqual(outline("3. a\n4. b\n5. c|\n", .indent), "3. a\n4. b\n   1. c|\n")
+  }
+
+  func testLazyNumberingIsLeftAlone() {
+    XCTAssertEqual(outline("1. a\n1. b|\n1. c\n", .indent), "1. a\n   1. b|\n1. c\n")
+    XCTAssertEqual(outline("1. a\n   1. x\n   1. y|\n1. b\n", .outdent), "1. a\n   1. x\n1. y|\n1. b\n")
+  }
+
+  func testSiblingsAfterAnOutdentedItemBecomeItsChildren() {
+    XCTAssertEqual(outline("- P\n  1. X|\n  2. Y\n", .outdent), "- P\n- X|\n  1. Y\n")
+    XCTAssertEqual(outline("9. P\n   - x|\n   - y\n", .outdent), "9. P\n10. x|\n    - y\n")
+    XCTAssertEqual(outline("9. P\n   - x|\n   - y\n     - z\n", .outdent), "9. P\n10. x|\n    - y\n      - z\n")
+  }
+
+  func testANumberThatChangesWidthMovesWhatHangsUnderIt() {
+    XCTAssertEqual(
+      outline("8. a\n9. b\n   - k\n   - m|\n", .outdent),
+      "8. a\n9. b\n   - k\n10. m|\n")
+    XCTAssertEqual(
+      outline("8. a\n   - x|\n9. b\n   - k\n", .outdent),
+      "8. a\n9. x|\n10. b\n    - k\n")
+  }
+
+  func testHardTabsInIndentation() {
+    XCTAssertEqual(outline("- a\n\t- b|\n", .outdent), "- a\n- b|\n")
+    XCTAssertEqual(outline("- a\n\t- x\n- b|\n", .indent), "- a\n\t- x\n    - b|\n")
+  }
+
   func testOneKeyIsOneUndoStepAndTypingAfterIsAnother() {
     var session = EditSession(source: "- a\n- b\n", caret: 7)
     _ = session.applyOutline(.indent)
