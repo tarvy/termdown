@@ -108,6 +108,10 @@ final class HTMLViewerHostTests: XCTestCase {
     ide.standIns = [ConnectedAgent(id: 1, block: "block:claude", title: "claude")]
     host.ide = ide
     host.editor = fixture.coordinator
+    // As `termdown view` does when an agent connects: the host looks up the agent's pane title for its messages.
+    host.agentsChanged()
+    spin(until: { host.agentTitle != nil })
+    XCTAssertEqual(host.agentTitle, "claude")
     // The page is never loaded here, so it cannot draw marks; that notice would only race the messages checked.
     host.warnedNoHighlights = true
     host.startReview()
