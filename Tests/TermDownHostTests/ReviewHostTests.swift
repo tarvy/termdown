@@ -115,7 +115,9 @@ final class ReviewHostTests: XCTestCase {
     XCTAssertTrue(paste.contains("so do not open or write it: \(review.passEditsFile(1).path)"))
     XCTAssertFalse(paste.contains("Review pass"))
     XCTAssertEqual(paneCalls(fixture), ["capture", "send", "capture", "send-key Enter"])
-    XCTAssertFalse(host.interaction.review.isOn, "s ends the review as it does today")
+    XCTAssertTrue(host.interaction.review.isOn, "s leaves review on for the next pass")
+    XCTAssertEqual(host.interaction.review.style, .speedy)
+    XCTAssertTrue(host.interaction.review.marks.isEmpty)
     XCTAssertEqual(fixture.status, "2 marks sent to claude")
     let submit = try XCTUnwrap(try logRecords(review).last)
     XCTAssertEqual(submit["pass"] as? Int, 1)
@@ -466,7 +468,7 @@ final class ReviewHostTests: XCTestCase {
       "no Rex call of the send runs on the main thread")
     gate.signal()
     spin(until: { host.interaction.review.sending == .idle })
-    XCTAssertFalse(host.interaction.review.isOn)
+    XCTAssertTrue(host.interaction.review.isOn)
     XCTAssertEqual(fixture.status, "Pass 1 sent to claude")
   }
 
@@ -532,8 +534,8 @@ final class ReviewHostTests: XCTestCase {
     XCTAssertEqual((records[1]["about"] as? [String: Any])?["pass"] as? Int, 1)
 
     XCTAssertTrue(host.interaction.review.marks.isEmpty)
-    XCTAssertFalse(host.interaction.review.isOn, "a sent pass ends review")
-    XCTAssertFalse(FileManager.default.fileExists(atPath: review.lockFile.path), "and lets go of the lock")
+    XCTAssertTrue(host.interaction.review.isOn, "a sent pass leaves review on")
+    XCTAssertTrue(FileManager.default.fileExists(atPath: review.lockFile.path), "and keeps the lock")
     XCTAssertEqual(host.interaction.review.snapshot, Self.draft)
     XCTAssertTrue(host.source.overlay.annotations.isEmpty)
     XCTAssertEqual(fixture.status, "Pass 1 sent to claude")
@@ -552,8 +554,8 @@ final class ReviewHostTests: XCTestCase {
     let applied = Self.draft.replacingOccurrences(of: "quick ", with: "")
     try Data(applied.utf8).write(to: fixture.file)
     host.fileChanged()
-    type("m", into: host)
-    XCTAssertEqual(host.interaction.review.pass, 1, "numbering carries on from the log")
+    XCTAssertTrue(host.interaction.review.isOn, "review stays on, so no m before the next pass")
+    XCTAssertEqual(host.interaction.review.pass, 1, "numbering moves on with the pass sent")
     try mark("brown", key: "4", in: host)
     type("M", into: host)
     XCTAssertEqual(host.interaction.marksList?.pass, 2)
@@ -561,9 +563,9 @@ final class ReviewHostTests: XCTestCase {
     send(in: host)
 
     let records = try logRecords(review)
-    XCTAssertEqual(records.compactMap { $0["pass"] as? Int }, [0, 1, 0, 2])
-    XCTAssertTrue(records[3]["manual_edit_diff"] is NSNull, "the change on disk since pass 1 is not a hand edit")
-    XCTAssertEqual(records[3]["draft_snapshot"] as? String, applied)
+    XCTAssertEqual(records.compactMap { $0["pass"] as? Int }, [0, 1, 2], "no launch record between passes")
+    XCTAssertTrue(records[2]["manual_edit_diff"] is NSNull, "the change on disk since pass 1 is not a hand edit")
+    XCTAssertEqual(records[2]["draft_snapshot"] as? String, applied)
     let second = fixture.runner.rexCalls.last { $0.first == "send" }?.last
     XCTAssertTrue(second?.contains("Review pass 2") == true)
     XCTAssertTrue(second?.contains(review.passEditsFile(2).path) == true)
@@ -599,15 +601,97 @@ final class ReviewHostTests: XCTestCase {
     host.fileChanged()
     XCTAssertNotEqual(host.interaction.source, before, "the agent's change reached the viewer")
 
-    type("m", into: host)
+    XCTAssertTrue(host.interaction.review.isOn, "review is still on for the second pass")
     try mark("We raised the floor for every engineer and tester through training", key: "4", in: host)
     send(in: host)
     print("live: status \(fixture.status ?? "")")
     print("live: paste \(fixture.runner.rexCalls.filter { $0.first == "send" }.last ?? [])")
-    XCTAssertEqual(try logRecords(review).compactMap { $0["pass"] as? Int }, [0, 1, 0, 2])
+    XCTAssertEqual(try logRecords(review).compactMap { $0["pass"] as? Int }, [0, 1, 2])
   }
 
-  func testAPassToAnAgentStillWorkingIsQueuedAndEndsReview() throws {
+  func passEdits(_ store: ReviewStore, _ pass: Int) throws -> [String: Any] {
+    try XCTUnwrap(JSONSerialization.jsonObject(with: Data(contentsOf: store.passEditsFile(pass))) as? [String: Any])
+  }
+
+  func testTwoPassesInOneReviewWithoutPressingM() throws {
+    let fixture = try EditorFixture(Self.draft, opener: "block:claude")
+    let host = fixture.host
+    let review = ReviewStore(draft: fixture.file)
+    try agentPane("idle-after-turn", fixture: fixture)
+    connectAgent(host)
+    type("m", into: host)
+    try mark("quick", key: "1", in: host)
+    send(in: host)
+    XCTAssertTrue(host.interaction.review.isOn)
+    XCTAssertTrue(host.interaction.review.marks.isEmpty)
+    XCTAssertTrue(exists(review.lockFile))
+    XCTAssertFalse(exists(review.marksFile))
+    XCTAssertEqual(fixture.status, "Pass 1 sent to claude")
+
+    try mark("second", key: "2", in: host)
+    send(in: host)
+    XCTAssertTrue(host.interaction.review.isOn)
+    XCTAssertTrue(host.interaction.review.marks.isEmpty)
+    XCTAssertTrue(exists(review.lockFile))
+    XCTAssertFalse(exists(review.marksFile))
+    XCTAssertEqual(fixture.status, "Pass 2 sent to claude")
+    let annotations = try XCTUnwrap(try passEdits(review, 2)["annotations"] as? [[String: Any]])
+    XCTAssertEqual(annotations.map { $0["text"] as? String }, ["second"], "pass 2 holds only its own mark")
+    XCTAssertEqual(try logRecords(review).compactMap { $0["pass"] as? Int }, [0, 1, 2])
+  }
+
+  func testTheAgentsEditBetweenTwoPassesIsNotAHandEditInTheSecond() throws {
+    let fixture = try EditorFixture(Self.draft, opener: "block:claude")
+    let host = fixture.host
+    let review = ReviewStore(draft: fixture.file)
+    try agentPane("idle-after-turn", fixture: fixture)
+    connectAgent(host)
+    type("m", into: host)
+    try mark("quick", key: "1", in: host)
+    send(in: host)
+
+    let applied = Self.draft.replacingOccurrences(of: "quick ", with: "")
+    try Data(applied.utf8).write(to: fixture.file)
+    host.fileChanged()
+    XCTAssertEqual(host.interaction.source, applied)
+    type("i", into: host)
+    type("Edited ", into: host)
+    type("\u{1b}", into: host)
+    spin(until: { host.interaction.edit == nil })
+    XCTAssertNotEqual(host.interaction.source, applied, "the hand edit is saved")
+    send(in: host)
+
+    XCTAssertEqual(fixture.status, "Pass 2 sent to claude")
+    let records = try logRecords(review)
+    XCTAssertEqual(records.compactMap { $0["pass"] as? Int }, [0, 1, 2])
+    XCTAssertEqual(records[2]["draft_snapshot"] as? String, applied, "the agent's change is in the baseline")
+    let diff = try XCTUnwrap(records[2]["manual_edit_diff"] as? String, "the hand edit is recorded")
+    XCTAssertTrue(diff.contains("Edited "))
+    XCTAssertFalse(diff.contains("quick"), "the agent's change is not a hand edit")
+    let manual = try XCTUnwrap(try passEdits(review, 2)["manual_edits"] as? [String: Any])
+    XCTAssertEqual(manual["diff"] as? String, diff)
+  }
+
+  func testQuittingAfterADeliveredPassLeavesNoLockAndNoMarksFile() throws {
+    let fixture = try EditorFixture(Self.draft, opener: "block:claude")
+    let host = fixture.host
+    let review = ReviewStore(draft: fixture.file)
+    var quits = 0
+    host.onQuit = { quits += 1 }
+    try agentPane("idle-after-turn", fixture: fixture)
+    connectAgent(host)
+    type("m", into: host)
+    try mark("quick", key: "1", in: host)
+    send(in: host)
+    XCTAssertTrue(host.interaction.review.isOn)
+    XCTAssertTrue(exists(review.lockFile))
+    type("\u{3}", into: host)
+    XCTAssertEqual(quits, 1)
+    XCTAssertFalse(exists(review.lockFile), "quitting lets go of the lock")
+    XCTAssertFalse(exists(review.marksFile), "no marks were left to keep")
+  }
+
+  func testAPassToAnAgentStillWorkingIsQueuedAndKeepsReviewOn() throws {
     let fixture = try EditorFixture(Self.draft, opener: "block:claude")
     let host = fixture.host
     let review = ReviewStore(draft: fixture.file)
@@ -627,7 +711,7 @@ final class ReviewHostTests: XCTestCase {
       AgentPrompt.paste(
         AgentPrompt.review(
           draft: review.draft.path, edits: review.passEditsFile(1).path, pass: 1)))
-    XCTAssertFalse(host.interaction.review.isOn)
+    XCTAssertTrue(host.interaction.review.isOn)
     XCTAssertTrue(host.interaction.review.marks.isEmpty)
     XCTAssertTrue(fixture.hostFixture.pasteboard.writes.isEmpty)
     XCTAssertEqual(fixture.status, "Pass 1 sent to claude")
@@ -652,7 +736,7 @@ final class ReviewHostTests: XCTestCase {
 
     try paneShows("typed", fixture: fixture)
     fixture.runner.onCall = nil
-    type("m", into: host)
+    XCTAssertTrue(host.interaction.review.isOn, "review stays on after the pass")
     try mark("brown", key: "1", in: host)
     send(in: host)
     XCTAssertTrue(host.interaction.review.isOn, "a refused pass keeps review on")
@@ -1541,7 +1625,7 @@ final class ReviewHostTests: XCTestCase {
     XCTAssertTrue(fixture.host.interaction.review.isOn)
   }
 
-  func testSendingClearsTheSavedMarksAndReleasesTheLock() throws {
+  func testSendingClearsTheSavedMarksAndKeepsTheLockUntilMEndsReview() throws {
     let fixture = try EditorFixture(Self.draft, opener: "block:claude")
     let host = fixture.host
     let review = ReviewStore(draft: fixture.file)
@@ -1553,11 +1637,12 @@ final class ReviewHostTests: XCTestCase {
     XCTAssertTrue(exists(review.marksFile))
     send(in: host)
     XCTAssertFalse(exists(review.marksFile), "sent: nothing left to keep")
-    XCTAssertFalse(exists(review.lockFile), "the pass ends review")
-    XCTAssertFalse(host.interaction.review.isOn)
+    XCTAssertTrue(exists(review.lockFile), "review stays on, so the lock is kept for the next pass")
+    XCTAssertTrue(host.interaction.review.isOn)
 
     type("m", into: host)
-    XCTAssertTrue(exists(review.lockFile), "the next pass takes the lock again")
+    XCTAssertFalse(host.interaction.review.isOn, "m ends review")
+    XCTAssertFalse(exists(review.lockFile), "and lets go of the lock")
   }
 
   func testAPastedPassCountsAsSentAndARefusedOneKeepsTheSavedMarks() throws {
@@ -1581,7 +1666,8 @@ final class ReviewHostTests: XCTestCase {
     send(in: pasted.host)
     XCTAssertTrue(pasted.host.interaction.review.marks.isEmpty)
     XCTAssertFalse(exists(pastedStore.marksFile), "pasted counts as submitted")
-    XCTAssertFalse(pasted.host.interaction.review.isOn, "and ends review like a sent pass")
+    XCTAssertTrue(pasted.host.interaction.review.isOn, "and leaves review on like a sent pass")
+    XCTAssertTrue(exists(pastedStore.lockFile))
   }
 
   func testNoAgentAndUnreachableAgentKeepTheSavedMarks() throws {
@@ -1844,9 +1930,10 @@ final class ReviewHostTests: XCTestCase {
     try agentPane("idle-after-turn", fixture: fixture)
     try mark("brown", key: "4", in: fixture.host)
     send(in: fixture.host)
-    XCTAssertFalse(fixture.host.interaction.review.isOn)
+    XCTAssertTrue(fixture.host.interaction.review.isOn)
     XCTAssertTrue(exists(review.changesFile))
     type("m", into: fixture.host)
+    XCTAssertFalse(fixture.host.interaction.review.isOn)
     type("m", into: fixture.host)
     XCTAssertTrue(exists(review.changesFile))
     XCTAssertEqual(fixture.runner.rexCalls.filter { $0.starts(with: ["block", "close"]) }, [])
