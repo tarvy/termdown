@@ -323,6 +323,45 @@ final class DocumentHostTests: XCTestCase {
     XCTAssertFalse(lockHeld(), "and lets go of the lock")
   }
 
+  func testOpeningAnotherFileAfterAPagedPassLetsGoOfTheLock() throws {
+    let fixture = try EditorFixture(Self.markdown, opener: "block:claude")
+    let host = fixture.host
+    let file = pdf(in: fixture.hostFixture.directory)
+    let other = try fixture.hostFixture.directory.write("other.md", "# Other\n\nAnother draft.\n")
+    let review = ReviewStore(draft: file)
+    fixture.runner.reply(to: "capture", (0, try rexFixture("agent-pane/idle-placeholder.vt"), Data()))
+    let pasted = try rexFixture("agent-pane/pasted-multiline.vt")
+    let idle = try rexFixture("agent-pane/idle-placeholder.vt")
+    let runner = fixture.runner
+    runner.onCall = { arguments in
+      if arguments.first == "send" { runner.reply(to: "capture", (0, pasted, Data())) }
+      if arguments.first == "send-key" { runner.reply(to: "capture", (0, idle, Data())) }
+    }
+    let ide = IDEBridge(workspaceFolders: [], file: file)
+    ide.standIns = [ConnectedAgent(id: 1, block: "block:claude", title: "claude")]
+    host.ide = ide
+
+    host.perform(.loadDocument(file))
+    let session = try pdfSession(host)
+    host.performDocument(session.setReviewAgent(ReviewAgentStatus(connected: 1, title: "claude", chosen: true), at: 0))
+    host.receive(Array("m".utf8))
+    let two = (session.text(of: 1) as NSString).range(of: "two")
+    host.performDocument(session.select(page: 1, range: two.location..<(two.location + two.length)))
+    host.receive(Array("1".utf8))
+    host.receive(Array("s".utf8))
+    XCTAssertEqual(session.status.message?.text, "Pass 1 sent to claude")
+    XCTAssertTrue(session.reviewIsOn)
+    XCTAssertTrue(session.savedMarks.isEmpty)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: review.lockFile.path))
+
+    host.open(other)
+    XCTAssertNil(host.document, "no unsent marks, so nothing asks before leaving")
+    XCTAssertEqual(host.interaction.file?.lastPathComponent, "other.md")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: review.lockFile.path), "the PDF's lock is let go")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: review.marksFile.path))
+    XCTAssertFalse(host.interaction.review.isOn)
+  }
+
   func testReviewOfAPDFFromTheCommandLineStartsReview() throws {
     let fixture = try HostFixture(Self.markdown)
     let host = fixture.host

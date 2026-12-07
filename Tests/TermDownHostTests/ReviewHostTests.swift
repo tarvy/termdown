@@ -675,6 +675,78 @@ final class ReviewHostTests: XCTestCase {
     XCTAssertEqual(manual["diff"] as? String, diff)
   }
 
+  func testDAfterTheSecondPassOfOneReviewShowsTheChangesSinceThatPass() throws {
+    let fixture = try EditorFixture(Self.draft, opener: "block:claude")
+    let host = fixture.host
+    let review = ReviewStore(draft: fixture.file)
+    try agentPane("idle-after-turn", fixture: fixture)
+    connectAgent(host)
+    type("m", into: host)
+    try mark("quick", key: "1", in: host)
+    send(in: host)
+    let afterOne = Self.draft.replacingOccurrences(of: "quick ", with: "")
+    try Data(afterOne.utf8).write(to: fixture.file)
+    host.fileChanged()
+
+    try mark("second", key: "1", in: host)
+    send(in: host)
+    XCTAssertEqual(fixture.status, "Pass 2 sent to claude")
+    XCTAssertTrue(host.interaction.review.isOn)
+    let afterTwo = afterOne.replacingOccurrences(of: "second ", with: "")
+    try Data(afterTwo.utf8).write(to: fixture.file)
+    host.fileChanged()
+
+    type("D", into: host)
+    XCTAssertEqual(fixture.status, "Changes since pass 2 shown beside the preview")
+    let changes = try String(contentsOf: review.changesFile, encoding: .utf8)
+    XCTAssertTrue(changes.contains("## Since pass 2"), changes)
+    XCTAssertFalse(changes.contains("Since pass 1"), changes)
+    XCTAssertTrue(changes.contains("second"), "pass 2's change is shown: \(changes)")
+    XCTAssertFalse(changes.contains("quick"), "pass 1's change is not shown again: \(changes)")
+  }
+
+  /// The agent's write lands while pass 1 is still on its way: the next pass counts neither it nor pass 1's own hand
+  /// edit as a hand edit.
+  func testADiskChangeWhileAPassIsOnItsWayIsNotAHandEditInTheNextPass() throws {
+    let fixture = try EditorFixture(Self.draft, opener: "block:claude")
+    let host = fixture.host
+    let review = ReviewStore(draft: fixture.file)
+    try agentPane("idle-after-turn", fixture: fixture)
+    let (gate, _) = holdFirstPaste(fixture)
+    connectAgent(host)
+    type("m", into: host)
+    type("i", into: host)
+    type("Edited ", into: host)
+    type("\u{1b}", into: host)
+    spin(until: { host.interaction.edit == nil })
+    let edited = host.interaction.source
+    XCTAssertNotEqual(edited, Self.draft, "the hand edit is saved")
+    try mark("brown", key: "1", in: host)
+    type("s", into: host)
+    XCTAssertEqual(host.interaction.review.sending, .batch, "pass 1 is held on its way")
+
+    let agent = edited.replacingOccurrences(of: "second ", with: "")
+    XCTAssertNotEqual(agent, edited)
+    try Data(agent.utf8).write(to: fixture.file)
+    host.fileChanged()
+    XCTAssertEqual(host.interaction.source, agent)
+    gate.signal()
+    spin(until: { host.interaction.review.sending == .idle })
+    XCTAssertEqual(fixture.status, "Pass 1 sent to claude")
+    XCTAssertTrue(host.interaction.review.isOn)
+    XCTAssertEqual(host.interaction.review.snapshot, agent, "the baseline holds both pass 1's edit and the agent's")
+    XCTAssertEqual(host.interaction.typedRanges, [])
+
+    try mark("jumps", key: "1", in: host)
+    send(in: host)
+    XCTAssertEqual(fixture.status, "Pass 2 sent to claude")
+    let records = try logRecords(review)
+    XCTAssertEqual(records.compactMap { $0["pass"] as? Int }, [0, 1, 2])
+    XCTAssertNotNil(records[1]["manual_edit_diff"] as? String, "pass 1 carried its hand edit")
+    XCTAssertTrue(records[2]["manual_edit_diff"] is NSNull, "nothing in pass 2 is a hand edit")
+    XCTAssertEqual(records[2]["draft_snapshot"] as? String, agent)
+  }
+
   func testQuittingAfterADeliveredPassLeavesNoLockAndNoMarksFile() throws {
     let fixture = try EditorFixture(Self.draft, opener: "block:claude")
     let host = fixture.host
