@@ -109,6 +109,10 @@ final class AgentSkillTests: XCTestCase {
     XCTAssertTrue(guide.contains("so this is the usual answer after a pass"))
     XCTAssertTrue(guide.contains("standard review to speedy, run `termdown review --speedy FILE`: it keeps the marks"))
     XCTAssertTrue(guide.contains("`termdown review --speedy FILE` on a review that is already on switches it to"))
+    XCTAssertTrue(
+      agentGuide.contains(
+        "`termdown review --speedy FILE` then switches that open review to speedy and keeps its marks"),
+      "the main guide says it too")
   }
 
   func testTheReviewGuideDescribesSpeedyStyle() {

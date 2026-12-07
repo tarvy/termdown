@@ -272,6 +272,21 @@ final class ReviewStateTests: XCTestCase {
     XCTAssertTrue(h.model.review.marks.isEmpty)
   }
 
+  func testADeliveredPassWithNoLogRecordKeepsThePassNumber() {
+    var h = reviewing("One two three\n")
+    h.model.setReviewPass(3)
+    select("two", in: &h)
+    h.key(.char("1"))
+    h.run(h.model.reviewSubmitted(pass: 0, launchText: h.model.source, finalText: h.model.source))
+    XCTAssertTrue(h.model.review.isOn)
+    XCTAssertTrue(h.model.review.marks.isEmpty)
+    XCTAssertEqual(h.model.review.pass, 3, "a send whose log record was not written does not reset the numbering")
+    select("three", in: &h)
+    h.key(.char("1"))
+    h.key(.char("M"))
+    XCTAssertEqual(h.model.marksList?.pass, 4)
+  }
+
   // MARK: termdown review --speedy on an open review
 
   private let guide = URL(fileURLWithPath: "/docs/guide.md")

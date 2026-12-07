@@ -442,7 +442,8 @@ extension ViewerInteraction {
     let merged = LineMerge.merge(base: Array(launchText.utf8), disk: Array(finalText.utf8), mine: Array(mine.utf8))
     review.snapshot = String(decoding: merged.text, as: UTF8.self)
     review.lastSent = nil
-    review.pass = pass
+    // Pass 0 is a send whose log record could not be written: the numbering read from the log stays.
+    if pass > 0 { review.pass = pass }
     review.marks.removeAll()
     marksList = nil
     confirm = nil
