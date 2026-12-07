@@ -22,7 +22,8 @@ public enum NavigationPolicy {
   public static let unsupportedLinkMessage = "Only web and mail links open from a page"
 
   /// The decision for a navigation to `url`. `root` is the folder of the file the reviewer opened. `userInitiated` is
-  /// true only for the link the reviewer just clicked. `canLeave` is false while review marks this page.
+  /// true only for the link the reviewer just clicked. `canLeave` is false while review holds marks not yet sent on
+  /// this page.
   public static func decide(
     _ url: URL?, isMainFrame: Bool, current: URL?, root: URL?, userInitiated: Bool, canLeave: Bool,
     isSafeLocalFile: (URL) -> Bool = isSafeToOpenLocally

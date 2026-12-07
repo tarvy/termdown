@@ -1,6 +1,6 @@
 import Foundation
 
-public let agentStubVersion = "6"
+public let agentStubVersion = "7"
 public let agentStubMarkerKey = "termdown-stub"
 
 public let agentStub = """
@@ -46,7 +46,8 @@ public let agentReviewStub = """
 
   To start a review:
   1. Run `termdown review --check FILE`. It prints `REVIEW:`, `PREVIEW:`, `CONNECTED:`, `PANE:` and `NEXT:` lines. Do
-     what `NEXT:` says.
+     what `NEXT:` says. Review stays on between passes until the user ends it, so `REVIEW: OPEN` is the usual answer
+     after a pass. With `REVIEW: OPEN`, `termdown review --speedy FILE` switches the open review to speedy.
   2. After `termdown review FILE`, run the check again: only with `PREVIEW: here` may you tell the user, in one line,
      that the draft is open for review in the preview beside them.
   3. If `CONNECTED:` is not `yes`, prefill `/ide` in your own prompt as the last thing you do:
@@ -83,6 +84,9 @@ public let agentSpeedyReviewStub = """
   To start a speedy review:
   1. Run `termdown review --check FILE`. It prints `REVIEW:`, `PREVIEW:`, `CONNECTED:`, `PANE:` and `NEXT:` lines. Do
      what `NEXT:` says, running `termdown review --speedy FILE` where it says `termdown review FILE`.
+     Review stays on between passes until the user ends it, so `REVIEW: OPEN` is the usual answer after a pass.
+     With `REVIEW: OPEN`, run `termdown review --speedy FILE` anyway: it switches the open review to speedy and
+     keeps its marks. Then do what `NEXT:` says.
   2. After `termdown review --speedy FILE`, run the check again: only with `PREVIEW: here` may you tell the user, in
      one line, that the draft is open for a speedy review in the preview beside them.
   3. If `CONNECTED:` is not `yes`, prefill `/ide` in your own prompt as the last thing you do:
@@ -147,7 +151,7 @@ public let agentGuide = """
   Reviewing a draft:
   - Run `termdown agent-guide review` for the whole procedure: the `termdown review --check FILE` preflight, starting the review, and applying each pass. Do not run it for files the user did not ask to review.
   - `termdown open` does not start a review. Only `termdown review FILE` does, and the preview only sends passes once it is in review mode.
-  - When the user asks for a speedy review, or to send marks one at a time, start it with `termdown review --speedy FILE` in place of `termdown review FILE`. Its marks arrive as short messages that say all you need.
+  - When the user asks for a speedy review, or to send marks one at a time, start it with `termdown review --speedy FILE` in place of `termdown review FILE`. Its marks arrive as short messages that say all you need. Review stays on between passes until the user ends it, so the draft is often already under review (`REVIEW: OPEN`): `termdown review --speedy FILE` then switches that open review to speedy and keeps its marks, while a plain `termdown review FILE` changes nothing.
 
   Pairing with agents:
   - Each preview is an IDE that Claude Code can connect to; text the user highlights in it reaches the agents it is paired with. By default a preview pairs with the agent in the pane that opened it, but only once that session is connected to it. Claude Code connects when a session starts (`termdown claude`) or when the user runs `/ide`; a session that was already running when the preview opened stays unconnected.

@@ -189,11 +189,162 @@ final class ReviewStateTests: XCTestCase {
     h.connectAgent()
     h.key(.char("m"))
     XCTAssertEqual(h.model.typedRanges, [], "the snapshot is the text now")
+    let launch = h.model.source
     h.key(.char("i"))
     h.keys("y")
     XCTAssertEqual(typed(h), ["y"])
-    _ = h.model.reviewSubmitted(pass: 1)
+    _ = h.model.reviewSubmitted(pass: 1, launchText: launch, finalText: h.model.edit!.source)
     XCTAssertEqual(h.model.typedRanges, [])
-    XCTAssertFalse(h.model.review.isOn, "a sent pass ends review")
+    XCTAssertTrue(h.model.review.isOn, "a sent pass leaves review on")
+  }
+
+  // MARK: Review stays on after a pass
+
+  private func select(_ needle: String, in h: inout Harness) {
+    h.run(h.model.setSelection(h.range(of: needle)))
+  }
+
+  /// With review on: "two" marked with 1, and "y" typed at the start and saved, the way `s` leaves the draft. Returns
+  /// the text the pass's hand-edit diff starts from.
+  private func markAndType(in h: inout Harness) -> String {
+    let launch = h.model.review.snapshot!
+    select("two", in: &h)
+    h.key(.char("1"))
+    h.key(.char("i"))
+    h.model.edit?.move(to: 0, extend: false)
+    h.keys("y")
+    h.key(.escape)
+    return launch
+  }
+
+  func testASentPassLeavesReviewOnWithNoMarksAndANewBaseline() {
+    var h = reviewing("One two three\n")
+    let launch = markAndType(in: &h)
+    XCTAssertEqual(marked(h), ["two"])
+    XCTAssertEqual(h.model.source, "yOne two three\n")
+    let sent = h.model.source
+    h.run(h.model.reviewSubmitted(pass: 1, launchText: launch, finalText: sent))
+    XCTAssertTrue(h.model.review.isOn)
+    XCTAssertTrue(h.model.review.marks.isEmpty)
+    XCTAssertEqual(h.model.review.pass, 1)
+    XCTAssertEqual(h.model.review.snapshot, sent)
+    XCTAssertNil(h.model.review.lastSent)
+    XCTAssertEqual(h.model.review.style, .standard)
+    XCTAssertEqual(h.model.typedRanges, [])
+  }
+
+  func testSWithNothingNewAfterAPassSaysSo() {
+    var h = reviewing("One two three\n")
+    let launch = markAndType(in: &h)
+    h.run(h.model.reviewSubmitted(pass: 1, launchText: launch, finalText: h.model.source))
+    let effects = h.key(.char("s"))
+    XCTAssertFalse(effects.contains(.submitReview))
+    XCTAssertEqual(h.model.status.message?.text, "Nothing to send: mark text or edit the draft first")
+  }
+
+  func testADiskChangeWhileAPassIsInFlightIsNotAHandEditInTheNextPass() {
+    let text = "Alpha\n\nBeta\n"
+    var h = reviewing(text)
+    let launch = h.model.review.snapshot!
+    h.key(.char("i"))
+    h.model.edit?.move(to: offset(of: "\n\nBeta", in: text), extend: false)
+    h.keys("!")
+    h.key(.escape)
+    let sent = h.model.source
+    XCTAssertEqual(sent, "Alpha!\n\nBeta\n")
+    // The agent writes while the pass is on its way, before the host reports it delivered.
+    h.system.files["/docs/guide.md"] = "Alpha!\n\nBeta gamma\n"
+    h.run(h.model.fileChanged(source: "Alpha!\n\nBeta gamma\n", at: h.now))
+    h.run(h.model.reviewSubmitted(pass: 1, launchText: launch, finalText: sent))
+    XCTAssertEqual(h.model.review.snapshot, "Alpha!\n\nBeta gamma\n")
+    XCTAssertEqual(h.model.typedRanges, [], "neither the sent hand edit nor the agent's change is a new hand edit")
+  }
+
+  func testASpeedyBatchLeavesReviewOnInSpeedyStyle() {
+    var h = reviewing("One two three\n")
+    h.run(h.model.applyReviewStyle(.speedy, at: h.now))
+    select("two", in: &h)
+    h.key(.char("1"))
+    XCTAssertEqual(marked(h), ["two"])
+    h.run(h.model.reviewSubmitted(pass: 1, launchText: h.model.source, finalText: h.model.source))
+    XCTAssertTrue(h.model.review.isOn)
+    XCTAssertEqual(h.model.review.style, .speedy)
+    XCTAssertTrue(h.model.review.marks.isEmpty)
+  }
+
+  func testADeliveredPassWithNoLogRecordKeepsThePassNumber() {
+    var h = reviewing("One two three\n")
+    h.model.setReviewPass(3)
+    select("two", in: &h)
+    h.key(.char("1"))
+    h.run(h.model.reviewSubmitted(pass: 0, launchText: h.model.source, finalText: h.model.source))
+    XCTAssertTrue(h.model.review.isOn)
+    XCTAssertTrue(h.model.review.marks.isEmpty)
+    XCTAssertEqual(h.model.review.pass, 3, "a send whose log record was not written does not reset the numbering")
+    select("three", in: &h)
+    h.key(.char("1"))
+    h.key(.char("M"))
+    XCTAssertEqual(h.model.marksList?.pass, 4)
+  }
+
+  // MARK: termdown review --speedy on an open review
+
+  private let guide = URL(fileURLWithPath: "/docs/guide.md")
+
+  func testAskingForSpeedyOnAnOpenStandardReviewSwitchesItAndKeepsTheMarks() {
+    var h = reviewing("One two three\n")
+    select("two", in: &h)
+    h.key(.char("1"))
+    XCTAssertEqual(h.model.review.style, .standard)
+    h.run(h.model.openForReview(guide, style: .speedy, at: h.now))
+    XCTAssertTrue(h.model.review.isOn)
+    XCTAssertEqual(h.model.review.style, .speedy)
+    XCTAssertEqual(h.model.review.marks.count, 1)
+    XCTAssertEqual(h.model.status.message?.text, ViewerInteraction.reviewNowSpeedyMessage)
+    XCTAssertEqual(h.model.status.message?.text, "Review is now speedy: w sends one, s sends all")
+    h.run(h.model.openForReview(guide, at: h.now))
+    XCTAssertEqual(h.model.review.style, .speedy, "the request is spent, and a plain one does not switch back")
+  }
+
+  func testAPlainRequestNeverSwitchesAnOpenReview() {
+    var h = reviewing("One two three\n")
+    h.run(h.model.applyReviewStyle(.speedy, at: h.now))
+    h.run(h.model.openForReview(guide, at: h.now))
+    XCTAssertEqual(h.model.review.style, .speedy)
+    XCTAssertEqual(h.model.status.message?.text, "Review is already on")
+    h.run(h.model.openForReview(guide, style: .speedy, at: h.now))
+    XCTAssertEqual(h.model.review.style, .speedy)
+    XCTAssertEqual(h.model.status.message?.text, "Review is already on", "already speedy: nothing to switch")
+
+    var standard = reviewing("One two three\n")
+    standard.run(standard.model.openForReview(guide, at: standard.now))
+    XCTAssertEqual(standard.model.review.style, .standard)
+    XCTAssertEqual(standard.model.status.message?.text, "Review is already on")
+  }
+
+  func testAskingForSpeedyWhileAPassIsOnItsWayWaits() {
+    var h = reviewing("One two three\n")
+    select("two", in: &h)
+    h.key(.char("1"))
+    h.run(h.model.setReviewSending(.batch))
+    h.run(h.model.openForReview(guide, style: .speedy, at: h.now))
+    XCTAssertEqual(h.model.review.style, .standard)
+    XCTAssertEqual(h.model.review.marks.count, 1)
+    XCTAssertEqual(h.model.status.message?.text, ViewerInteraction.sendingMessage)
+    h.run(h.model.setReviewSending(.idle))
+    h.run(h.model.openForReview(guide, at: h.now))
+    XCTAssertEqual(h.model.review.style, .standard, "the dropped request does not come back later")
+  }
+
+  func testSwitchingToSpeedyRebuildsAnOpenMarksList() {
+    var h = reviewing("One two three\n")
+    select("two", in: &h)
+    h.key(.char("1"))
+    h.key(.char("M"))
+    XCTAssertEqual(h.model.marksList?.sends, false)
+    h.effects = []
+    h.run(h.model.openForReview(guide, style: .speedy, at: h.now))
+    XCTAssertEqual(h.model.marksList?.sends, true)
+    XCTAssertTrue(h.effects.contains(.redrawAll))
   }
 }

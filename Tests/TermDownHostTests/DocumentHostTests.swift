@@ -262,10 +262,104 @@ final class DocumentHostTests: XCTestCase {
     let annotation = try XCTUnwrap((edits["annotations"] as? [[String: Any]])?.first)
     XCTAssertEqual(annotation["text"] as? String, "two")
     XCTAssertEqual(annotation["location"] as? String, "@\(review.draft.path) page 2")
-    XCTAssertFalse(session.reviewIsOn, "a sent pass ends review")
+    XCTAssertTrue(session.reviewIsOn, "a sent pass leaves review on")
     XCTAssertNil(review.loadPageMarks(kind: .pdf))
-    XCTAssertFalse(FileManager.default.fileExists(atPath: review.lockFile.path), "and lets go of the lock")
+    XCTAssertTrue(FileManager.default.fileExists(atPath: review.lockFile.path), "and keeps the lock")
     XCTAssertEqual(session.status.message?.text, "Pass 1 sent to claude")
+  }
+
+  func testTwoPagedPassesInOneReviewWithoutPressingM() throws {
+    let fixture = try EditorFixture(Self.markdown, opener: "block:claude")
+    let host = fixture.host
+    let file = pdf(in: fixture.hostFixture.directory)
+    let review = ReviewStore(draft: file)
+    fixture.runner.reply(to: "capture", (0, try rexFixture("agent-pane/idle-placeholder.vt"), Data()))
+    let pasted = try rexFixture("agent-pane/pasted-multiline.vt")
+    let idle = try rexFixture("agent-pane/idle-placeholder.vt")
+    let runner = fixture.runner
+    runner.onCall = { arguments in
+      if arguments.first == "send" { runner.reply(to: "capture", (0, pasted, Data())) }
+      if arguments.first == "send-key" { runner.reply(to: "capture", (0, idle, Data())) }
+    }
+    let ide = IDEBridge(workspaceFolders: [], file: file)
+    ide.standIns = [ConnectedAgent(id: 1, block: "block:claude", title: "claude")]
+    host.ide = ide
+    let lockHeld = { FileManager.default.fileExists(atPath: review.lockFile.path) }
+    let marksFileLeft = { FileManager.default.fileExists(atPath: review.marksFile.path) }
+
+    host.perform(.loadDocument(file))
+    let session = try pdfSession(host)
+    host.performDocument(session.setReviewAgent(ReviewAgentStatus(connected: 1, title: "claude", chosen: true), at: 0))
+    host.receive(Array("m".utf8))
+    XCTAssertTrue(session.reviewIsOn)
+    XCTAssertTrue(lockHeld())
+    let two = (session.text(of: 1) as NSString).range(of: "two")
+    host.performDocument(session.select(page: 1, range: two.location..<(two.location + two.length)))
+    host.receive(Array("1".utf8))
+    XCTAssertTrue(marksFileLeft())
+    host.receive(Array("s".utf8))
+    XCTAssertEqual(session.status.message?.text, "Pass 1 sent to claude")
+    XCTAssertTrue(session.reviewIsOn, "review stays on after the pass")
+    XCTAssertTrue(session.savedMarks.isEmpty)
+    XCTAssertFalse(marksFileLeft(), "no marks left to keep")
+    XCTAssertTrue(lockHeld())
+
+    let quick = (session.text(of: 0) as NSString).range(of: "quick")
+    host.performDocument(session.select(page: 0, range: quick.location..<(quick.location + quick.length)))
+    host.receive(Array("2".utf8))
+    host.receive(Array("s".utf8))
+    XCTAssertEqual(session.status.message?.text, "Pass 2 sent to claude")
+    XCTAssertTrue(session.reviewIsOn)
+    XCTAssertTrue(session.savedMarks.isEmpty)
+    XCTAssertFalse(marksFileLeft())
+    XCTAssertTrue(lockHeld(), "the lock is held throughout")
+    let edits = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(contentsOf: review.passEditsFile(2))) as? [String: Any])
+    let annotations = try XCTUnwrap(edits["annotations"] as? [[String: Any]])
+    XCTAssertEqual(annotations.map { $0["text"] as? String }, ["quick"], "pass 2 holds only its own mark")
+
+    host.receive(Array("m".utf8))
+    XCTAssertFalse(session.reviewIsOn, "m ends review")
+    XCTAssertFalse(lockHeld(), "and lets go of the lock")
+  }
+
+  func testOpeningAnotherFileAfterAPagedPassLetsGoOfTheLock() throws {
+    let fixture = try EditorFixture(Self.markdown, opener: "block:claude")
+    let host = fixture.host
+    let file = pdf(in: fixture.hostFixture.directory)
+    let other = try fixture.hostFixture.directory.write("other.md", "# Other\n\nAnother draft.\n")
+    let review = ReviewStore(draft: file)
+    fixture.runner.reply(to: "capture", (0, try rexFixture("agent-pane/idle-placeholder.vt"), Data()))
+    let pasted = try rexFixture("agent-pane/pasted-multiline.vt")
+    let idle = try rexFixture("agent-pane/idle-placeholder.vt")
+    let runner = fixture.runner
+    runner.onCall = { arguments in
+      if arguments.first == "send" { runner.reply(to: "capture", (0, pasted, Data())) }
+      if arguments.first == "send-key" { runner.reply(to: "capture", (0, idle, Data())) }
+    }
+    let ide = IDEBridge(workspaceFolders: [], file: file)
+    ide.standIns = [ConnectedAgent(id: 1, block: "block:claude", title: "claude")]
+    host.ide = ide
+
+    host.perform(.loadDocument(file))
+    let session = try pdfSession(host)
+    host.performDocument(session.setReviewAgent(ReviewAgentStatus(connected: 1, title: "claude", chosen: true), at: 0))
+    host.receive(Array("m".utf8))
+    let two = (session.text(of: 1) as NSString).range(of: "two")
+    host.performDocument(session.select(page: 1, range: two.location..<(two.location + two.length)))
+    host.receive(Array("1".utf8))
+    host.receive(Array("s".utf8))
+    XCTAssertEqual(session.status.message?.text, "Pass 1 sent to claude")
+    XCTAssertTrue(session.reviewIsOn)
+    XCTAssertTrue(session.savedMarks.isEmpty)
+    XCTAssertTrue(FileManager.default.fileExists(atPath: review.lockFile.path))
+
+    host.open(other)
+    XCTAssertNil(host.document, "no unsent marks, so nothing asks before leaving")
+    XCTAssertEqual(host.interaction.file?.lastPathComponent, "other.md")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: review.lockFile.path), "the PDF's lock is let go")
+    XCTAssertFalse(FileManager.default.fileExists(atPath: review.marksFile.path))
+    XCTAssertFalse(host.interaction.review.isOn)
   }
 
   func testReviewOfAPDFFromTheCommandLineStartsReview() throws {
