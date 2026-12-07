@@ -140,6 +140,19 @@ final class StatusHintsTests: XCTestCase {
       "Review mode on (needs a connected session) or off (asks before discarding marks)")
   }
 
+  func testHelpListsTheOutlinerKeysBesideTheFocusKeys() {
+    let entries = HelpOverlay.entries(editMode: .split)
+    XCTAssertEqual(
+      entries.filter { $0.keys == "Tab  Shift-Tab" }.map(\.action),
+      [
+        "Move focus between links, details, code and tables",
+        "While editing: indent or outdent the list item, with everything nested in it",
+      ])
+    XCTAssertEqual(
+      entries.first { $0.keys == "Option-Up  Option-Down" }?.action,
+      "While editing: move the list item or block past its neighbour")
+  }
+
   func testHelpEntriesFollowTheEditMode() {
     func action(_ keys: String, _ mode: EditMode) -> String? {
       HelpOverlay.entries(editMode: mode).first { $0.keys == keys }?.action

@@ -183,6 +183,8 @@ Review turns a preview into a markup surface for a draft you are working on with
 
 **Typing edits.** Press `i` to edit the draft in place while review is on: what you type is underlined faintly until you send the pass, and `Cmd-B`, `Cmd-I` and `Cmd-K` make the selection, or the word at the caret, bold, italic or a link (`Cmd-K` asks for the URL, adds `https://` when you leave the scheme off, and `Esc` cancels).
 
+**Outlining.** While you edit in place, with review on or off, lists work like an outline. Tab and Shift-Tab indent or outdent the list item under the caret, with everything nested in it; outside a list, and in a code block, Tab still types a tab. Option-Up and Option-Down move the list item past its sibling, or outside a list move the paragraph, heading, quote, code block or table past its neighbour. Enter on an empty nested item steps it out one level. A selection across several items or blocks acts on all of them, and numbered lists are renumbered. Each key is one undo step, and marks move with their text; a mark that cannot is removed, and the bar says so.
+
 **The marks list.** `M` opens a list of every mark with its type and passage.
 
 | Key | Action |
@@ -378,6 +380,8 @@ termdown config unset editor
 | e | Edit the file in the mode set by `edit-mode` (beside the preview by default) |
 | E | Edit in the other mode |
 | , | Choose the editor |
+| Tab, Shift-Tab | While editing: indent or outdent the list item, with everything nested in it |
+| Option-Up, Option-Down | While editing: move the list item or block past its neighbour |
 | a, Cmd-L | Paste the selection into the paired agent's prompt, unsent |
 | A | Choose which agent gets highlights, or start one beside the preview (also Select agent in Rex's palette) |
 | m | Start or end review (needs a connected Claude Code session) |
