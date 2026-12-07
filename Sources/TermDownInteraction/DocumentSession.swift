@@ -76,5 +76,6 @@ public protocol DocumentSession: AnyObject {
   var savedMarks: [PageMark] { get }
   /// The marks of the pass, as the agent reads them; `draft` is the path the agent is given.
   func passAnnotations(draft: String) -> [PageAnnotation]
+  /// A pass was delivered: its marks are cleared and review stays on for the next pass.
   func reviewSubmitted(pass: Int) -> [InteractionEffect]
 }
