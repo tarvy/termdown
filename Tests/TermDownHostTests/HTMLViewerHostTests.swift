@@ -66,6 +66,121 @@ final class HTMLViewerHostTests: XCTestCase {
     XCTAssertEqual(asked.split(separator: "\n").first, "block call -b block:viewer size")
   }
 
+  // MARK: Review between passes
+
+  var reviewHome: TestDirectory?
+
+  override func tearDown() {
+    if reviewHome != nil { unsetenv("TERMDOWN_REVIEW_HOME") }
+    reviewHome = nil
+    super.tearDown()
+  }
+
+  func exists(_ url: URL) -> Bool { FileManager.default.fileExists(atPath: url.path) }
+
+  /// An HTML page under review, with the review store in a test folder and one agent idle in a Rex pane that takes
+  /// passes as the Markdown host tests' agent does. `other` is a second page in the same folder.
+  @MainActor
+  func reviewing() throws -> (host: HTMLViewerHost, fixture: EditorFixture, store: ReviewStore, other: URL) {
+    let home = try TestDirectory()
+    reviewHome = home
+    setenv("TERMDOWN_REVIEW_HOME", home.url.path, 1)
+    let fixture = try EditorFixture(opener: "block:claude")
+    let directory = fixture.hostFixture.directory
+    let file = try directory.write(
+      "page.html", "<h1>Page</h1><p>The quick brown fox jumps.</p><p><a href=\"other.html\">Other</a></p>")
+    let other = try directory.write("other.html", "<p>Another page.</p>")
+    let pasted = try rexFixture("agent-pane/pasted-multiline.vt")
+    let idle = try rexFixture("agent-pane/idle-placeholder.vt")
+    let runner = fixture.runner
+    runner.reply(to: "capture", (0, idle, Data()))
+    runner.onCall = { arguments in
+      if arguments.first == "send" { runner.reply(to: "capture", (0, pasted, Data())) }
+      if arguments.first == "send-key" { runner.reply(to: "capture", (0, idle, Data())) }
+    }
+    let theme = ResolvedTheme(colors: RenderPalette.fallbackColors(dark: true), source: .terminalQuery)
+    let services = HostServices(
+      output: GatedTerminalOutput(RecordingOutput()), pasteboard: FakePasteboard(), stagers: (MemoryStager(), []),
+      environment: InteractionEnvironment(openURL: { _ in true }, copyOnSelect: { false }), images: ImageStore(),
+      resolveTheme: { _ in theme }, watchesFiles: false)
+    let host = HTMLViewerHost(size: PaneNudge.placeholder, theme: theme, file: file, services: services)
+    let ide = IDEBridge(workspaceFolders: [], file: file)
+    ide.standIns = [ConnectedAgent(id: 1, block: "block:claude", title: "claude")]
+    host.ide = ide
+    host.editor = fixture.coordinator
+    // As `termdown view` does when an agent connects: the host looks up the agent's pane title for its messages.
+    host.agentsChanged()
+    spin(until: { host.agentTitle != nil })
+    XCTAssertEqual(host.agentTitle, "claude")
+    // The page is never loaded here, so it cannot draw marks; that notice would only race the messages checked.
+    host.warnedNoHighlights = true
+    host.startReview()
+    XCTAssertTrue(host.reviewIsOn)
+    return (host, fixture, ReviewStore(draft: file), other)
+  }
+
+  @MainActor
+  func mark(_ quote: String, in host: HTMLViewerHost) throws {
+    host.addMark(QuoteSelector(exact: quote), hotkey: try XCTUnwrap(host.hotkeys.first), note: nil)
+  }
+
+  @MainActor
+  func testASentPassLeavesHTMLReviewOnWithNoMarksAndNoMarksFile() throws {
+    try XCTSkipIf(CGSessionCopyCurrentDictionary() == nil, "no window server")
+    let (host, _, store, _) = try reviewing()
+    defer { host.shutdown() }
+    try mark("quick", in: host)
+    XCTAssertTrue(exists(store.marksFile))
+    host.submitReview()
+    XCTAssertEqual(host.message?.text, "Pass 1 sent to claude")
+    XCTAssertTrue(host.reviewIsOn, "a sent pass leaves review on")
+    XCTAssertTrue(host.marks.isEmpty)
+    XCTAssertFalse(exists(store.marksFile), "no marks left to keep")
+    XCTAssertTrue(exists(store.lockFile), "the draft's lock is still held")
+    XCTAssertTrue(exists(store.passEditsFile(1)))
+
+    try mark("brown", in: host)
+    host.submitReview()
+    XCTAssertEqual(host.message?.text, "Pass 2 sent to claude", "the next pass needs no m")
+    XCTAssertTrue(host.reviewIsOn)
+    let edits = try XCTUnwrap(
+      JSONSerialization.jsonObject(with: Data(contentsOf: store.passEditsFile(2))) as? [String: Any])
+    let annotations = try XCTUnwrap(edits["annotations"] as? [[String: Any]])
+    XCTAssertEqual(annotations.map { $0["text"] as? String }, ["brown"], "pass 2 holds only its own mark")
+    XCTAssertTrue(exists(store.lockFile))
+  }
+
+  @MainActor
+  func testALinkIsFollowedWithReviewOnAndNoMarksAndReviewEndsQuietly() throws {
+    try XCTSkipIf(CGSessionCopyCurrentDictionary() == nil, "no window server")
+    let (host, _, store, other) = try reviewing()
+    defer { host.shutdown() }
+    try mark("quick", in: host)
+    host.submitReview()
+    XCTAssertTrue(host.reviewIsOn)
+    XCTAssertTrue(host.page.canLeave(), "no marks are unsent, so a link may be followed")
+    let shown = host.message?.text
+    host.loaded(other)
+    XCTAssertEqual(host.file, other.standardizedFileURL)
+    XCTAssertFalse(host.reviewIsOn, "the new page is not under review")
+    XCTAssertFalse(exists(store.lockFile), "the old page's lock is let go")
+    XCTAssertFalse(exists(store.marksFile))
+    XCTAssertFalse(exists(ReviewStore(draft: other).lockFile))
+    XCTAssertEqual(host.message?.text, shown, "review ends quietly")
+  }
+
+  @MainActor
+  func testALinkIsRefusedWhileMarksAreUnsent() throws {
+    try XCTSkipIf(CGSessionCopyCurrentDictionary() == nil, "no window server")
+    let (host, _, _, _) = try reviewing()
+    defer { host.shutdown() }
+    XCTAssertTrue(host.page.canLeave())
+    try mark("quick", in: host)
+    XCTAssertFalse(host.page.canLeave())
+    host.removeLastMark()
+    XCTAssertTrue(host.page.canLeave(), "with the mark gone there is nothing to lose")
+  }
+
   /// Without a Rex to ask, the viewer says so in its log instead of saying nothing.
   func testANudgeWithoutRexIsLogged() {
     let lines = LockedLines()

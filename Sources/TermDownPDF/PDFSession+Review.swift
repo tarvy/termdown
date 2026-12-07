@@ -228,9 +228,15 @@ extension PDFSession {
     marks.annotations(file: draft)
   }
 
+  /// After the host delivered a pass: its marks are cleared and review stays on for the next one, until `m` ends it.
   public func reviewSubmitted(pass: Int) -> [InteractionEffect] {
+    let redraws = redraws(marks.marks.map { PageRange(page: $0.page, range: $0.range) })
+    let listOpen = marksList != nil
     self.pass = pass
-    return endReview()
+    marks.removeAll()
+    confirm = nil
+    marksList = nil
+    return redraws + (listOpen ? [.redrawAll] : []) + [.redrawStatusBar]
   }
 
   // MARK: Marks list

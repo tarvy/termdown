@@ -124,7 +124,8 @@ public struct ReviewStore: Sendable {
   /// The pid of the viewer reviewing this draft: one reviewer per file.
   public var lockFile: URL { directory.appendingPathComponent(draft.lastPathComponent + ".review.lock") }
 
-  /// What changed since the last pass, as Markdown for the preview pane `D` opens. Removed when review ends.
+  /// What changed since the last pass, as Markdown for the preview pane `D` opens. Removed when the preview quits or
+  /// shows another file.
   public var changesFile: URL { directory.appendingPathComponent(draft.lastPathComponent + ".changes.md") }
 
   /// One pass's own edits, so a queued pass is never overwritten by the next one.

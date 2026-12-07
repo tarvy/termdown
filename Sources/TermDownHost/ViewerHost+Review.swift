@@ -51,9 +51,10 @@ extension ViewerHost {
     return (restored.marks, restored.orphaned)
   }
 
-  /// After any batch of effects: write the marks if they changed (and remove the file when none are left), and let go of
-  /// the review lock once review is off, whether by stopping, sending, discarding or leaving the file. A changes pane
-  /// for a draft no longer shown closes. The checks compare two small arrays and two paths, so they cost nothing.
+  /// After any batch of effects: write the marks if they changed (and remove the file when none are left, as after a
+  /// delivered pass), and let go of the review lock once review is off, whether by stopping, discarding or leaving the
+  /// file. A changes pane for a draft no longer shown closes. The checks compare two small arrays and two paths, so
+  /// they cost nothing.
   func keepReviewSafe() {
     if let shown = changesPane?.store.draft.path, shown != interaction.file.map({ ReviewStore(draft: $0).draft.path }) {
       closeChanges()
@@ -146,13 +147,14 @@ extension ViewerHost {
     try? FileManager.default.removeItem(at: store.changesFile)
   }
 
-  /// `s`: once the review agent's own pane is at an idle, empty prompt, write the pass's edits file and log record, send
-  /// the handoff with Enter, and end review. Every pass is written as `finish`: it stands alone, and the agent carries
-  /// on with the conversation rather than waiting for another. With no agent in a Rex pane to send to there is no
-  /// fallback to the opener: nothing is written or sent. Focus stays here. A refused pass writes nothing and keeps the
-  /// marks with review on, and nothing goes to the clipboard while reviewing. A pass that was written but left
-  /// unsubmitted in the agent's prompt still counts; one Rex could not deliver keeps the marks for a resend. The send
-  /// runs on the editor queue; the bar says sending… until it comes back.
+  /// `s`: once the review agent's own pane is at an idle, empty prompt, write the pass's edits file and log record and
+  /// send the handoff with Enter. A delivered pass clears the marks and review stays on, with its lock and agent, for
+  /// the next pass. Every pass is written as `finish`: it stands alone, and the agent carries on with the conversation
+  /// rather than waiting for another. With no agent in a Rex pane to send to there is no fallback to the opener:
+  /// nothing is written or sent. Focus stays here. A refused pass writes nothing and keeps the marks with review on,
+  /// and nothing goes to the clipboard while reviewing. A pass that was written but left unsubmitted in the agent's
+  /// prompt still counts; one Rex could not deliver keeps the marks for a resend. The send runs on the editor queue;
+  /// the bar says sending… until it comes back.
   func submitReview() {
     guard let file = interaction.file else { return }
     if interaction.review.style == .speedy { return sendSpeedy(.batch) }
@@ -180,14 +182,19 @@ extension ViewerHost {
         return AgentPrompt.review(draft: store.draft.path, edits: store.passEditsFile(pass).path, pass: pass)
       }, agent: ide?.reviewAgent,
       completion: { [weak self] outcome in
-        self?.passSent(outcome, pass: pass, store: store, generation: generation)
+        self?.passSent(
+          outcome, pass: pass, store: store, generation: generation, launchText: launchText, finalText: text)
       })
   }
 
   /// A standard pass came back from the agent's pane: the messages and tab reports are the ones the synchronous send
   /// gave. One whose review has ended, or whose file is no longer shown, changes nothing here: its record was written
-  /// before the paste.
-  func passSent(_ outcome: Result<ReviewSendResult, any Error>, pass: Int, store: ReviewStore, generation: Int) {
+  /// before the paste. `launchText` and `finalText` are the texts the pass was recorded with; a delivered pass moves
+  /// its hand edits into the text the next pass is diffed against.
+  func passSent(
+    _ outcome: Result<ReviewSendResult, any Error>, pass: Int, store: ReviewStore, generation: Int, launchText: String,
+    finalText: String
+  ) {
     perform(interaction.setReviewSending(.idle))
     switch outcome {
     case .success(.sent), .success(.pasted), .success(.unreachable):
@@ -203,13 +210,13 @@ extension ViewerHost {
     }
     switch result {
     case .sent(let title):
-      perform(interaction.reviewSubmitted(pass: pass))
+      perform(interaction.reviewSubmitted(pass: pass, launchText: launchText, finalText: finalText))
       let agent = (title ?? interaction.reviewAgent.title).map { " to \($0)" } ?? ""
       perform(interaction.show("Pass \(pass) sent\(agent)", kind: .success, at: Self.now()))
       reportProgramStatus(.idle, "Pass \(pass) sent\(agent)")
     case .pasted(let dialog):
       // Never tell the person to press Enter: the pane may be showing a dialog that Enter would answer.
-      perform(interaction.reviewSubmitted(pass: pass))
+      perform(interaction.reviewSubmitted(pass: pass, launchText: launchText, finalText: finalText))
       let why = dialog ? "a dialog is open in the agent's pane" : "check the agent's pane"
       perform(interaction.show("Pass \(pass) written but not submitted: \(why)", kind: .info, at: Self.now()))
       reportProgramStatus(.blocked, "Pass \(pass) is in the agent's prompt but not submitted: \(why)")
@@ -367,7 +374,8 @@ extension ViewerHost {
       let (pass, logged) = delivered ?? (0, false)
       var changed = false
       switch send {
-      case .batch: perform(interaction.reviewSubmitted(pass: pass))
+      case .batch:
+        perform(interaction.reviewSubmitted(pass: pass, launchText: record.launchText, finalText: record.finalText))
       case .single(let seq):
         if let mark = record.mark {
           perform(

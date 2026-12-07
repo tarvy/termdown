@@ -302,7 +302,7 @@ final class ReviewKeysTests: XCTestCase {
     editSelecting("text", in: &h)
     h.run(h.model.setReviewSending(.batch))
     h.key(.char("2"))
-    XCTAssertEqual(marked(h), [], "the pass on its way ends review, so a mark made now would be lost")
+    XCTAssertEqual(marked(h), [], "the pass on its way holds the marks it sends, so a mark made now would be lost")
     XCTAssertEqual(h.model.edit?.source, "Some text here.\n", "the digit neither marks nor types")
     XCTAssertEqual(h.model.status.message?.text, "Sending…")
   }
@@ -393,7 +393,7 @@ final class ReviewKeysTests: XCTestCase {
     select("target", in: &h)
     let point = try legendCenter("1", in: h)
     h.paneMouse(.press, x: point.x, y: point.y)
-    XCTAssertEqual(marked(h), [], "the pass on its way ends review, so a mark made now would be lost")
+    XCTAssertEqual(marked(h), [], "the pass on its way holds the marks it sends, so a mark made now would be lost")
     XCTAssertEqual(h.model.status.message?.text, "Sending…")
   }
 

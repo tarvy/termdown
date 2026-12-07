@@ -283,13 +283,26 @@ final class MarksListTests: XCTestCase {
     var h = reviewing("Alpha one.\n")
     mark("Alpha", with: "1", in: &h)
     h.key(.char("M"))
-    h.run(h.model.reviewSubmitted(pass: 1))
+    h.run(h.model.reviewSubmitted(pass: 1, launchText: h.model.source, finalText: h.model.source))
     XCTAssertNil(h.model.marksList, "no marks left to list")
-    XCTAssertFalse(h.model.review.isOn)
-    h.key(.char("m"))
+    XCTAssertTrue(h.model.review.isOn, "review stays on for the next pass")
     mark("Alpha", with: "1", in: &h)
     h.key(.char("M"))
     XCTAssertEqual(h.model.marksList?.pass, 2)
+  }
+
+  /// A pass landing with the list open closes it, and the panel it leaves behind must be painted over.
+  func testAPassLandingClosesTheMarksList() {
+    var h = reviewing("Alpha one.\n\nBeta two.\n")
+    mark("Alpha", with: "1", in: &h)
+    mark("Beta", with: "2", in: &h)
+    h.key(.char("M"))
+    XCTAssertEqual(h.model.marksList?.rows.count, 2)
+    h.effects = []
+    h.run(h.model.reviewSubmitted(pass: 1, launchText: h.model.source, finalText: h.model.source))
+    XCTAssertNil(h.model.marksList)
+    XCTAssertTrue(h.model.review.isOn)
+    XCTAssertTrue(h.effects.contains(.redrawAll))
   }
 
   /// Review ending with the list open closes it, and the panel it leaves behind must be painted over.

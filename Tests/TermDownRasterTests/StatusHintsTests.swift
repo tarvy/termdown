@@ -553,7 +553,7 @@ final class StatusHintsTests: XCTestCase {
         == true)
     XCTAssertEqual(
       HelpOverlay.entries(editMode: .split).first { $0.keys == "s" }?.action,
-      "Send the marks and your edits to the agent as one pass (speedy: the marks only); review ends, m starts the next")
+      "Send the marks and your edits to the agent as one pass (speedy: the marks only); review stays on, m ends it")
   }
 
   func testTheMarksListFooterNamesWInSpeedyReview() {

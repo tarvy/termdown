@@ -333,8 +333,35 @@ final class PDFSessionTests: XCTestCase {
     _ = key("1", session)
     XCTAssertEqual(key("s", session), [.submitReview])
     _ = session.reviewSubmitted(pass: 1)
-    XCTAssertFalse(session.reviewIsOn)
+    XCTAssertTrue(session.reviewIsOn, "a sent pass leaves review on")
     XCTAssertTrue(session.marks.isEmpty)
+  }
+
+  func testASentPassLeavesPagedReviewOnWithNoMarks() throws {
+    let session = try makeSession()
+    connect(session)
+    _ = key("m", session)
+    _ = session.select(page: 0, range: try range(of: "quick", page: 0, in: session))
+    _ = key("1", session)
+    _ = session.select(page: 2, range: try range(of: "again", page: 2, in: session))
+    _ = key("2", session)
+    XCTAssertEqual(session.marks.marks.map(\.page), [0, 2])
+    _ = key("M", session)
+    XCTAssertNotNil(session.marksList)
+    let effects = session.reviewSubmitted(pass: 2)
+    XCTAssertTrue(session.reviewIsOn)
+    XCTAssertTrue(session.savedMarks.isEmpty)
+    XCTAssertNil(session.marksList)
+    XCTAssertNil(session.chrome.marksList)
+    XCTAssertTrue(effects.contains(.redrawAll), "the list's panel is painted over")
+    XCTAssertEqual(key("s", session).last, .redrawStatusBar, "nothing new to send")
+    XCTAssertEqual(session.status.message?.text, "Nothing to send: mark text first")
+    _ = key("M", session)
+    XCTAssertNil(session.marksList, "no marks to list")
+    _ = session.select(page: 1, range: try range(of: "noon", page: 1, in: session))
+    _ = key("1", session)
+    XCTAssertEqual(session.marks.marks.map(\.quote), ["noon"], "the next pass starts from no marks")
+    XCTAssertEqual(key("s", session), [.submitReview])
   }
 
   func testQuittingWithMarksAsksFirst() throws {

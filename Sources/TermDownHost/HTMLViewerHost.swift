@@ -96,7 +96,7 @@ public final class HTMLViewerHost {
       refreshStatus()
     }
     page.onNavigation = { [unowned self] decision, url in navigation(decision, url) }
-    page.canLeave = { [unowned self] in !reviewIsOn }
+    page.canLeave = { [unowned self] in !reviewIsOn || marks.isEmpty }
     source.status = status
     nudgePane = { [unowned self] in
       PaneNudge.nudgeInBackground(
@@ -475,6 +475,9 @@ public final class HTMLViewerHost {
 
   func loaded(_ url: URL?) {
     if let url, url.isFileURL, url.standardizedFileURL.path != file.path {
+      // Review belongs to the page it started on. A link is followed only when no marks are unsent, so review ends
+      // quietly here, and the old page's lock is let go before the new page is set up.
+      if reviewIsOn { endReview() }
       file = url.standardizedFileURL
       watch(file)
       onDocumentShown(file)
@@ -704,8 +707,8 @@ public final class HTMLViewerHost {
 
   // MARK: Sending a pass
 
-  /// `s`: writes the pass's edits file and log record, sends the handoff to the review agent's pane, and ends review.
-  /// A pass that could not be delivered keeps the marks with review on.
+  /// `s`: writes the pass's edits file and log record and sends the handoff to the review agent's pane. A delivered
+  /// pass clears the marks and review stays on for the next one; a pass that could not be delivered keeps the marks.
   func submitReview() {
     guard let store = reviewStore else { return show("Press m to start review") }
     guard !marks.isEmpty else { return show("No marks to send") }
@@ -728,11 +731,11 @@ public final class HTMLViewerHost {
     trace("review pass \(pass) \(result)")
     switch result {
     case .sent(let title):
-      endReview(discard: true)
+      passDelivered()
       let agent = (title ?? agentTitle).map { " to \($0)" } ?? ""
       show("Pass \(pass) sent\(agent)", kind: .success)
     case .pasted(let dialog):
-      endReview(discard: true)
+      passDelivered()
       let why = dialog ? "a dialog is open in the agent's pane" : "check the agent's pane"
       show("Pass \(pass) written but not submitted: \(why)")
     case .unreachable:
@@ -746,6 +749,15 @@ public final class HTMLViewerHost {
     case .noAgent:
       show(Self.noAgentMessage)
     }
+  }
+
+  /// A pass was delivered: its marks are cleared, in the page and on disk, and review stays on with its store, lock and
+  /// pinned agent for the next pass.
+  func passDelivered() {
+    marks = QuoteMarks()
+    saveMarks()
+    pushMarks(reportUnmatched: false)
+    refreshStatus()
   }
 
   // MARK: Agents
