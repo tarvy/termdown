@@ -106,14 +106,26 @@ extension ViewerInteraction {
     return [.redrawStatusBar]
   }
 
+  static let reviewNowSpeedyMessage = "Review is now speedy: w sends one, s sends all"
+
   /// `termdown review` for the file already shown: start review the way `m` does. With no agent connected the request
   /// waits and starts when one is chosen; with several and no choice it asks which. A request that cannot start drops
-  /// the style it asked for, so it never carries over to a later review.
+  /// the style it asked for, so it never carries over to a later review. On a review already on, only an explicit
+  /// speedy request changes anything: it switches a standard review to speedy with its marks kept, once no pass is on
+  /// its way. A plain request never switches the style.
   public mutating func requestReview(at now: UInt64) -> [InteractionEffect] {
     if review.isOn {
       reviewPending = false
+      let speedy = reviewStyleRequest == .speedy && review.style != .speedy
       reviewStyleRequest = nil
-      return show("Review is already on", kind: .info, at: now)
+      guard speedy else { return show("Review is already on", kind: .info, at: now) }
+      // While a send is on its way the keys that change marks wait, and so does a change of style.
+      if review.sending != .idle { return show(Self.sendingMessage, kind: .info, at: now) }
+      review.style = .speedy
+      // An open marks list says whether `w` sends from it, so it is rebuilt.
+      let listed: [InteractionEffect] = marksList == nil ? [] : [.redrawAll]
+      refreshMarksList()
+      return listed + [.redrawStatusBar] + show(Self.reviewNowSpeedyMessage, kind: .info, at: now)
     }
     if reviewAgent.connected == 0 {
       reviewPending = true

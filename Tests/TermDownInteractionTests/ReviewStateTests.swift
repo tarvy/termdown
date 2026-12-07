@@ -271,4 +271,65 @@ final class ReviewStateTests: XCTestCase {
     XCTAssertEqual(h.model.review.style, .speedy)
     XCTAssertTrue(h.model.review.marks.isEmpty)
   }
+
+  // MARK: termdown review --speedy on an open review
+
+  private let guide = URL(fileURLWithPath: "/docs/guide.md")
+
+  func testAskingForSpeedyOnAnOpenStandardReviewSwitchesItAndKeepsTheMarks() {
+    var h = reviewing("One two three\n")
+    select("two", in: &h)
+    h.key(.char("1"))
+    XCTAssertEqual(h.model.review.style, .standard)
+    h.run(h.model.openForReview(guide, style: .speedy, at: h.now))
+    XCTAssertTrue(h.model.review.isOn)
+    XCTAssertEqual(h.model.review.style, .speedy)
+    XCTAssertEqual(h.model.review.marks.count, 1)
+    XCTAssertEqual(h.model.status.message?.text, ViewerInteraction.reviewNowSpeedyMessage)
+    XCTAssertEqual(h.model.status.message?.text, "Review is now speedy: w sends one, s sends all")
+    h.run(h.model.openForReview(guide, at: h.now))
+    XCTAssertEqual(h.model.review.style, .speedy, "the request is spent, and a plain one does not switch back")
+  }
+
+  func testAPlainRequestNeverSwitchesAnOpenReview() {
+    var h = reviewing("One two three\n")
+    h.run(h.model.applyReviewStyle(.speedy, at: h.now))
+    h.run(h.model.openForReview(guide, at: h.now))
+    XCTAssertEqual(h.model.review.style, .speedy)
+    XCTAssertEqual(h.model.status.message?.text, "Review is already on")
+    h.run(h.model.openForReview(guide, style: .speedy, at: h.now))
+    XCTAssertEqual(h.model.review.style, .speedy)
+    XCTAssertEqual(h.model.status.message?.text, "Review is already on", "already speedy: nothing to switch")
+
+    var standard = reviewing("One two three\n")
+    standard.run(standard.model.openForReview(guide, at: standard.now))
+    XCTAssertEqual(standard.model.review.style, .standard)
+    XCTAssertEqual(standard.model.status.message?.text, "Review is already on")
+  }
+
+  func testAskingForSpeedyWhileAPassIsOnItsWayWaits() {
+    var h = reviewing("One two three\n")
+    select("two", in: &h)
+    h.key(.char("1"))
+    h.run(h.model.setReviewSending(.batch))
+    h.run(h.model.openForReview(guide, style: .speedy, at: h.now))
+    XCTAssertEqual(h.model.review.style, .standard)
+    XCTAssertEqual(h.model.review.marks.count, 1)
+    XCTAssertEqual(h.model.status.message?.text, ViewerInteraction.sendingMessage)
+    h.run(h.model.setReviewSending(.idle))
+    h.run(h.model.openForReview(guide, at: h.now))
+    XCTAssertEqual(h.model.review.style, .standard, "the dropped request does not come back later")
+  }
+
+  func testSwitchingToSpeedyRebuildsAnOpenMarksList() {
+    var h = reviewing("One two three\n")
+    select("two", in: &h)
+    h.key(.char("1"))
+    h.key(.char("M"))
+    XCTAssertEqual(h.model.marksList?.sends, false)
+    h.effects = []
+    h.run(h.model.openForReview(guide, style: .speedy, at: h.now))
+    XCTAssertEqual(h.model.marksList?.sends, true)
+    XCTAssertTrue(h.effects.contains(.redrawAll))
+  }
 }

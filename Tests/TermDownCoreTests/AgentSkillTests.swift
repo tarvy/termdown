@@ -82,17 +82,33 @@ final class AgentSkillTests: XCTestCase {
   }
 
   func testTheSpeedySkillStartsASpeedyReviewAndIsNotNeededForMarks() throws {
-    XCTAssertEqual(agentStubVersion, "6")
+    XCTAssertEqual(agentStubVersion, "7")
     XCTAssertEqual(agentSkillStubs.map(\.name), ["termdown", "termdown-review", "termdown-speedy-review"])
     XCTAssertTrue(agentSpeedyReviewStub.hasPrefix("---\nname: termdown-speedy-review\ndescription: "))
     XCTAssertEqual(stubVersion(of: agentSpeedyReviewStub), agentStubVersion)
     XCTAssertTrue(agentSpeedyReviewStub.contains("Run `termdown review --check FILE`"))
     XCTAssertTrue(agentSpeedyReviewStub.contains("`termdown review --speedy FILE`"))
     XCTAssertTrue(agentSpeedyReviewStub.contains("need no skill and no guide"))
+    XCTAssertTrue(
+      agentSpeedyReviewStub.contains("With `REVIEW: OPEN`, run `termdown review --speedy FILE` anyway"),
+      "an open review is switched, not left as it is")
     let description = try XCTUnwrap(
       agentSpeedyReviewStub.split(separator: "\n").first { $0.hasPrefix("description:") })
     XCTAssertFalse(description.contains("TermDown mark"), "a mark message must not load the skill")
     XCTAssertFalse(description.contains("Review pass"))
+  }
+
+  /// Review stays on between passes, so `REVIEW: OPEN` is the usual answer after one, and an open review can be
+  /// switched to speedy.
+  func testTheReviewTextsSayAnOpenReviewCarriesOnAndCanTurnSpeedy() {
+    for (name, text) in [("review stub", agentReviewStub), ("speedy stub", agentSpeedyReviewStub)] {
+      XCTAssertTrue(text.contains("Review stays on between passes until the user ends it"), name)
+      XCTAssertTrue(text.contains("switches the open review to speedy"), name)
+    }
+    let guide = reviewGuide()
+    XCTAssertTrue(guide.contains("so this is the usual answer after a pass"))
+    XCTAssertTrue(guide.contains("standard review to speedy, run `termdown review --speedy FILE`: it keeps the marks"))
+    XCTAssertTrue(guide.contains("`termdown review --speedy FILE` on a review that is already on switches it to"))
   }
 
   func testTheReviewGuideDescribesSpeedyStyle() {
@@ -134,7 +150,7 @@ final class AgentSkillTests: XCTestCase {
     XCTAssertTrue(
       agentGuide.contains(
         "If a write is refused because the file changed, re-read it and never overwrite the user's saved changes."))
-    XCTAssertEqual(agentStubVersion, "6")
+    XCTAssertEqual(agentStubVersion, "7")
   }
 
   func testGuideTellsAgentsToAskForIDEWhenNotConnected() {

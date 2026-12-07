@@ -1,6 +1,6 @@
 import Foundation
 
-public let agentStubVersion = "6"
+public let agentStubVersion = "7"
 public let agentStubMarkerKey = "termdown-stub"
 
 public let agentStub = """
@@ -46,7 +46,8 @@ public let agentReviewStub = """
 
   To start a review:
   1. Run `termdown review --check FILE`. It prints `REVIEW:`, `PREVIEW:`, `CONNECTED:`, `PANE:` and `NEXT:` lines. Do
-     what `NEXT:` says.
+     what `NEXT:` says. Review stays on between passes until the user ends it, so `REVIEW: OPEN` is the usual answer
+     after a pass. With `REVIEW: OPEN`, `termdown review --speedy FILE` switches the open review to speedy.
   2. After `termdown review FILE`, run the check again: only with `PREVIEW: here` may you tell the user, in one line,
      that the draft is open for review in the preview beside them.
   3. If `CONNECTED:` is not `yes`, prefill `/ide` in your own prompt as the last thing you do:
@@ -83,6 +84,9 @@ public let agentSpeedyReviewStub = """
   To start a speedy review:
   1. Run `termdown review --check FILE`. It prints `REVIEW:`, `PREVIEW:`, `CONNECTED:`, `PANE:` and `NEXT:` lines. Do
      what `NEXT:` says, running `termdown review --speedy FILE` where it says `termdown review FILE`.
+     Review stays on between passes until the user ends it, so `REVIEW: OPEN` is the usual answer after a pass.
+     With `REVIEW: OPEN`, run `termdown review --speedy FILE` anyway: it switches the open review to speedy and
+     keeps its marks. Then do what `NEXT:` says.
   2. After `termdown review --speedy FILE`, run the check again: only with `PREVIEW: here` may you tell the user, in
      one line, that the draft is open for a speedy review in the preview beside them.
   3. If `CONNECTED:` is not `yes`, prefill `/ide` in your own prompt as the last thing you do:
