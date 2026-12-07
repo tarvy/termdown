@@ -258,7 +258,7 @@ public struct EditSession: Sendable {
 
   // MARK: Editing
 
-  private mutating func replace(_ range: Range<Int>, with text: String, caretAfter: Int? = nil, kind: Coalesce) {
+  mutating func replace(_ range: Range<Int>, with text: String, caretAfter: Int? = nil, kind: Coalesce) {
     if kind == .none || kind != coalesce {
       undoStack.append(Snapshot(source: source, caret: caret, anchor: anchor))
       if undoStack.count > 500 { undoStack.removeFirst() }

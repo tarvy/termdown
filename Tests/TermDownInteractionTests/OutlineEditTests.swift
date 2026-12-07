@@ -1,0 +1,98 @@
+import Foundation
+import TermDownDocument
+import XCTest
+
+@testable import TermDownInteraction
+
+final class OutlineEditTests: XCTestCase {
+  /// Applies `command` to `before` and returns the source with the caret (and selection) drawn back in,
+  /// or "nothing" / "notApplicable". In the strings `|` is the caret, and `[` … `]` is a selection (anchor at `[`,
+  /// caret at `]`). A string with a `|` has no selection, so its `[` and `]` are text (a task box).
+  private func outline(_ before: String, _ command: OutlineCommand, file: StaticString = #filePath, line: UInt = #line)
+    -> String
+  {
+    var bytes = Array(before.utf8)
+    let caret: Int
+    var anchor: Int?
+    if let bar = bytes.firstIndex(of: UInt8(ascii: "|")) {
+      bytes.remove(at: bar)
+      caret = bar
+    } else if let open = bytes.firstIndex(of: UInt8(ascii: "[")), let close = bytes.lastIndex(of: UInt8(ascii: "]")),
+      open < close
+    {
+      bytes.remove(at: close)
+      bytes.remove(at: open)
+      anchor = open
+      caret = close - 1
+    } else {
+      XCTFail("no caret in \(before.debugDescription)", file: file, line: line)
+      return ""
+    }
+    var session = EditSession(source: String(decoding: bytes, as: UTF8.self), caret: anchor ?? caret)
+    if anchor != nil { session.move(to: caret, extend: true) }
+    XCTAssertEqual(
+      session.caret, caret, "the caret in \(before.debugDescription) is not a stop", file: file, line: line)
+    switch session.applyOutline(command) {
+    case .nothing: return "nothing"
+    case .notApplicable: return "notApplicable"
+    case .applied: break
+    }
+    var result = Array(session.source.utf8)
+    if let selectionAnchor = session.anchor, selectionAnchor != session.caret {
+      let marks = [(selectionAnchor, UInt8(ascii: "[")), (session.caret, UInt8(ascii: "]"))]
+      for (offset, mark) in marks.sorted(by: { $0.0 > $1.0 }) { result.insert(mark, at: offset) }
+    } else {
+      result.insert(UInt8(ascii: "|"), at: session.caret)
+    }
+    return String(decoding: result, as: UTF8.self)
+  }
+
+  func testIndent() {
+    XCTAssertEqual(outline("- a\n- b|\n", .indent), "- a\n  - b|\n")
+    XCTAssertEqual(outline("- a|\n- b\n", .indent), "nothing")
+    XCTAssertEqual(outline("- a\n- b|\n  - c\n", .indent), "- a\n  - b|\n    - c\n")
+    XCTAssertEqual(outline("- a\n- b|\n  more\n", .indent), "- a\n  - b|\n    more\n")
+    XCTAssertEqual(outline("- a\n- b|\nlazy\n", .indent), "- a\n  - b|\n  lazy\n")
+    XCTAssertEqual(outline("- [ ] a\n- [ ] b|\n", .indent), "- [ ] a\n  - [ ] b|\n")
+    XCTAssertEqual(outline("> - a\n> - b|\n", .indent), "> - a\n>   - b|\n")
+    XCTAssertEqual(outline("- a\n- b|\n  ```\n  code\n  ```\n", .indent), "- a\n  - b|\n    ```\n    code\n    ```\n")
+    XCTAssertEqual(outline("- a\n\n- b|\n", .indent), "- a\n\n  - b|\n")
+    XCTAssertEqual(outline("- a\r\n- b|\r\n", .indent), "- a\r\n  - b|\r\n")
+    XCTAssertEqual(outline("- a\n- b|", .indent), "- a\n  - b|")
+    XCTAssertEqual(outline("- a\n- é|x\n", .indent), "- a\n  - é|x\n")
+    XCTAssertEqual(outline("- a\n- |\n", .indent), "- a\n  - |\n")
+    XCTAssertEqual(outline("Para|\n", .indent), "notApplicable")
+    XCTAssertEqual(outline("- a\n- b\n  ```\n  co|de\n  ```\n", .indent), "notApplicable")
+  }
+
+  func testOutdent() {
+    XCTAssertEqual(outline("- a\n  - b|\n", .outdent), "- a\n- b|\n")
+    XCTAssertEqual(outline("- a|\n", .outdent), "nothing")
+    XCTAssertEqual(outline("- a\n  - b|\n  - c\n", .outdent), "- a\n- b|\n  - c\n")
+    XCTAssertEqual(outline("- a\n  - b|\n    - c\n", .outdent), "- a\n- b|\n  - c\n")
+    XCTAssertEqual(outline("> - a\n>   - b|\n", .outdent), "> - a\n> - b|\n")
+    XCTAssertEqual(outline("Para|\n", .outdent), "notApplicable")
+  }
+
+  func testOneKeyIsOneUndoStepAndTypingAfterIsAnother() {
+    var session = EditSession(source: "- a\n- b\n", caret: 7)
+    _ = session.applyOutline(.indent)
+    session.insert("x")
+    session.undo()
+    XCTAssertEqual(session.source, "- a\n  - b\n")
+    session.undo()
+    XCTAssertEqual(session.source, "- a\n- b\n")
+    XCTAssertEqual(session.caret, 7)
+    session.redo()
+    XCTAssertEqual(session.source, "- a\n  - b\n")
+    XCTAssertEqual(session.caret, 9)
+  }
+
+  func testAKeyThatDoesNothingLeavesNoUndoStepAndNoRevision() {
+    var session = EditSession(source: "- a\n- b\n", caret: 3)
+    let revision = session.revision
+    XCTAssertEqual(session.applyOutline(.indent), .nothing)
+    XCTAssertEqual(session.revision, revision)
+    XCTAssertFalse(session.isDirty)
+  }
+}
