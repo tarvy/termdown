@@ -436,6 +436,153 @@ final class CaretBlinkTests: XCTestCase {
     XCTAssertTrue(deadline == nil || deadline! > h.now + 2_000_000_000 || h.model.isEditing == false)
   }
 
+  // MARK: Outliner keys
+
+  /// Editing `markdown` with the caret at a source offset.
+  private func editing(_ markdown: String, caret: Int) -> Harness {
+    var h = Harness(markdown)
+    h.key(.char("i"))
+    h.model.edit?.move(to: caret, extend: false)
+    XCTAssertEqual(h.model.edit?.caret, caret)
+    return h
+  }
+
+  func testTabIndentsAListItemAndShiftTabOutdentsIt() {
+    var h = editing("- a\n- b\n", caret: 7)
+    h.key(.tab)
+    XCTAssertEqual(h.model.edit?.source, "- a\n  - b\n")
+    h.key(.backTab)
+    XCTAssertEqual(h.model.edit?.source, "- a\n- b\n")
+  }
+
+  func testTabOutsideAListStillTypesATab() {
+    var h = editing("Para\n", caret: 4)
+    h.key(.tab)
+    XCTAssertEqual(h.model.edit?.source, "Para\t\n")
+  }
+
+  func testTabOnTheFirstItemTypesNothing() {
+    var h = editing("- a\n- b\n", caret: 3)
+    h.key(.tab)
+    XCTAssertEqual(h.model.edit?.source, "- a\n- b\n")
+    XCTAssertEqual(h.model.edit?.isDirty, false)
+  }
+
+  func testTabInACodeBlockInsideAnItemTypesATab() {
+    var h = editing("- a\n- b\n  ```\n  code\n  ```\n", caret: 20)
+    h.key(.tab)
+    XCTAssertEqual(h.model.edit?.source, "- a\n- b\n  ```\n  code\t\n  ```\n")
+  }
+
+  func testShiftTabOutsideAListDoesNothing() {
+    var h = editing("Para\n", caret: 4)
+    h.key(.backTab)
+    XCTAssertEqual(h.model.edit?.source, "Para\n")
+    XCTAssertEqual(h.model.edit?.isDirty, false)
+  }
+
+  func testOptionArrowsMoveTheItem() {
+    var h = editing("- a\n- b\n", caret: 7)
+    h.key(.modified(.up, .alt))
+    XCTAssertEqual(h.model.edit?.source, "- b\n- a\n")
+    h.key(.modified(.down, .alt))
+    XCTAssertEqual(h.model.edit?.source, "- a\n- b\n")
+  }
+
+  func testOptionArrowBytesFromTheTerminalMoveTheItem() {
+    var h = editing("- a\n- b\n", caret: 7)
+    h.bytes("\u{1b}[1;3A")
+    XCTAssertEqual(h.model.edit?.source, "- b\n- a\n")
+  }
+
+  func testShiftOptionArrowStillExtendsTheSelection() {
+    var h = editing("- a\n- b\n", caret: 7)
+    h.key(.modified(.up, [.alt, .shift]))
+    XCTAssertEqual(h.model.edit?.source, "- a\n- b\n")
+    XCTAssertNotNil(h.model.edit?.selection)
+  }
+
+  func testAStructuralEditSavesLikeTyping() {
+    var h = editing("- a\n- b\n", caret: 7)
+    h.key(.tab)
+    h.now += second
+    h.run(h.model.tick(at: h.now))
+    XCTAssertEqual(h.saves.last?.text, "- a\n  - b\n")
+  }
+
+  /// Review on, a mark on the first `marked` text, and editing with the caret at a source offset.
+  private func reviewing(_ markdown: String, mark marked: String, caret: Int) -> Harness {
+    var h = Harness(markdown)
+    h.connectAgent()
+    h.key(.char("m"))
+    h.key(.char("i"))
+    XCTAssertTrue(h.model.review.isOn)
+    let start = Array(markdown.utf8).firstRange(of: Array(marked.utf8))!.lowerBound
+    h.model.review.marks.add(start..<(start + marked.utf8.count), type: "cringe", label: "Cringe")
+    h.model.edit?.move(to: caret, extend: false)
+    return h
+  }
+
+  private func markedText(_ h: Harness) -> [String] {
+    let bytes = Array(h.model.source.utf8)
+    return h.model.review.marks.marks.map { String(decoding: bytes[$0.range], as: UTF8.self) }
+  }
+
+  func testMovingAMarkedItemKeepsItsMarkOnItsText() {
+    var h = reviewing("- alpha\n- beta\n", mark: "beta", caret: 14)
+    h.key(.modified(.up, .alt))
+    XCTAssertEqual(h.model.source, "- beta\n- alpha\n")
+    XCTAssertEqual(markedText(h), ["beta"])
+    XCTAssertFalse(h.model.status.message?.text.contains("Removed") ?? false)
+  }
+
+  func testALostMarkIsReportedAtOnce() {
+    var h = reviewing("- alpha\n- beta\n", mark: "alpha\n- beta", caret: 14)
+    h.key(.modified(.up, .alt))
+    XCTAssertEqual(h.model.source, "- beta\n- alpha\n")
+    XCTAssertTrue(h.model.review.marks.isEmpty)
+    XCTAssertEqual(h.model.status.message?.text, "Removed 1 mark that no longer matches the text")
+  }
+
+  func testUndoAndRedoOfASwapKeepTheMarkOnTheMovedItem() {
+    var h = reviewing("- alpha\n- beta\n", mark: "beta", caret: 14)
+    h.key(.modified(.up, .alt))
+    XCTAssertEqual(markedText(h), ["beta"])
+    h.key(.command("z"))
+    XCTAssertEqual(h.model.source, "- alpha\n- beta\n")
+    XCTAssertEqual(markedText(h), ["beta"], "undo carries the mark back through the reverse of the swap")
+    h.key(.modified(.command("z"), .shift))
+    XCTAssertEqual(h.model.source, "- beta\n- alpha\n")
+    XCTAssertEqual(markedText(h), ["beta"])
+    XCTAssertFalse(h.model.status.message?.text.contains("Removed") ?? false)
+  }
+
+  func testEnterOnAnEmptyNestedItemCarriesMarksThroughItsOutdent() {
+    // The mark runs from "b" into the empty item's marker; only the indentation before the marker goes.
+    var h = reviewing("- a\n  - b\n  - \n", mark: "b\n  -", caret: 14)
+    h.key(.enter)
+    XCTAssertEqual(h.model.source, "- a\n  - b\n- \n")
+    XCTAssertEqual(markedText(h), ["b\n-"])
+    XCTAssertFalse(h.model.status.message?.text.contains("Removed") ?? false)
+  }
+
+  func testALostMarkIsReportedAtOnceOnUndo() {
+    // A mark made after the swap across both items cannot come back through the reverse of the swap.
+    var h = reviewing("- alpha\n- beta\n", mark: "beta", caret: 14)
+    h.key(.modified(.up, .alt))
+    let bytes = Array(h.model.source.utf8)
+    h.model.review.marks.add(2..<(bytes.count - 1), type: "delete", label: "Delete")
+    h.key(.command("z"))
+    XCTAssertEqual(h.model.source, "- alpha\n- beta\n")
+    XCTAssertEqual(markedText(h), ["beta"])
+    XCTAssertEqual(h.model.status.message?.text, "Removed 1 mark that no longer matches the text")
+  }
+
+  func testAMoveIsReportedAsAHandEdit() {
+    var h = reviewing("- alpha\n- beta\n", mark: "beta", caret: 14)
+    h.key(.modified(.up, .alt))
+    XCTAssertFalse(h.model.typedRanges.isEmpty)
+  }
 }
 
 final class ReviewFormattingTests: XCTestCase {

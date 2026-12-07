@@ -80,8 +80,12 @@ public struct ViewerInteraction {
   public internal(set) var source = "" {
     didSet {
       if !review.marks.isEmpty, source != oldValue {
-        unmatchedMarks += review.marks.remap(
-          from: Array(oldValue.utf8), to: Array(source.utf8), followEdits: !sourceFromDisk)
+        if let change = edit?.structuralChange, Self.isMade(by: change, from: oldValue, to: source) {
+          unmatchedMarks += review.marks.follow(change)
+        } else {
+          unmatchedMarks += review.marks.remap(
+            from: Array(oldValue.utf8), to: Array(source.utf8), followEdits: !sourceFromDisk)
+        }
       }
     }
   }
@@ -389,6 +393,14 @@ public struct ViewerInteraction {
     let effects = applyFileChange(source: source, at: now)
     sourceFromDisk = false
     return effects + unmatchedMarksNotice(at: now)
+  }
+
+  /// Whether `edit` turns `old` into `new`, so its map describes this change of the shown text.
+  static func isMade(by edit: OutlineEdit, from old: String, to new: String) -> Bool {
+    var bytes = Array(old.utf8)
+    guard edit.range.upperBound <= bytes.count else { return false }
+    bytes.replaceSubrange(edit.range, with: edit.replacement)
+    return bytes.elementsEqual(new.utf8)
   }
 
   /// Says how many marks a change from disk dropped, once.

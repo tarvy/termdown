@@ -15,6 +15,10 @@ final class InteractionInputTests: XCTestCase {
     XCTAssertEqual(Key.modified(.left, .shift).base, Key.left)
   }
 
+  func testOptionUpAndDownArrows() {
+    XCTAssertEqual(events("\u{1b}[1;3A\u{1b}[1;3B"), [.key(.modified(.up, .alt)), .key(.modified(.down, .alt))])
+  }
+
   func testKittyKeyboardProtocolKeys() {
     XCTAssertEqual(events("\u{1b}[99;9u"), [.key(.command("c"))], "Cmd-C as Ghostty and Rex send it")
     XCTAssertEqual(events("\u{1b}[99;5u"), [.key(.ctrl("c"))])
