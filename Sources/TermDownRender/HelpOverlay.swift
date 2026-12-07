@@ -36,6 +36,8 @@ public struct HelpOverlay {
       ("+  -  0  Cmd-=  Cmd--  Cmd-0", "Zoom in, out or reset; the Cmd keys also work while editing"),
       ("i / click", "Edit in place: syntax shows at the caret; Esc saves and stops, Cmd-S saves, Cmd-Z undoes"),
       ("Option-click", "While editing, select from the caret to the click (Rex keeps Shift-clicks for itself)"),
+      ("Tab  Shift-Tab", "While editing: indent or outdent the list item, with everything nested in it"),
+      ("Option-Up  Option-Down", "While editing: move the list item or block past its neighbour"),
       ("e", editMode == .split ? beside : here),
       ("E", editMode == .split ? here : beside),
       (",", "Choose the editor"),

@@ -10,6 +10,9 @@ public struct EditSession: Sendable {
     var source: String
     var caret: Int
     var anchor: Int?
+    /// The structural edit (an outliner key) between this text and the one on the other side of the step, written
+    /// from the older text to the newer.
+    var outline: OutlineEdit? = nil
   }
 
   enum Coalesce: Equatable, Sendable {
@@ -21,6 +24,9 @@ public struct EditSession: Sendable {
   public private(set) var document: Document
   public private(set) var caret: Int
   public private(set) var anchor: Int?
+  /// The structural edit behind the last change of the source, when it was one (an outliner key, or the undo or redo
+  /// of one): a map of where every byte went, which marks follow.
+  public internal(set) var structuralChange: OutlineEdit?
   /// Increments on every source change.
   public private(set) var revision = 0
   public private(set) var savedRevision = 0
@@ -258,7 +264,7 @@ public struct EditSession: Sendable {
 
   // MARK: Editing
 
-  private mutating func replace(_ range: Range<Int>, with text: String, caretAfter: Int? = nil, kind: Coalesce) {
+  mutating func replace(_ range: Range<Int>, with text: String, caretAfter: Int? = nil, kind: Coalesce) {
     if kind == .none || kind != coalesce {
       undoStack.append(Snapshot(source: source, caret: caret, anchor: anchor))
       if undoStack.count > 500 { undoStack.removeFirst() }
@@ -285,6 +291,7 @@ public struct EditSession: Sendable {
     blocks = text.allBlocks(document)
     leaves = text.leafRanges(document)
     revision += 1
+    structuralChange = nil
   }
 
   /// Replaces the whole source (a reload from disk). The caret keeps its place in the text around it: offsets
@@ -447,6 +454,9 @@ public struct EditSession: Sendable {
     let isEmpty = rest.allSatisfy { $0 == UInt8(ascii: " ") || $0 == UInt8(ascii: "\t") || $0 == UInt8(ascii: "\r") }
     if prefix.markerRange != nil {
       if isEmpty {
+        // An empty nested item steps out one level, so repeated Enter walks back out of the outline; an empty
+        // top-level item ends the list.
+        if case .applied = applyOutline(.outdent) { return }
         replace(line.lowerBound..<line.upperBound, with: prefix.quotePrefix(in: bytes, line: line), kind: .none)
         return
       }
@@ -601,14 +611,16 @@ public struct EditSession: Sendable {
 
   public mutating func undo() {
     guard let snapshot = undoStack.popLast() else { return }
-    redoStack.append(Snapshot(source: source, caret: caret, anchor: anchor))
+    redoStack.append(Snapshot(source: source, caret: caret, anchor: anchor, outline: snapshot.outline))
     restore(snapshot)
+    structuralChange = snapshot.outline?.reversed(restoring: Array(snapshot.source.utf8))
   }
 
   public mutating func redo() {
     guard let snapshot = redoStack.popLast() else { return }
-    undoStack.append(Snapshot(source: source, caret: caret, anchor: anchor))
+    undoStack.append(Snapshot(source: source, caret: caret, anchor: anchor, outline: snapshot.outline))
     restore(snapshot)
+    structuralChange = snapshot.outline
   }
 
   private mutating func restore(_ snapshot: Snapshot) {

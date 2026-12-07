@@ -432,4 +432,104 @@ final class ReviewMarksTests: XCTestCase {
     XCTAssertEqual(restored.marks.marks.map { slice($0, edited) }, ["scene"])
     XCTAssertEqual(restored.orphaned, 1)
   }
+
+  // MARK: Structural edits
+
+  private func structural(_ source: String, caret: Int, _ command: OutlineCommand) throws -> OutlineEdit {
+    let session = EditSession(source: source, caret: caret)
+    guard case .applied(let edit) = session.outlineEdit(command) else {
+      XCTFail("\(command) does not apply to \(source.debugDescription)")
+      throw CocoaError(.featureUnsupported)
+    }
+    return edit
+  }
+
+  private func apply(_ edit: OutlineEdit, to source: String) -> String {
+    var bytes = Array(source.utf8)
+    bytes.replaceSubrange(edit.range, with: edit.replacement)
+    return String(decoding: bytes, as: UTF8.self)
+  }
+
+  func testMarksFollowASwapOfTwoItems() throws {
+    let source = "- alpha\n- beta\n"
+    var marks = ReviewMarks()
+    marks.add(range(of: "alpha", in: source), type: "cringe", label: "Cringe")
+    marks.add(range(of: "beta", in: source), type: "delete", label: "Delete")
+    let edit = try structural(source, caret: 14, .moveUp)
+    XCTAssertEqual(marks.follow(edit), 0)
+    let moved = apply(edit, to: source)
+    XCTAssertEqual(moved, "- beta\n- alpha\n")
+    XCTAssertEqual(marks.marks.map(\.range), [9..<14, 2..<6])
+    XCTAssertEqual(marks.marks.map { slice($0, moved) }, ["alpha", "beta"])
+  }
+
+  func testAMarkAcrossTwoLinesOfAnIndentedItemKeepsBothEnds() throws {
+    let source = "- a\n- one\n  two\n"
+    var marks = ReviewMarks()
+    marks.add(range(of: "one\n  two", in: source), type: "cringe", label: "Cringe")
+    let edit = try structural(source, caret: 9, .indent)
+    XCTAssertEqual(marks.follow(edit), 0)
+    let moved = apply(edit, to: source)
+    XCTAssertEqual(moved, "- a\n  - one\n    two\n")
+    XCTAssertEqual(marks.marks.map { slice($0, moved) }, ["one\n    two"])
+  }
+
+  func testAMarkSpanningBothSwappedItemsIsDroppedAndCounted() throws {
+    let source = "- alpha\n- beta\n"
+    var marks = ReviewMarks()
+    marks.add(range(of: "alpha\n- beta", in: source), type: "cringe", label: "Cringe")
+    let edit = try structural(source, caret: 14, .moveUp)
+    XCTAssertEqual(marks.follow(edit), 1)
+    XCTAssertTrue(marks.isEmpty)
+  }
+
+  func testAMarkThatLosesOnlyAMarkerOrIndentationKeepsTheRestSilently() throws {
+    let numbered = "1. a\n2. b\n"
+    var marks = ReviewMarks()
+    marks.add(range(of: "2. b", in: numbered), type: "cringe", label: "Cringe")
+    let renumbered = try structural(numbered, caret: 9, .moveUp)
+    XCTAssertEqual(marks.follow(renumbered), 0)
+    XCTAssertEqual(apply(renumbered, to: numbered), "1. b\n2. a\n")
+    XCTAssertEqual(marks.marks.map { slice($0, "1. b\n2. a\n") }, [" b"])
+
+    let nested = "- a\n  - b\n"
+    var indented = ReviewMarks()
+    indented.add(range(of: "  - b", in: nested), type: "cringe", label: "Cringe")
+    let outdent = try structural(nested, caret: 9, .outdent)
+    XCTAssertEqual(indented.follow(outdent), 0)
+    XCTAssertEqual(indented.marks.map { slice($0, "- a\n- b\n") }, ["- b"])
+  }
+
+  func testAMarkThatLosesTextIsDroppedAndCounted() throws {
+    // No structural edit rewrites text; an edit built by hand that does shows the rule.
+    let source = Array("abcd\n".utf8)
+    let edit = try XCTUnwrap(OutlineEdit(source: source, range: 1..<3, pieces: [.insert(Array("X".utf8))]))
+    var marks = ReviewMarks()
+    marks.add(0..<3, type: "cringe", label: "Cringe")
+    marks.add(3..<4, type: "delete", label: "Delete")
+    XCTAssertEqual(marks.follow(edit), 1)
+    XCTAssertEqual(marks.marks.map(\.range), [2..<3])
+  }
+
+  func testAMarkThatWouldTakeInOtherTextIsDroppedAndCounted() throws {
+    // "b" and the line ending after it: a swap puts "- a" between the two.
+    let source = "- a\n- b\n"
+    var marks = ReviewMarks()
+    marks.add(6..<8, type: "cringe", label: "Cringe")
+    XCTAssertEqual(marks.follow(try structural(source, caret: 7, .moveUp)), 1)
+    XCTAssertTrue(marks.isEmpty)
+  }
+
+  func testMarksGoBackThroughTheReverseOfASwap() throws {
+    let source = "- alpha\n- beta\n"
+    var marks = ReviewMarks()
+    marks.add(range(of: "beta", in: source), type: "cringe", label: "Cringe")
+    let edit = try structural(source, caret: 14, .moveUp)
+    let moved = apply(edit, to: source)
+    XCTAssertEqual(marks.follow(edit), 0)
+    let back = edit.reversed(restoring: Array(source.utf8))
+    XCTAssertEqual(apply(back, to: moved), source)
+    XCTAssertEqual(marks.follow(back), 0)
+    XCTAssertEqual(marks.marks.map { slice($0, source) }, ["beta"])
+  }
 }
