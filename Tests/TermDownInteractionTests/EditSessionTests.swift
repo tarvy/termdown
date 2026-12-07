@@ -117,6 +117,22 @@ final class EditSessionTests: XCTestCase {
     XCTAssertEqual(session.source, "- a\n  - b\n\n", "at the top level Enter ends the list, as before")
   }
 
+  func testAStructuralEditAndItsUndoAndRedoRecordTheirByteMaps() throws {
+    var session = EditSession(source: "- a\n  - b\n  - \n", caret: 14)
+    session.newParagraph()
+    let outdent = try XCTUnwrap(session.structuralChange, "Enter's outdent is a structural edit")
+    XCTAssertEqual(outdent.map(12..<13), 10..<11, "the empty item's marker moves out two columns")
+    session.undo()
+    XCTAssertEqual(session.source, "- a\n  - b\n  - \n")
+    XCTAssertEqual(session.structuralChange?.map(10..<11), 12..<13, "undo maps it back")
+    session.redo()
+    XCTAssertEqual(session.structuralChange, outdent)
+    session.insert("x")
+    XCTAssertNil(session.structuralChange, "typing is not structural")
+    session.undo()
+    XCTAssertNil(session.structuralChange, "nor is its undo")
+  }
+
   func testEnterOnAnEmptyTopLevelItemStillEndsTheList() {
     var list = EditSession(source: "- one\n- \n", caret: 8)
     list.newParagraph()

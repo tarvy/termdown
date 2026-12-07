@@ -346,7 +346,9 @@ extension ViewerInteraction {
     }
     edit = session
     if changed, session.isDirty, !editConflict { autosaveDeadline = now + timing.autosaveNanoseconds }
-    return editLayout() + (changed ? [.redrawStatusBar] : [])
+    // Enter on an empty nested item, and undo or redo of an outliner key, are structural edits too: a mark they lose
+    // is reported at once.
+    return editLayout() + (changed ? [.redrawStatusBar] : []) + unmatchedMarksNotice(at: now)
   }
 
   /// Tab, Shift-Tab, Option-Up and Option-Down: one structural edit of the outline, as one undo step, redrawn and
@@ -364,14 +366,11 @@ extension ViewerInteraction {
       return nil
     case .nothing:
       return []
-    case .applied(let change):
+    case .applied:
       edit = session
       if session.isDirty, !editConflict { autosaveDeadline = now + timing.autosaveNanoseconds }
       // Marks follow the edit's own byte map, and one it cannot keep is reported with the key press that lost it.
-      structuralEdit = change
-      let effects = editLayout()
-      structuralEdit = nil
-      return effects + [.redrawStatusBar] + unmatchedMarksNotice(at: now)
+      return editLayout() + [.redrawStatusBar] + unmatchedMarksNotice(at: now)
     }
   }
 

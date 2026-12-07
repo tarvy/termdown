@@ -21,17 +21,30 @@ public struct OutlineEdit: Equatable, Sendable {
   public var replacement: [UInt8]
   /// Ascending by `old.lowerBound`, covering the whole old source except rewritten bytes.
   public var runs: [Run]
+  /// The old bytes the edit rewrote as syntax: indentation and list markers. Every other old byte outside `runs` was
+  /// text, and a mark that loses any of it cannot be kept.
+  var syntax: [Range<Int>]
 
   /// One piece of a replacement, in the new text's order: old bytes kept as they are, or new bytes.
   enum Piece: Equatable {
     case keep(Range<Int>)
     case insert([UInt8])
+    /// Old bytes of syntax (indentation, a marker) that the edit leaves out or writes anew.
+    case drop(Range<Int>)
+  }
+
+  init(range: Range<Int>, replacement: [UInt8], runs: [Run], syntax: [Range<Int>]) {
+    self.range = range
+    self.replacement = replacement
+    self.runs = runs
+    self.syntax = syntax
   }
 
   /// The edit that rewrites `range` of `source` as `pieces`. Nil when it would change nothing.
   init?(source: [UInt8], range: Range<Int>, pieces: [Piece]) {
     var replacement: [UInt8] = []
     var runs: [Run] = []
+    var syntax: [Range<Int>] = []
     func keep(_ kept: Range<Int>, at position: Int) {
       guard !kept.isEmpty else { return }
       if let last = runs.last, last.old.upperBound == kept.lowerBound, last.new + last.old.count == position {
@@ -48,12 +61,15 @@ public struct OutlineEdit: Equatable, Sendable {
         replacement += source[kept]
       case .insert(let inserted):
         replacement += inserted
+      case .drop(let dropped):
+        if !dropped.isEmpty { syntax.append(dropped) }
       }
     }
     guard !source[range].elementsEqual(replacement) else { return nil }
     keep(range.upperBound..<source.count, at: range.lowerBound + replacement.count)
     self.range = range
     self.replacement = replacement
+    self.syntax = syntax
     self.runs = runs.sorted { $0.old.lowerBound < $1.old.lowerBound }
     for index in self.runs.indices {
       self.runs[index].endsLine = source[self.runs[index].old.upperBound - 1] == UInt8(ascii: "\n")
@@ -74,6 +90,48 @@ public struct OutlineEdit: Equatable, Sendable {
       }
     }
     return range.lowerBound + replacement.count
+  }
+
+  /// Where a mark's text goes: its new range, or nil when the mark cannot be kept. Bytes of it that do not survive may
+  /// only be syntax the edit rewrote (indentation, a marker), and between its new ends there may be only its own text
+  /// and bytes the edit wrote; text from elsewhere that a swap brought in between, or lost text, drops it.
+  func carry(_ old: Range<Int>) -> Range<Int>? {
+    guard let new = map(old), !new.isEmpty else { return nil }
+    var at = old.lowerBound
+    for run in runs where run.old.upperBound > old.lowerBound && run.old.lowerBound < old.upperBound {
+      if run.old.lowerBound > at, !isSyntax(at..<run.old.lowerBound) { return nil }
+      at = max(at, run.old.upperBound)
+    }
+    if at < old.upperBound, !isSyntax(at..<old.upperBound) { return nil }
+    for run in runs {
+      let lower = max(run.new, new.lowerBound)
+      let upper = min(run.new + run.old.count, new.upperBound)
+      guard lower < upper else { continue }
+      let start = run.old.lowerBound + lower - run.new
+      if start < old.lowerBound || start + (upper - lower) > old.upperBound { return nil }
+    }
+    return new
+  }
+
+  private func isSyntax(_ bytes: Range<Int>) -> Bool {
+    bytes.allSatisfy { byte in syntax.contains { $0.contains(byte) } }
+  }
+
+  /// The edit that takes the new text back to `old`, the text this edit was made on: what undoing it does. All the
+  /// bytes this edit wrote (spaces, markers, a blank line) are syntax, so they are what the reverse rewrites.
+  func reversed(restoring old: [UInt8]) -> OutlineEdit {
+    let back = range.lowerBound..<(range.lowerBound + replacement.count)
+    let runs = self.runs.map { run in
+      Run(old: run.new..<(run.new + run.old.count), new: run.old.lowerBound, endsLine: run.endsLine)
+    }.sorted { $0.old.lowerBound < $1.old.lowerBound }
+    var syntax: [Range<Int>] = []
+    var at = back.lowerBound
+    for run in runs where run.old.upperBound > back.lowerBound && run.old.lowerBound < back.upperBound {
+      if run.old.lowerBound > at { syntax.append(at..<run.old.lowerBound) }
+      at = max(at, run.old.upperBound)
+    }
+    if at < back.upperBound { syntax.append(at..<back.upperBound) }
+    return OutlineEdit(range: back, replacement: Array(old[range]), runs: runs, syntax: syntax)
   }
 
   /// The new range of an old range: from its first surviving byte to its last. Nil when no byte of it survives, or
@@ -151,6 +209,9 @@ extension EditSession {
     let selectionAnchor = selection == nil ? nil : anchor
     replace(
       edit.range, with: String(decoding: edit.replacement, as: UTF8.self), caretAfter: edit.map(caret), kind: .none)
+    // Undo and redo, and whoever shows the text, carry marks through the edit's own map.
+    undoStack[undoStack.count - 1].outline = edit
+    structuralChange = edit
     if let selectionAnchor {
       let caretAfter = caret
       move(to: edit.map(selectionAnchor), extend: false)
@@ -750,11 +811,13 @@ struct OutlineChanges {
           kept += 1
         }
         pieces.append(.keep(cursor..<kept))
+        pieces.append(.drop(kept..<indent.bytes.upperBound))
         pieces.append(.insert([UInt8](repeating: UInt8(ascii: " "), count: target - keptColumn)))
         cursor = indent.bytes.upperBound
       }
       if let token = tokens[number], let marker = source.marker(number, depth: depth) {
         pieces.append(.keep(cursor..<marker.token.lowerBound))
+        pieces.append(.drop(marker.token))
         pieces.append(.insert(token))
         cursor = marker.token.upperBound
       }

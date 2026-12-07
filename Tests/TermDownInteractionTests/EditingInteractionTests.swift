@@ -544,6 +544,40 @@ final class CaretBlinkTests: XCTestCase {
     XCTAssertEqual(h.model.status.message?.text, "Removed 1 mark that no longer matches the text")
   }
 
+  func testUndoAndRedoOfASwapKeepTheMarkOnTheMovedItem() {
+    var h = reviewing("- alpha\n- beta\n", mark: "beta", caret: 14)
+    h.key(.modified(.up, .alt))
+    XCTAssertEqual(markedText(h), ["beta"])
+    h.key(.command("z"))
+    XCTAssertEqual(h.model.source, "- alpha\n- beta\n")
+    XCTAssertEqual(markedText(h), ["beta"], "undo carries the mark back through the reverse of the swap")
+    h.key(.modified(.command("z"), .shift))
+    XCTAssertEqual(h.model.source, "- beta\n- alpha\n")
+    XCTAssertEqual(markedText(h), ["beta"])
+    XCTAssertFalse(h.model.status.message?.text.contains("Removed") ?? false)
+  }
+
+  func testEnterOnAnEmptyNestedItemCarriesMarksThroughItsOutdent() {
+    // The mark runs from "b" into the empty item's marker; only the indentation before the marker goes.
+    var h = reviewing("- a\n  - b\n  - \n", mark: "b\n  -", caret: 14)
+    h.key(.enter)
+    XCTAssertEqual(h.model.source, "- a\n  - b\n- \n")
+    XCTAssertEqual(markedText(h), ["b\n-"])
+    XCTAssertFalse(h.model.status.message?.text.contains("Removed") ?? false)
+  }
+
+  func testALostMarkIsReportedAtOnceOnUndo() {
+    // A mark made after the swap across both items cannot come back through the reverse of the swap.
+    var h = reviewing("- alpha\n- beta\n", mark: "beta", caret: 14)
+    h.key(.modified(.up, .alt))
+    let bytes = Array(h.model.source.utf8)
+    h.model.review.marks.add(2..<(bytes.count - 1), type: "delete", label: "Delete")
+    h.key(.command("z"))
+    XCTAssertEqual(h.model.source, "- alpha\n- beta\n")
+    XCTAssertEqual(markedText(h), ["beta"])
+    XCTAssertEqual(h.model.status.message?.text, "Removed 1 mark that no longer matches the text")
+  }
+
   func testAMoveIsReportedAsAHandEdit() {
     var h = reviewing("- alpha\n- beta\n", mark: "beta", caret: 14)
     h.key(.modified(.up, .alt))

@@ -80,8 +80,8 @@ public struct ViewerInteraction {
   public internal(set) var source = "" {
     didSet {
       if !review.marks.isEmpty, source != oldValue {
-        if let edit = structuralEdit, Self.isMade(by: edit, from: oldValue, to: source) {
-          unmatchedMarks += review.marks.follow(edit)
+        if let change = edit?.structuralChange, Self.isMade(by: change, from: oldValue, to: source) {
+          unmatchedMarks += review.marks.follow(change)
         } else {
           unmatchedMarks += review.marks.remap(
             from: Array(oldValue.utf8), to: Array(source.utf8), followEdits: !sourceFromDisk)
@@ -113,9 +113,6 @@ public struct ViewerInteraction {
   var sourceFromDisk = false
   /// Marks dropped because their text could not be found after a change from disk, not yet reported.
   var unmatchedMarks = 0
-  /// Set while the text shown takes a structural edit (an indent, outdent or move): marks then go through the edit's
-  /// own map of where every byte went, which a swap of two items or new indentation on every line needs.
-  var structuralEdit: OutlineEdit?
   var pendingAnchor: PendingAnchor?
   var pendingNavigation: Navigation?
   /// The navigation a discard prompt is holding back until the person answers.
