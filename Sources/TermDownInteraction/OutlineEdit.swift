@@ -12,6 +12,8 @@ public struct OutlineEdit: Equatable, Sendable {
     public var old: Range<Int>
     /// Where that run starts in the new source.
     public var new: Int
+    /// The run's last byte is a line feed, so an offset at its end is the start of the next line.
+    var endsLine = false
   }
 
   /// The old bytes replaced.
@@ -53,15 +55,23 @@ public struct OutlineEdit: Equatable, Sendable {
     self.range = range
     self.replacement = replacement
     self.runs = runs.sorted { $0.old.lowerBound < $1.old.lowerBound }
+    for index in self.runs.indices {
+      self.runs[index].endsLine = source[self.runs[index].old.upperBound - 1] == UInt8(ascii: "\n")
+    }
   }
 
   /// The new offset of an old offset. An offset at the end of a run stays at the end of that run, so a caret at the
-  /// end of a line stays there. One that fell in rewritten bytes (indentation, a marker) goes to the start of the
-  /// next surviving run.
+  /// end of a line stays there; but when the run ends with a line feed and another run starts right there, the offset
+  /// is the start of that next line and goes with it, so a caret at the start of a moved block moves with the block.
+  /// One that fell in rewritten bytes (indentation, a marker) goes to the start of the next surviving run.
   public func map(_ offset: Int) -> Int {
-    for run in runs {
+    for (index, run) in runs.enumerated() {
       if offset < run.old.lowerBound { return run.new }
-      if offset <= run.old.upperBound { return run.new + offset - run.old.lowerBound }
+      if offset < run.old.upperBound { return run.new + offset - run.old.lowerBound }
+      if offset == run.old.upperBound {
+        let nextStartsHere = index + 1 < runs.count && runs[index + 1].old.lowerBound == offset
+        if !(run.endsLine && nextStartsHere) { return run.new + run.old.count }
+      }
     }
     return range.lowerBound + replacement.count
   }
@@ -89,7 +99,7 @@ public struct OutlineEdit: Equatable, Sendable {
 
 public enum OutlineOutcome: Equatable, Sendable {
   case applied(OutlineEdit)
-  /// The key applies here but has nowhere to go (the first item, the top level, the edge of the list).
+  /// The key applies here but has nowhere to go (the first item, the top level, the edge of the list or document).
   case nothing
   /// Not in a list (indent, outdent), or the caret is in a raw block (indent, outdent).
   case notApplicable
@@ -107,7 +117,13 @@ extension EditSession {
       }
       return command == .indent ? outline.indent(place) : outline.outdent(place)
     case .moveUp, .moveDown:
-      return .notApplicable
+      let outline = OutlineSource(bytes)
+      let line = outline.lineNumber(of: caret)
+      // In a list the item moves, even from inside a code block in it; elsewhere the outermost block does.
+      if let place = outline.place(ofLine: line, in: document.blocks) {
+        return outline.move(place, up: command == .moveUp)
+      }
+      return outline.moveBlock(atLine: line, in: document.blocks, up: command == .moveUp)
     }
   }
 
@@ -268,8 +284,17 @@ struct OutlineSource {
 
   /// The lines of an item: its marker line through its last non-blank line, nested items included.
   func lines(of item: ListItem, depth: Int) -> ClosedRange<Int> {
-    let first = item.range.start.line
-    var last = min(max(item.range.end.line, first), lineStarts.count)
+    lines(of: item.range, depth: depth)
+  }
+
+  /// The lines of a top-level block, through its last non-blank line.
+  func lines(of block: Block) -> ClosedRange<Int> {
+    lines(of: block.range, depth: 0)
+  }
+
+  private func lines(of range: SourceRange, depth: Int) -> ClosedRange<Int> {
+    let first = range.start.line
+    var last = min(max(range.end.line, first), lineStarts.count)
     while last > first, isBlank(last, depth: depth) { last -= 1 }
     return first...last
   }
@@ -408,6 +433,107 @@ struct OutlineSource {
     return found.item.item.range.start.line == line && found.level == place.level + levelChange
   }
 
+  // MARK: Moving
+
+  /// Option-Up and Option-Down in a list: the item swaps places with its sibling above or below, each bringing what is
+  /// nested in it. A move stops at the edge of its list.
+  func move(_ place: OutlinePlace, up: Bool) -> OutlineOutcome {
+    let item = place.item
+    let other = up ? item.index - 1 : item.index + 1
+    guard item.list.items.indices.contains(other) else { return .nothing }
+    let depth = item.quoteDepth
+    guard let siblings = entries(of: item.list, depth: depth) else { return .nothing }
+    let upper = min(item.index, other)
+    var changes = OutlineChanges(source: self, depth: depth)
+    if let start = siblings[0].marker.number, !OutlineChanges.isLazy(siblings) {
+      var order = siblings
+      order.swapAt(upper, upper + 1)
+      changes.renumber(order, from: start)
+    }
+    var expected = item.list.items.map { $0.blocks.map(Self.shape) }
+    expected.swapAt(upper, upper + 1)
+    let line = siblings[upper].lines.lowerBound
+    return swap(siblings[upper].lines, siblings[upper + 1].lines, changes: changes) { next, document in
+      guard let found = next.place(ofLine: line, in: document.blocks) else { return false }
+      return found.level == place.level && found.item.index == upper
+        && found.item.list.items.map { $0.blocks.map(Self.shape) } == expected
+    }
+  }
+
+  /// Option-Up and Option-Down outside a list: the outermost block under the caret swaps places with the block above
+  /// or below. Front matter is not one of the document's blocks, so nothing moves past it.
+  func moveBlock(atLine line: Int, in blocks: [Block], up: Bool) -> OutlineOutcome {
+    guard let index = blocks.firstIndex(where: { $0.range.start.line <= line && line <= $0.range.end.line }) else {
+      return .nothing
+    }
+    let other = up ? index - 1 : index + 1
+    guard blocks.indices.contains(other) else { return .nothing }
+    let upper = min(index, other)
+    var expected = blocks.map(Self.shape)
+    expected.swapAt(upper, upper + 1)
+    let changes = OutlineChanges(source: self, depth: 0)
+    return swap(lines(of: blocks[upper]), lines(of: blocks[upper + 1]), changes: changes) { _, document in
+      document.blocks.map(Self.shape) == expected
+    }
+  }
+
+  /// Swaps the bytes of two units, each from the start of its first line to the end of its last, with `changes`
+  /// applied; what lies between them stays where it is, so the end of the file keeps its final newline or lack of
+  /// one. When `keeps` finds the parser reads the result as other blocks, it tries once more with a blank line
+  /// between the units, and otherwise does nothing.
+  private func swap(
+    _ above: ClosedRange<Int>, _ below: ClosedRange<Int>, changes: OutlineChanges,
+    keeps: (OutlineSource, Document) -> Bool
+  ) -> OutlineOutcome {
+    guard above.upperBound < below.lowerBound else { return .nothing }
+    let first = line(above.lowerBound).lowerBound..<line(above.upperBound).upperBound
+    let second = line(below.lowerBound).lowerBound..<line(below.upperBound).upperBound
+    let between = first.upperBound..<second.lowerBound
+    let changed = changes.changedLines
+    let start = min(first.lowerBound, changed.first.map { line($0).lowerBound } ?? first.lowerBound)
+    let end = max(second.upperBound, changed.last.map { line($0).upperBound } ?? second.upperBound)
+    // Units on adjacent lines have only a line ending between them, and may get a blank line.
+    let adjacent = bytes[between].filter { $0 == UInt8(ascii: "\n") }.count == 1
+    for widened in adjacent ? [false, true] : [false] {
+      var pieces = changes.pieces(over: start..<first.lowerBound) + changes.pieces(over: second)
+      pieces += changes.pieces(over: between)
+      if widened {
+        pieces.append(.insert(blankLine(at: below.lowerBound, depth: changes.depth) + Array(bytes[between])))
+      }
+      pieces += changes.pieces(over: first) + changes.pieces(over: second.upperBound..<end)
+      guard let edit = OutlineEdit(source: bytes, range: start..<end, pieces: pieces) else { return .nothing }
+      var next = bytes
+      next.replaceSubrange(edit.range, with: edit.replacement)
+      if keeps(OutlineSource(next), Document.parse(String(decoding: next, as: UTF8.self))) { return .applied(edit) }
+    }
+    return .nothing
+  }
+
+  /// A blank line that stays inside the block quotes around a line: their markers, without trailing spaces.
+  private func blankLine(at number: Int, depth: Int) -> [UInt8] {
+    var markers = Array(bytes[line(number).lowerBound..<afterQuotes(number, depth: depth)])
+    while let last = markers.last, isIndentation(last) { markers.removeLast() }
+    return markers
+  }
+
+  /// What kind of block this is, to tell whether a move made the parser read the text as other blocks.
+  static func shape(_ block: Block) -> String {
+    switch block.kind {
+    case .heading(let heading): "heading \(heading.level)"
+    case .paragraph: "paragraph"
+    case .blockQuote(let children): "quote \(children.count)"
+    case .alert(let alert): "alert \(alert.blocks.count)"
+    case .list(let list): "\(list.kind == .bullet ? "bullet" : "numbered") list \(list.items.count)"
+    case .codeBlock: "code"
+    case .table: "table"
+    case .footnoteDefinition: "footnote"
+    case .details: "details"
+    case .division: "division"
+    case .plain: "plain"
+    case .thematicBreak: "rule"
+    }
+  }
+
   func isIndentation(_ byte: UInt8) -> Bool { byte == UInt8(ascii: " ") || byte == UInt8(ascii: "\t") }
 
   func advance(_ column: Int, over byte: UInt8) -> Int {
@@ -489,22 +615,35 @@ struct OutlineChanges {
     renumber(all, from: start)
   }
 
+  /// The lines these changes rewrite, in order.
+  var changedLines: [Int] {
+    Set(shifts.keys).union(tokens.keys).sorted().filter { number in
+      tokens[number] != nil || newColumn(number) != source.indentation(number, depth: depth).column
+    }
+  }
+
+  private func newColumn(_ number: Int) -> Int {
+    max(source.indentation(number, depth: depth).column + (shifts[number] ?? 0), 0)
+  }
+
   /// The edit these changes make. Nil when they change nothing.
   func edit() -> OutlineEdit? {
+    let lines = changedLines
+    guard let first = lines.first, let last = lines.last else { return nil }
+    let range = source.line(first).lowerBound..<source.line(last).upperBound
+    return OutlineEdit(source: source.bytes, range: range, pieces: pieces(over: range))
+  }
+
+  /// The pieces that write `region` of the source with these changes applied to the lines inside it.
+  func pieces(over region: Range<Int>) -> [OutlineEdit.Piece] {
+    guard !region.isEmpty else { return [] }
     var pieces: [OutlineEdit.Piece] = []
-    var first: Int?
-    var cursor = 0
-    var last = 0
-    for number in Set(shifts.keys).union(tokens.keys).sorted() {
-      let indent = source.indentation(number, depth: depth)
-      let target = max(indent.column + (shifts[number] ?? 0), 0)
-      let token = tokens[number]
-      guard target != indent.column || token != nil else { continue }
+    var cursor = region.lowerBound
+    for number in changedLines {
       let line = source.line(number)
-      if first == nil {
-        first = line.lowerBound
-        cursor = line.lowerBound
-      }
+      guard line.lowerBound >= region.lowerBound, line.upperBound <= region.upperBound else { continue }
+      let indent = source.indentation(number, depth: depth)
+      let target = newColumn(number)
       if target != indent.column {
         // Spaces are added or removed just before the text. Tabs before the new column are kept; a tab that reaches
         // past it is removed and the spaces still needed are added.
@@ -520,15 +659,13 @@ struct OutlineChanges {
         pieces.append(.insert([UInt8](repeating: UInt8(ascii: " "), count: target - keptColumn)))
         cursor = indent.bytes.upperBound
       }
-      if let token, let marker = source.marker(number, depth: depth) {
+      if let token = tokens[number], let marker = source.marker(number, depth: depth) {
         pieces.append(.keep(cursor..<marker.token.lowerBound))
         pieces.append(.insert(token))
         cursor = marker.token.upperBound
       }
-      last = line.upperBound
     }
-    guard let first else { return nil }
-    pieces.append(.keep(cursor..<last))
-    return OutlineEdit(source: source.bytes, range: first..<last, pieces: pieces)
+    pieces.append(.keep(cursor..<region.upperBound))
+    return pieces
   }
 }

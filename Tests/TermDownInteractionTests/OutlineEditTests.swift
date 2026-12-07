@@ -127,6 +127,41 @@ final class OutlineEditTests: XCTestCase {
     XCTAssertEqual(outline("- a\n\t- x\n- b|\n", .indent), "- a\n\t- x\n    - b|\n")
   }
 
+  func testMovingAListItem() {
+    XCTAssertEqual(outline("- a\n- b|\n", .moveUp), "- b|\n- a\n")
+    XCTAssertEqual(outline("- a|\n- b\n", .moveDown), "- b\n- a|\n")
+    XCTAssertEqual(outline("- a|\n- b\n", .moveUp), "nothing")
+    XCTAssertEqual(outline("- a\n- b|\n", .moveDown), "nothing")
+    XCTAssertEqual(outline("- a\n- b|\n  - c\n", .moveUp), "- b|\n  - c\n- a\n")
+    XCTAssertEqual(outline("- a\n  - x\n- b|\n", .moveUp), "- b|\n- a\n  - x\n")
+    XCTAssertEqual(outline("- a\n\n- b|\n", .moveUp), "- b|\n\n- a\n")
+    XCTAssertEqual(outline("- a\n- b|", .moveUp), "- b|\n- a")
+    XCTAssertEqual(outline("- a\n  - x\n  - y|\n- b\n", .moveDown), "nothing")
+    XCTAssertEqual(outline("> - a\n> - b|\n", .moveUp), "> - b|\n> - a\n")
+    XCTAssertEqual(outline("- a\n- b\n  ```\n  co|de\n  ```\n", .moveUp), "- b\n  ```\n  co|de\n  ```\n- a\n")
+  }
+
+  func testMovingRenumbers() {
+    XCTAssertEqual(outline("1. a\n2. b|\n", .moveUp), "1. b|\n2. a\n")
+    XCTAssertEqual(outline("1. a\n1. b|\n", .moveUp), "1. b|\n1. a\n")
+    XCTAssertEqual(outline("9. a\n10. b|\n    - k\n", .moveUp), "9. b|\n   - k\n10. a\n")
+  }
+
+  func testMovingABlock() {
+    XCTAssertEqual(outline("One\n\nTwo|\n", .moveUp), "Two|\n\nOne\n")
+    XCTAssertEqual(outline("One\n\nTwo|", .moveUp), "Two|\n\nOne")
+    XCTAssertEqual(outline("One|\n\nTwo\n", .moveUp), "nothing")
+    XCTAssertEqual(outline("> q1\n> q2|\n\nPara\n", .moveDown), "Para\n\n> q1\n> q2|\n")
+    XCTAssertEqual(outline("# H\n\n```\nco|de\n```\n\nEnd\n", .moveDown), "# H\n\nEnd\n\n```\nco|de\n```\n")
+    XCTAssertEqual(outline("Intro\n\n- a\n- b\n\nPara|\n", .moveUp), "Intro\n\nPara|\n\n- a\n- b\n")
+    XCTAssertEqual(outline("---\ntitle: x\n---\n\nPara|\n", .moveUp), "nothing")
+  }
+
+  func testAMoveNeverMergesOrRetypesBlocks() {
+    XCTAssertEqual(outline("Intro\n\n---\nPara|\n", .moveUp), "Intro\n\nPara|\n\n---\n")
+    XCTAssertEqual(outline("# H\nPara|\n\nNext\n", .moveUp), "Para|\n# H\n\nNext\n")
+  }
+
   func testOneKeyIsOneUndoStepAndTypingAfterIsAnother() {
     var session = EditSession(source: "- a\n- b\n", caret: 7)
     _ = session.applyOutline(.indent)
