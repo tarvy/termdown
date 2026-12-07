@@ -109,8 +109,9 @@ final class OutlineEditTests: XCTestCase {
   }
 
   func testLazyFollowersThatStartANewListStartAtOne() {
+    // The blank line closes the paragraph "a", so a nested list may start at 3 there; under "b" it could not.
     XCTAssertEqual(
-      outline("1. a\n   3) b|\n   3) c\n   3) d\n", .outdent), "1. a\n2. b|\n   1) c\n   1) d\n")
+      outline("1. a\n\n   3) b|\n   3) c\n   3) d\n", .outdent), "1. a\n\n2. b|\n   1) c\n   1) d\n")
   }
 
   func testANumberThatChangesWidthMovesWhatHangsUnderIt() {
