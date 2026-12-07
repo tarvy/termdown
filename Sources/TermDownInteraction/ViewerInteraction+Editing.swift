@@ -260,7 +260,13 @@ extension ViewerInteraction {
     case .enter:
       if modifiers.contains(.shift) { session.softBreak() } else { session.newParagraph() }
     case .tab:
+      // Tab indents the list item; outside a list, and in code, it is a tab character.
+      edit = session
+      if let effects = outlineKey(.indent, at: now) { return effects }
       session.insert("\t")
+    case .backTab:
+      edit = session
+      return applyOutline(.outdent, at: now)
     case .backspace, .shiftBackspace:
       // macOS and VS Code: Option deletes a word, Command deletes to the line edge.
       if modifiers.contains(.command) {
@@ -283,6 +289,7 @@ extension ViewerInteraction {
       changed = false
     case .up, .down:
       edit = session
+      if modifiers == .alt { return applyOutline(key.base == .up ? .moveUp : .moveDown, at: now) }
       if modifiers.contains(.command) { return moveToDocumentEdge(end: key.base == .down, extend: extend) }
       return moveVertically(down: key.base == .down, lines: 1, extend: extend)
     case .home, .end:
@@ -340,6 +347,28 @@ extension ViewerInteraction {
     edit = session
     if changed, session.isDirty, !editConflict { autosaveDeadline = now + timing.autosaveNanoseconds }
     return editLayout() + (changed ? [.redrawStatusBar] : [])
+  }
+
+  /// Tab, Shift-Tab, Option-Up and Option-Down: one structural edit of the outline, as one undo step, redrawn and
+  /// saved like typing. Nothing happens, quietly, when the key has nowhere to go or does not apply here.
+  mutating func applyOutline(_ command: OutlineCommand, at now: UInt64) -> [InteractionEffect] {
+    outlineKey(command, at: now) ?? []
+  }
+
+  /// The effects of a structural edit, or nil when the key does not apply here (outside a list, or in code), so
+  /// Tab can type a tab instead.
+  private mutating func outlineKey(_ command: OutlineCommand, at now: UInt64) -> [InteractionEffect]? {
+    guard var session = edit else { return [] }
+    switch session.applyOutline(command) {
+    case .notApplicable:
+      return nil
+    case .nothing:
+      return []
+    case .applied:
+      edit = session
+      if session.isDirty, !editConflict { autosaveDeadline = now + timing.autosaveNanoseconds }
+      return editLayout() + [.redrawStatusBar]
+    }
   }
 
   static let linkPrompt = "Link URL:"

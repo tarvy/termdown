@@ -447,6 +447,9 @@ public struct EditSession: Sendable {
     let isEmpty = rest.allSatisfy { $0 == UInt8(ascii: " ") || $0 == UInt8(ascii: "\t") || $0 == UInt8(ascii: "\r") }
     if prefix.markerRange != nil {
       if isEmpty {
+        // An empty nested item steps out one level, so repeated Enter walks back out of the outline; an empty
+        // top-level item ends the list.
+        if case .applied = applyOutline(.outdent) { return }
         replace(line.lowerBound..<line.upperBound, with: prefix.quotePrefix(in: bytes, line: line), kind: .none)
         return
       }

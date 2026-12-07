@@ -436,6 +436,79 @@ final class CaretBlinkTests: XCTestCase {
     XCTAssertTrue(deadline == nil || deadline! > h.now + 2_000_000_000 || h.model.isEditing == false)
   }
 
+  // MARK: Outliner keys
+
+  /// Editing `markdown` with the caret at a source offset.
+  private func editing(_ markdown: String, caret: Int) -> Harness {
+    var h = Harness(markdown)
+    h.key(.char("i"))
+    h.model.edit?.move(to: caret, extend: false)
+    XCTAssertEqual(h.model.edit?.caret, caret)
+    return h
+  }
+
+  func testTabIndentsAListItemAndShiftTabOutdentsIt() {
+    var h = editing("- a\n- b\n", caret: 7)
+    h.key(.tab)
+    XCTAssertEqual(h.model.edit?.source, "- a\n  - b\n")
+    h.key(.backTab)
+    XCTAssertEqual(h.model.edit?.source, "- a\n- b\n")
+  }
+
+  func testTabOutsideAListStillTypesATab() {
+    var h = editing("Para\n", caret: 4)
+    h.key(.tab)
+    XCTAssertEqual(h.model.edit?.source, "Para\t\n")
+  }
+
+  func testTabOnTheFirstItemTypesNothing() {
+    var h = editing("- a\n- b\n", caret: 3)
+    h.key(.tab)
+    XCTAssertEqual(h.model.edit?.source, "- a\n- b\n")
+    XCTAssertEqual(h.model.edit?.isDirty, false)
+  }
+
+  func testTabInACodeBlockInsideAnItemTypesATab() {
+    var h = editing("- a\n- b\n  ```\n  code\n  ```\n", caret: 20)
+    h.key(.tab)
+    XCTAssertEqual(h.model.edit?.source, "- a\n- b\n  ```\n  code\t\n  ```\n")
+  }
+
+  func testShiftTabOutsideAListDoesNothing() {
+    var h = editing("Para\n", caret: 4)
+    h.key(.backTab)
+    XCTAssertEqual(h.model.edit?.source, "Para\n")
+    XCTAssertEqual(h.model.edit?.isDirty, false)
+  }
+
+  func testOptionArrowsMoveTheItem() {
+    var h = editing("- a\n- b\n", caret: 7)
+    h.key(.modified(.up, .alt))
+    XCTAssertEqual(h.model.edit?.source, "- b\n- a\n")
+    h.key(.modified(.down, .alt))
+    XCTAssertEqual(h.model.edit?.source, "- a\n- b\n")
+  }
+
+  func testOptionArrowBytesFromTheTerminalMoveTheItem() {
+    var h = editing("- a\n- b\n", caret: 7)
+    h.bytes("\u{1b}[1;3A")
+    XCTAssertEqual(h.model.edit?.source, "- b\n- a\n")
+  }
+
+  func testShiftOptionArrowStillExtendsTheSelection() {
+    var h = editing("- a\n- b\n", caret: 7)
+    h.key(.modified(.up, [.alt, .shift]))
+    XCTAssertEqual(h.model.edit?.source, "- a\n- b\n")
+    XCTAssertNotNil(h.model.edit?.selection)
+  }
+
+  func testAStructuralEditSavesLikeTyping() {
+    var h = editing("- a\n- b\n", caret: 7)
+    h.key(.tab)
+    h.now += second
+    h.run(h.model.tick(at: h.now))
+    XCTAssertEqual(h.saves.last?.text, "- a\n  - b\n")
+  }
 }
 
 final class ReviewFormattingTests: XCTestCase {

@@ -106,6 +106,23 @@ final class EditSessionTests: XCTestCase {
     XCTAssertEqual(join.caret, 5)
   }
 
+  func testEnterOnAnEmptyNestedItemOutdentsIt() {
+    // The empty item follows a nested sibling: an empty item cannot interrupt a paragraph, so "- a\n  - \n" alone
+    // reads as a heading "a", not as a nested item.
+    var session = EditSession(source: "- a\n  - b\n  - \n", caret: 14)
+    session.newParagraph()
+    XCTAssertEqual(session.source, "- a\n  - b\n- \n")
+    XCTAssertEqual(session.caret, 12)
+    session.newParagraph()
+    XCTAssertEqual(session.source, "- a\n  - b\n\n", "at the top level Enter ends the list, as before")
+  }
+
+  func testEnterOnAnEmptyTopLevelItemStillEndsTheList() {
+    var list = EditSession(source: "- one\n- \n", caret: 8)
+    list.newParagraph()
+    XCTAssertEqual(list.source, "- one\n\n", "Enter on an empty item ends the list")
+  }
+
   func testEnterStartsParagraphsListItemsAndQuotes() {
     var paragraph = EditSession(source: "Para here\n", caret: 4)
     paragraph.newParagraph()
