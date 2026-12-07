@@ -658,14 +658,17 @@ final class ReviewHostTests: XCTestCase {
     type("Edited ", into: host)
     type("\u{1b}", into: host)
     spin(until: { host.interaction.edit == nil })
-    XCTAssertNotEqual(host.interaction.source, applied, "the hand edit is saved")
+    let edited = host.interaction.source
+    XCTAssertNotEqual(edited, applied, "the hand edit is saved")
     send(in: host)
 
     XCTAssertEqual(fixture.status, "Pass 2 sent to claude")
     let records = try logRecords(review)
     XCTAssertEqual(records.compactMap { $0["pass"] as? Int }, [0, 1, 2])
-    XCTAssertEqual(records[2]["draft_snapshot"] as? String, applied, "the agent's change is in the baseline")
+    XCTAssertEqual(records[2]["draft_snapshot"] as? String, edited, "the record keeps the text as sent")
     let diff = try XCTUnwrap(records[2]["manual_edit_diff"] as? String, "the hand edit is recorded")
+    XCTAssertEqual(
+      diff, ReviewStore.manualEditDiff(from: applied, to: edited), "diffed from a baseline holding the agent's change")
     XCTAssertTrue(diff.contains("Edited "))
     XCTAssertFalse(diff.contains("quick"), "the agent's change is not a hand edit")
     let manual = try XCTUnwrap(try passEdits(review, 2)["manual_edits"] as? [String: Any])
@@ -1304,7 +1307,7 @@ final class ReviewHostTests: XCTestCase {
       paneTargets(fixture),
       ["capture \(Self.live)", "send \(Self.live)", "capture \(Self.live)", "send-key \(Self.live)"])
     XCTAssertTrue(exists(ReviewStore(draft: fixture.file).passEditsFile(1)))
-    XCTAssertFalse(host.interaction.review.isOn)
+    XCTAssertTrue(host.interaction.review.isOn, "a sent pass leaves review on")
   }
 
   /// A pane that cannot be found is reported as not found, never as busy, and nothing is written or sent.

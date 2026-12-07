@@ -29,7 +29,7 @@ extension PDFSession {
     ("M", "Review mode: list the marks; Enter jumps, x deletes; p3? is a mark whose text is gone"),
     ("U", "Remove the last review mark"),
     ("x", "Remove the review marks in the selection"),
-    ("s", "Send the marks to the agent as one pass; review ends, m starts the next"),
+    ("s", "Send the marks to the agent as one pass; review stays on, m ends it"),
     ("r", "Refresh: reload the file"),
     ("Esc", "Close find or clear the selection"),
     ("?", "Show this help"),
