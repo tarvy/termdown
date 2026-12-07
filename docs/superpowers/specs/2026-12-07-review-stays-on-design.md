@@ -1,6 +1,6 @@
 # Review stays on after a pass is sent
 
-Draft 2026-12-07, awaiting approval.
+Approved 2026-12-07. Open points settled after the builder check, at the end.
 
 ## Intent
 
@@ -54,7 +54,7 @@ The reviewer wants to stay in review until they choose to leave it.
 3. Keep today's behaviour and add a setting. The reviewer does not want the old behaviour, so the setting would only
    be a second path to test.
 
-Picked 1 by the designer; the reviewer approved the behaviour, not the choice of mechanism.
+Picked 1 by the designer; the reviewer approved it with the rest of this document.
 
 ## Design
 

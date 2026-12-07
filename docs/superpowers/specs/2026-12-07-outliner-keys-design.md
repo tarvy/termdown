@@ -1,6 +1,6 @@
 # Outliner keys: indent, outdent and move list items and blocks while editing
 
-Draft 2026-12-07, awaiting approval.
+Approved 2026-12-07. Open points settled after the builder check, at the end.
 
 ## Intent
 
@@ -68,7 +68,7 @@ thought with one key, and reorder thoughts without leaving the keyboard, with th
 3. Line-based edits with no parsing: shift the caret's line, swap it with the line above. Small, but wrong as soon as
    an item has wrapped lines, nested items, a code block inside it, or sits in a quote.
 
-Picked 1 by the designer. The writer asked for the behaviour and left the mechanism open.
+Picked 1 by the designer; the writer approved it with the rest of this document.
 
 ## Design
 
