@@ -163,6 +163,27 @@ final class OutlineEditTests: XCTestCase {
     XCTAssertEqual(outline("# H\nPara|\n\nNext\n", .moveUp), "Para|\n# H\n\nNext\n")
   }
 
+  func testASelectionOfSiblingsActsOnAllOfThem() {
+    XCTAssertEqual(outline("- a\n- [b\n- c]\n- d\n", .indent), "- a\n  - [b\n  - c]\n- d\n")
+    XCTAssertEqual(outline("- a\n  - [b\n  - c]\n", .outdent), "- a\n- [b\n- c]\n")
+    XCTAssertEqual(outline("- a\n- [b\n- c]\n", .moveUp), "- [b\n- c]\n- a\n")
+    XCTAssertEqual(outline("- [a\n- b]\n- c\n", .moveDown), "- c\n- [a\n- b]\n")
+    XCTAssertEqual(outline("1. a\n2. [b\n3. c]\n4. d\n", .indent), "1. a\n   1. [b\n   2. c]\n2. d\n")
+  }
+
+  func testASelectionAcrossLevelsActsOnTheOutermostItems() {
+    XCTAssertEqual(outline("- a\n- [b\n  - c]\n- d\n", .indent), "- a\n  - [b\n    - c]\n- d\n")
+    XCTAssertEqual(outline("- a\n- [b\n  - c\n- d]\n", .moveUp), "- [b\n  - c\n- d]\n- a\n")
+  }
+
+  func testASelectionOfBlocksMovesThemTogether() {
+    XCTAssertEqual(outline("One\n\n[Two\n\nThree]\n\nFour\n", .moveDown), "One\n\nFour\n\n[Two\n\nThree]\n")
+  }
+
+  func testASelectionThatStartsAtTheFirstItemCannotIndent() {
+    XCTAssertEqual(outline("- [a\n- b]\n", .indent), "nothing")
+  }
+
   func testOneKeyIsOneUndoStepAndTypingAfterIsAnother() {
     var session = EditSession(source: "- a\n- b\n", caret: 7)
     _ = session.applyOutline(.indent)

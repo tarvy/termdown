@@ -106,25 +106,42 @@ public enum OutlineOutcome: Equatable, Sendable {
 }
 
 extension EditSession {
-  /// Works the edit out without applying it.
+  /// Works the edit out without applying it. With a selection the key acts on every item or block it touches.
   func outlineEdit(_ command: OutlineCommand) -> OutlineOutcome {
-    switch command {
-    case .indent, .outdent:
-      if block(containing: caret)?.isRaw == true { return .notApplicable }
-      let outline = OutlineSource(bytes)
-      guard let place = outline.place(ofLine: outline.lineNumber(of: caret), in: document.blocks) else {
-        return .notApplicable
-      }
-      return command == .indent ? outline.indent(place) : outline.outdent(place)
-    case .moveUp, .moveDown:
-      let outline = OutlineSource(bytes)
-      let line = outline.lineNumber(of: caret)
-      // In a list the item moves, even from inside a code block in it; elsewhere the outermost block does.
-      if let place = outline.place(ofLine: line, in: document.blocks) {
-        return outline.move(place, up: command == .moveUp)
-      }
-      return outline.moveBlock(atLine: line, in: document.blocks, up: command == .moveUp)
+    let isIndenting = command == .indent || command == .outdent
+    let span = selection ?? caret..<caret
+    // In a raw block (code in a list item, say) Tab and Shift-Tab are text keys.
+    if isIndenting, let block = block(containing: caret), block.isRaw, block.source.lowerBound <= span.lowerBound,
+      span.upperBound <= block.source.upperBound
+    {
+      return .notApplicable
     }
+    let outline = OutlineSource(bytes)
+    let low = outline.lineNumber(of: span.lowerBound)
+    // A selection that ends at the start of a line does not touch that line.
+    var end = span.upperBound
+    if end > span.lowerBound, bytes[end - 1] == UInt8(ascii: "\n") { end -= 1 }
+    let high = outline.lineNumber(of: end)
+    // In a list the items move, even from inside a code block in one; elsewhere the outermost blocks do.
+    if let run = outline.items(fromLine: low, toLine: high, in: document.blocks) {
+      switch command {
+      case .indent: return outline.indent(run)
+      case .outdent: return outline.outdent(run)
+      case .moveUp, .moveDown: return outline.move(run, up: command == .moveUp)
+      }
+    }
+    guard let touched = outline.blocks(fromLine: low, toLine: high, in: document.blocks) else {
+      return isIndenting && selection == nil ? .notApplicable : .nothing
+    }
+    if isIndenting {
+      // A selection across lists and other blocks has no one list to change level in, but is not text to replace.
+      let touchesList = document.blocks[touched].contains { block in
+        if case .list = block.kind { return true }
+        return false
+      }
+      return touchesList ? .nothing : .notApplicable
+    }
+    return outline.moveBlocks(touched, in: document.blocks, up: command == .moveUp)
   }
 
   /// Applies it as one undo step. The caret and the selection anchor go through `OutlineEdit.map`.
@@ -158,6 +175,14 @@ struct OutlinePlace {
   var item: OutlineItem
   var parent: OutlineItem?
   var level: Int
+}
+
+/// Consecutive sibling items a key acts on, and where the first of them sits.
+struct OutlineRun {
+  var place: OutlinePlace
+  var indices: ClosedRange<Int>
+
+  var list: List { place.item.list }
 }
 
 /// A list marker on a line.
@@ -309,33 +334,73 @@ struct OutlineSource {
     return result.isEmpty ? nil : result
   }
 
-  // MARK: Finding the item
+  // MARK: Finding the items
 
   /// The innermost list item holding a line, walking lists and Markdown block quotes.
   func place(ofLine number: Int, in blocks: [Block]) -> OutlinePlace? {
-    place(ofLine: number, in: blocks, quoteDepth: 0, parent: nil, level: 0)
+    chain(ofLine: number, in: blocks).last
   }
 
-  private func place(ofLine number: Int, in blocks: [Block], quoteDepth: Int, parent: OutlineItem?, level: Int)
-    -> OutlinePlace?
-  {
+  /// Every list item holding a line, outermost first.
+  func chain(ofLine number: Int, in blocks: [Block]) -> [OutlinePlace] {
+    var result: [OutlinePlace] = []
+    collect(ofLine: number, in: blocks, quoteDepth: 0, parent: nil, level: 0, into: &result)
+    return result
+  }
+
+  private func collect(
+    ofLine number: Int, in blocks: [Block], quoteDepth: Int, parent: OutlineItem?, level: Int,
+    into result: inout [OutlinePlace]
+  ) {
     guard let block = blocks.first(where: { $0.range.start.line <= number && number <= $0.range.end.line }) else {
-      return nil
+      return
     }
     switch block.kind {
     case .blockQuote(let children):
-      guard isMarkdownQuote(block) else { return nil }
+      guard isMarkdownQuote(block) else { return }
       // An item does not leave the quote it is in, so a list inside a quote has no parent item here.
-      return place(ofLine: number, in: children, quoteDepth: quoteDepth + 1, parent: nil, level: 0)
+      collect(ofLine: number, in: children, quoteDepth: quoteDepth + 1, parent: nil, level: 0, into: &result)
     case .list(let list):
       guard let index = list.items.firstIndex(where: { $0.range.start.line <= number && number <= $0.range.end.line })
-      else { return nil }
+      else { return }
       let here = OutlineItem(list: list, index: index, quoteDepth: quoteDepth)
-      return place(ofLine: number, in: list.items[index].blocks, quoteDepth: quoteDepth, parent: here, level: level + 1)
-        ?? OutlinePlace(item: here, parent: parent, level: level + 1)
+      result.append(OutlinePlace(item: here, parent: parent, level: level + 1))
+      collect(
+        ofLine: number, in: list.items[index].blocks, quoteDepth: quoteDepth, parent: here, level: level + 1,
+        into: &result)
     default:
-      return nil
+      return
     }
+  }
+
+  /// The sibling items a key acts on when its lines run from `low` to `high`: the outermost items touched in the
+  /// deepest list that holds both ends. With both ends in one item, that item alone. Nil when the ends share no list.
+  func items(fromLine low: Int, toLine high: Int, in blocks: [Block]) -> OutlineRun? {
+    let top = chain(ofLine: low, in: blocks)
+    let bottom = chain(ofLine: high, in: blocks)
+    var depth = 0
+    while depth < top.count, depth < bottom.count, Self.isSameList(top[depth].item, bottom[depth].item) {
+      let first = top[depth].item.index
+      let last = bottom[depth].item.index
+      if first != last { return OutlineRun(place: top[depth], indices: min(first, last)...max(first, last)) }
+      depth += 1
+    }
+    guard depth > 0 else { return nil }
+    let place = top[depth - 1]
+    return OutlineRun(place: place, indices: place.item.index...place.item.index)
+  }
+
+  private static func isSameList(_ one: OutlineItem, _ other: OutlineItem) -> Bool {
+    one.quoteDepth == other.quoteDepth && one.list.items.first?.range.start == other.list.items.first?.range.start
+  }
+
+  /// The top-level blocks a key acts on when its lines run from `low` to `high`: every block they touch. Nil when
+  /// they touch none (a caret on a blank line between blocks).
+  func blocks(fromLine low: Int, toLine high: Int, in blocks: [Block]) -> ClosedRange<Int>? {
+    guard let first = blocks.firstIndex(where: { $0.range.end.line >= low }),
+      let last = blocks.lastIndex(where: { $0.range.start.line <= high }), first <= last
+    else { return nil }
+    return first...last
   }
 
   private func isMarkdownQuote(_ block: Block) -> Bool {
@@ -347,57 +412,60 @@ struct OutlineSource {
 
   // MARK: Indent and outdent
 
-  /// Tab: the item becomes the last child of the sibling above it. It joins that sibling's nested list when the
-  /// sibling ends with one, and otherwise starts a new list of its own kind.
-  func indent(_ place: OutlinePlace) -> OutlineOutcome {
-    let item = place.item
-    guard item.index > 0 else { return .nothing }
-    let depth = item.quoteDepth
-    guard let siblings = entries(of: item.list, depth: depth) else { return .nothing }
-    let unit = siblings[item.index]
-    let above = siblings[item.index - 1]
+  /// Tab: the items become the last children of the sibling above the first of them. They join that sibling's nested
+  /// list when the sibling ends with one, and otherwise start a new list of their own kind.
+  func indent(_ run: OutlineRun) -> OutlineOutcome {
+    let first = run.indices.lowerBound
+    guard first > 0 else { return .nothing }
+    let depth = run.place.item.quoteDepth
+    guard let siblings = entries(of: run.list, depth: depth) else { return .nothing }
+    let units = Array(siblings[run.indices])
+    let above = siblings[first - 1]
     var changes = OutlineChanges(source: self, depth: depth)
-    var rest = siblings
-    rest.remove(at: item.index)
-    changes.renumber(rest, leftOf: siblings)
+    changes.renumber(Array(siblings[..<first]) + Array(siblings[(run.indices.upperBound + 1)...]), leftOf: siblings)
     var column = above.marker.contentColumn
-    if let last = item.list.items[item.index - 1].blocks.last, case .list(let nested) = last.kind {
+    if let last = run.list.items[first - 1].blocks.last, case .list(let nested) = last.kind {
       guard let joined = entries(of: nested, depth: depth) else { return .nothing }
       column = joined[0].marker.column
-      changes.join(unit, to: joined, at: joined.count)
-    } else if unit.marker.number != nil {
-      // A numbered item that starts a new list starts it at 1.
-      changes.write(OutlineChanges.token(1, unit.marker.symbol), on: unit)
+      changes.join(units, to: joined, at: joined.count)
+    } else if OutlineChanges.isLazy(siblings) {
+      // A new list counts from 1; a lazily numbered one stays lazy, at 1.
+      for unit in units where unit.marker.number != nil {
+        changes.write(OutlineChanges.token(1, unit.marker.symbol), on: unit)
+      }
+    } else {
+      changes.renumber(units, from: 1)
     }
     // A renumbered sibling whose number changed width has moved its text, and what hangs under it, with it.
     column += changes.widthChange(of: above)
-    changes.shift(unit, by: column - unit.marker.column)
-    return finish(changes, unit: unit, place: place, levelChange: 1)
+    for unit in units { changes.shift(unit, by: column - unit.marker.column) }
+    return finish(changes, units: units, level: run.place.level + 1)
   }
 
-  /// Shift-Tab: the item moves out one level, its marker lining up with its parent's, and joins its parent's list
-  /// after the parent. The siblings that followed it become its children.
-  func outdent(_ place: OutlinePlace) -> OutlineOutcome {
-    guard let parent = place.parent else { return .nothing }
-    let item = place.item
-    let depth = item.quoteDepth
-    guard let siblings = entries(of: item.list, depth: depth), let outer = entries(of: parent.list, depth: depth)
+  /// Shift-Tab: the items move out one level, their markers lining up with their parent's, and join the parent's list
+  /// after the parent. The siblings that followed them become the last one's children.
+  func outdent(_ run: OutlineRun) -> OutlineOutcome {
+    guard let parent = run.place.parent else { return .nothing }
+    let depth = run.place.item.quoteDepth
+    guard let siblings = entries(of: run.list, depth: depth), let outer = entries(of: parent.list, depth: depth)
     else { return .nothing }
-    let unit = siblings[item.index]
-    let followers = Array(siblings[(item.index + 1)...])
+    let units = Array(siblings[run.indices])
+    let followers = Array(siblings[(run.indices.upperBound + 1)...])
     var changes = OutlineChanges(source: self, depth: depth)
-    changes.join(unit, to: outer, at: parent.index + 1)
-    let markerShift = outer[parent.index].marker.column - unit.marker.column
-    changes.shift(unit, by: markerShift)
-    changes.renumber(Array(siblings[..<item.index]), leftOf: siblings)
-    guard !followers.isEmpty else { return finish(changes, unit: unit, place: place, levelChange: -1) }
-    // The followers must sit at or right of the item's new content column to be its children.
-    let contentColumn = unit.marker.contentColumn + markerShift + changes.widthChange(of: unit)
+    changes.join(units, to: outer, at: parent.index + 1)
+    let parentColumn = outer[parent.index].marker.column
+    for unit in units { changes.shift(unit, by: parentColumn - unit.marker.column) }
+    changes.renumber(Array(siblings[..<run.indices.lowerBound]), leftOf: siblings)
+    let level = run.place.level - 1
+    guard !followers.isEmpty else { return finish(changes, units: units, level: level) }
+    // The followers must sit at or right of the last item's new content column to be its children.
+    let last = units[units.count - 1]
+    let contentColumn = last.marker.contentColumn + parentColumn - last.marker.column + changes.widthChange(of: last)
     for follower in followers {
       changes.shift(follower, by: max(contentColumn - follower.marker.column, 0))
     }
     // They continue the item's own nested list when it ends with one of their kind, and otherwise start a new list.
-    if let last = item.item.blocks.last, case .list(let nested) = last.kind,
+    if let block = run.list.items[run.indices.upperBound].blocks.last, case .list(let nested) = block.kind,
       let children = entries(of: nested, depth: depth), children[0].marker.isSameKind(as: followers[0].marker)
     {
       let all = children + followers
@@ -410,71 +478,87 @@ struct OutlineSource {
         changes.write(OutlineChanges.token(1, follower.marker.symbol), on: follower)
       }
     }
-    return finish(changes, unit: unit, place: place, levelChange: -1)
+    return finish(changes, units: units, level: level)
   }
 
-  private func finish(_ changes: OutlineChanges, unit: OutlineEntry, place: OutlinePlace, levelChange: Int)
-    -> OutlineOutcome
-  {
+  private func finish(_ changes: OutlineChanges, units: [OutlineEntry], level: Int) -> OutlineOutcome {
     guard let edit = changes.edit() else { return .nothing }
-    assert(keepsItem(edit, unit: unit, place: place, levelChange: levelChange), "an outline edit broke its list")
+    assert(keepsItems(edit, units: units, level: level), "an outline edit broke its list")
     return .applied(edit)
   }
 
-  /// Debug check: after the edit the unit's marker line still starts a list item, `levelChange` levels deeper. An
-  /// empty item is let off: it cannot interrupt a paragraph, so the parser may read it as text.
-  private func keepsItem(_ edit: OutlineEdit, unit: OutlineEntry, place: OutlinePlace, levelChange: Int) -> Bool {
-    guard !unit.marker.isEmpty else { return true }
+  /// Debug check: after the edit each unit's marker line still starts a list item, at `level`. An empty item is let
+  /// off: it cannot interrupt a paragraph, so the parser may read it as text.
+  private func keepsItems(_ edit: OutlineEdit, units: [OutlineEntry], level: Int) -> Bool {
     var next = bytes
     next.replaceSubrange(edit.range, with: edit.replacement)
-    let line = unit.lines.lowerBound
-    let document = Document.parse(String(decoding: next, as: UTF8.self))
-    guard let found = OutlineSource(next).place(ofLine: line, in: document.blocks) else { return false }
-    return found.item.item.range.start.line == line && found.level == place.level + levelChange
+    let source = OutlineSource(next)
+    let blocks = Document.parse(String(decoding: next, as: UTF8.self)).blocks
+    return units.allSatisfy { unit in
+      guard !unit.marker.isEmpty else { return true }
+      let line = unit.lines.lowerBound
+      guard let found = source.place(ofLine: line, in: blocks) else { return false }
+      return found.item.item.range.start.line == line && found.level == level
+    }
   }
 
   // MARK: Moving
 
-  /// Option-Up and Option-Down in a list: the item swaps places with its sibling above or below, each bringing what is
-  /// nested in it. A move stops at the edge of its list.
-  func move(_ place: OutlinePlace, up: Bool) -> OutlineOutcome {
-    let item = place.item
-    let other = up ? item.index - 1 : item.index + 1
-    guard item.list.items.indices.contains(other) else { return .nothing }
-    let depth = item.quoteDepth
-    guard let siblings = entries(of: item.list, depth: depth) else { return .nothing }
-    let upper = min(item.index, other)
+  /// Option-Up and Option-Down in a list: the items swap places with the sibling above or below them, each bringing
+  /// what is nested in it. A move stops at the edge of its list.
+  func move(_ run: OutlineRun, up: Bool) -> OutlineOutcome {
+    guard let pair = Self.pair(run.indices, count: run.list.items.count, up: up) else { return .nothing }
+    let depth = run.place.item.quoteDepth
+    guard let siblings = entries(of: run.list, depth: depth) else { return .nothing }
     var changes = OutlineChanges(source: self, depth: depth)
     if let start = siblings[0].marker.number, !OutlineChanges.isLazy(siblings) {
-      var order = siblings
-      order.swapAt(upper, upper + 1)
-      changes.renumber(order, from: start)
+      changes.renumber(Self.swapped(siblings, pair.above, pair.below), from: start)
     }
-    var expected = item.list.items.map { $0.blocks.map(Self.shape) }
-    expected.swapAt(upper, upper + 1)
-    let line = siblings[upper].lines.lowerBound
-    return swap(siblings[upper].lines, siblings[upper + 1].lines, changes: changes) { next, document in
+    let expected = Self.swapped(run.list.items.map { $0.blocks.map(Self.shape) }, pair.above, pair.below)
+    let top = pair.above.lowerBound
+    let line = siblings[top].lines.lowerBound
+    let above = siblings[pair.above.lowerBound].lines.lowerBound...siblings[pair.above.upperBound].lines.upperBound
+    let below = siblings[pair.below.lowerBound].lines.lowerBound...siblings[pair.below.upperBound].lines.upperBound
+    let level = run.place.level
+    return swap(above, below, changes: changes) { next, document in
       guard let found = next.place(ofLine: line, in: document.blocks) else { return false }
-      return found.level == place.level && found.item.index == upper
+      return found.level == level && found.item.index == top
         && found.item.list.items.map { $0.blocks.map(Self.shape) } == expected
     }
   }
 
-  /// Option-Up and Option-Down outside a list: the outermost block under the caret swaps places with the block above
-  /// or below. Front matter is not one of the document's blocks, so nothing moves past it.
-  func moveBlock(atLine line: Int, in blocks: [Block], up: Bool) -> OutlineOutcome {
-    guard let index = blocks.firstIndex(where: { $0.range.start.line <= line && line <= $0.range.end.line }) else {
-      return .nothing
-    }
-    let other = up ? index - 1 : index + 1
-    guard blocks.indices.contains(other) else { return .nothing }
-    let upper = min(index, other)
-    var expected = blocks.map(Self.shape)
-    expected.swapAt(upper, upper + 1)
-    let changes = OutlineChanges(source: self, depth: 0)
-    return swap(lines(of: blocks[upper]), lines(of: blocks[upper + 1]), changes: changes) { _, document in
+  /// Option-Up and Option-Down outside a list: the outermost blocks under the caret or selection swap places with
+  /// the block above or below. Front matter is not one of the document's blocks, so nothing moves past it.
+  func moveBlocks(_ run: ClosedRange<Int>, in blocks: [Block], up: Bool) -> OutlineOutcome {
+    guard let pair = Self.pair(run, count: blocks.count, up: up) else { return .nothing }
+    let expected = Self.swapped(blocks.map(Self.shape), pair.above, pair.below)
+    let above = lines(of: blocks[pair.above.lowerBound]).lowerBound
+      ... lines(of: blocks[pair.above.upperBound]).upperBound
+    let below = lines(of: blocks[pair.below.lowerBound]).lowerBound
+      ... lines(of: blocks[pair.below.upperBound]).upperBound
+    return swap(above, below, changes: OutlineChanges(source: self, depth: 0)) { _, document in
       document.blocks.map(Self.shape) == expected
     }
+  }
+
+  /// The two stretches a move swaps, upper one first: the run and the one item or block next to it. Nil at the edge.
+  private static func pair(_ run: ClosedRange<Int>, count: Int, up: Bool) -> (
+    above: ClosedRange<Int>, below: ClosedRange<Int>
+  )? {
+    if up {
+      guard run.lowerBound > 0 else { return nil }
+      return ((run.lowerBound - 1)...(run.lowerBound - 1), run)
+    }
+    guard run.upperBound + 1 < count else { return nil }
+    return (run, (run.upperBound + 1)...(run.upperBound + 1))
+  }
+
+  /// The elements with two neighbouring stretches swapped.
+  private static func swapped<Element>(_ elements: [Element], _ above: ClosedRange<Int>, _ below: ClosedRange<Int>)
+    -> [Element]
+  {
+    Array(elements[..<above.lowerBound]) + Array(elements[below]) + Array(elements[above])
+      + Array(elements[(below.upperBound + 1)...])
   }
 
   /// Swaps the bytes of two units, each from the start of its first line to the end of its last, with `changes`
@@ -600,18 +684,28 @@ struct OutlineChanges {
     renumber(rest, from: start)
   }
 
-  /// Rule 2: the item joins `list` at `position` and takes its marker: its bullet character, or its delimiter and
-  /// the number its place gives it, the list being renumbered around it. A lazily numbered list gives it its number.
-  mutating func join(_ entry: OutlineEntry, to list: [OutlineEntry], at position: Int) {
+  /// Rule 2: the items join `list` at `position` and take its marker: its bullet character, or its delimiter and
+  /// the numbers their places give them, the list being renumbered around them. A lazily numbered list gives them
+  /// its number.
+  mutating func join(_ joining: [OutlineEntry], to list: [OutlineEntry], at position: Int) {
     let first = list[0].marker
-    guard let start = first.number else { return write([first.symbol], on: entry) }
-    if Self.isLazy(list) { return write(Self.token(start, first.symbol), on: entry) }
-    // Counted as a numbered item with the list's delimiter; its old token's bytes are what get replaced.
-    var joining = entry
-    joining.marker.number = start
-    joining.marker.symbol = first.symbol
+    guard let start = first.number else {
+      for entry in joining { write([first.symbol], on: entry) }
+      return
+    }
+    if Self.isLazy(list) {
+      for entry in joining { write(Self.token(start, first.symbol), on: entry) }
+      return
+    }
+    // Counted as numbered items with the list's delimiter; their old tokens' bytes are what get replaced.
+    let numbered = joining.map { entry -> OutlineEntry in
+      var numbered = entry
+      numbered.marker.number = start
+      numbered.marker.symbol = first.symbol
+      return numbered
+    }
     var all = list
-    all.insert(joining, at: position)
+    all.insert(contentsOf: numbered, at: position)
     renumber(all, from: start)
   }
 
