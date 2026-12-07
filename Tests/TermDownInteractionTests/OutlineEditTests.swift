@@ -100,6 +100,19 @@ final class OutlineEditTests: XCTestCase {
     XCTAssertEqual(outline("9. P\n   - x|\n   - y\n     - z\n", .outdent), "9. P\n10. x|\n    - y\n      - z\n")
   }
 
+  func testFollowersContinueTheOutdentedItemsOwnNestedList() {
+    XCTAssertEqual(
+      outline("1. a\n   1. b|\n      1. c\n   2. d\n", .outdent), "1. a\n2. b|\n   1. c\n   2. d\n")
+    XCTAssertEqual(
+      outline("1. a\n   1. b|\n      1. c\n   1. d\n", .outdent), "1. a\n2. b|\n   1. c\n   1. d\n")
+    XCTAssertEqual(outline("- a\n  - b|\n    - c\n  - d\n", .outdent), "- a\n- b|\n  - c\n  - d\n")
+  }
+
+  func testLazyFollowersThatStartANewListStartAtOne() {
+    XCTAssertEqual(
+      outline("1. a\n   3) b|\n   3) c\n   3) d\n", .outdent), "1. a\n2. b|\n   1) c\n   1) d\n")
+  }
+
   func testANumberThatChangesWidthMovesWhatHangsUnderIt() {
     XCTAssertEqual(
       outline("8. a\n9. b\n   - k\n   - m|\n", .outdent),

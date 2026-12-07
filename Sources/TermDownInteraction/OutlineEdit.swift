@@ -379,6 +379,11 @@ struct OutlineSource {
       if let start = children[0].marker.number, !OutlineChanges.isLazy(all) { changes.renumber(all, from: start) }
     } else if !OutlineChanges.isLazy(siblings) {
       changes.renumber(followers, from: 1)
+    } else {
+      // Still lazy, but at 1: a numbered list can interrupt the item's paragraph only when it starts at 1.
+      for follower in followers where follower.marker.number != nil {
+        changes.write(OutlineChanges.token(1, follower.marker.symbol), on: follower)
+      }
     }
     return finish(changes, unit: unit, place: place, levelChange: -1)
   }
