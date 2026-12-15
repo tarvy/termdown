@@ -217,7 +217,8 @@ public enum HitTarget: Hashable, Sendable {
   case link(String)
   case detailsToggle(BlockID)
   case copyCode(BlockID, language: String?)
-  case task(BlockID, checked: Bool)
+  /// A task item's box; `box` is where its `[` is in the source (nil when it could not be found there).
+  case task(BlockID, checked: Bool, box: SourcePosition?)
 }
 
 public struct TargetArea: Hashable, Sendable {

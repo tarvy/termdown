@@ -291,6 +291,7 @@ extension ViewerInteraction {
       switch area.target {
       case .detailsToggle(let id): items.append((area.rect, .details(id)))
       case .copyCode(let id, _): items.append((codeFrames[id] ?? area.rect, .codeBlock(id)))
+      case .task(let id, _, _?) where canToggleTasks: items.append((area.rect, .task(id)))
       default: break
       }
     }
@@ -310,13 +311,14 @@ extension ViewerInteraction {
     page.targets.filter { if case .link = $0.target { true } else { false } }
   }
 
-  func ring(for item: Focusable) -> FocusRing {
+  func ring(for item: Focusable, in page: PageLayout?) -> FocusRing? {
     switch item {
     case .video(_, let href): .target(.link(href))
     case .link(let range, _): .text(range)
     case .details(let id): .target(.detailsToggle(id))
     case .codeBlock(let id): .codeBlock(id)
     case .table(let id): .region(id)
+    case .task(let id): page.flatMap { Self.taskArea(id, in: $0) }.map { .target($0.target) }
     }
   }
 
@@ -335,6 +337,8 @@ extension ViewerInteraction {
       return codeFrames[id]
     case .table(let id):
       return page.region(id)?.rect
+    case .task(let id):
+      return Self.taskArea(id, in: page)?.rect
     }
   }
 
@@ -346,7 +350,7 @@ extension ViewerInteraction {
 
   mutating func setFocus(_ item: Focusable?, fromPointer: Bool = false) -> [InteractionEffect] {
     guard let layout else { return [] }
-    let ring = fromPointer ? nil : item.map(ring(for:))
+    let ring = fromPointer ? nil : item.flatMap { ring(for: $0, in: layout) }
     guard item != focus || ring != overlay.focus else { return [] }
     var effects: [InteractionEffect] = []
     if overlay.focus != nil, let rect = focusRedrawRect(focus, in: layout) { effects.append(.redraw(rect)) }
@@ -390,6 +394,7 @@ extension ViewerInteraction {
     case .link(_, let href), .video(_, let href): return follow(href, at: now)
     case .details(let id): return toggleDetails(id)
     case .codeBlock(let id): return copyCode(id, at: now)
+    case .task(let id): return toggleTask(layout.flatMap { Self.taskBox(id, in: $0) }, at: now)
     case .table, nil: return []
     }
   }

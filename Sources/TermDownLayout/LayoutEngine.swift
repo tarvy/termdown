@@ -278,7 +278,8 @@ struct LayoutEngine {
           width: size, height: size)
         out.decorations.append(
           Decoration(rect: rect, kind: .taskBox(checked: task == .checked), region: nil, cornerRadius: size / 5))
-        out.targets.append(TargetArea(rect: rect, target: .task(item.id, checked: task == .checked), region: nil))
+        out.targets.append(
+          TargetArea(rect: rect, target: .task(item.id, checked: task == .checked, box: item.taskBox), region: nil))
       }
     }
   }

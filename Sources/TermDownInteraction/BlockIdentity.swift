@@ -3,7 +3,7 @@ import TermDownLayout
 
 public struct BlockIdentity: Hashable, Sendable {
   public enum Kind: Hashable, Sendable {
-    case details, code, table, link
+    case details, code, table, link, task
   }
 
   public var kind: Kind

@@ -41,7 +41,7 @@ final class BlockLayoutTests: XCTestCase {
     }
     XCTAssertEqual(boxes.map(\.kind), [.taskBox(checked: true), .taskBox(checked: false)])
     let targets = page.targets.compactMap { area -> Bool? in
-      if case .task(_, let checked) = area.target { return checked }
+      if case .task(_, let checked, _) = area.target { return checked }
       return nil
     }
     XCTAssertEqual(targets, [true, false])

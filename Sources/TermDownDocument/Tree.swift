@@ -3,7 +3,7 @@ enum MarkdownTag {
   case heading(level: Int, slug: String)
   case blockQuote(alert: AlertKind?)
   case list(List.Kind, isTight: Bool)
-  case item(TaskState?)
+  case item(TaskState?, box: SourcePosition?)
   case codeBlock(CodeBlock)
   case thematicBreak
   case table([TableAlignment])

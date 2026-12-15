@@ -153,6 +153,8 @@ public struct ViewerInteraction {
   var pendingExit = false
   /// Why the shown file cannot be edited in place, set by the host when it reads the file.
   public internal(set) var editRefusal: String?
+  /// The text the host just wrote for a task box click: when the watcher brings it back, it is the reader's own edit.
+  var ownTaskWrite: String?
   public internal(set) var review = ReviewState() {
     didSet {
       let changed =
@@ -438,7 +440,12 @@ public struct ViewerInteraction {
       edit = session
       return editLayout(force: true)
     }
-    if !liveBuffer { rebaseReviewSnapshot(from: Array(self.source.utf8), to: Array(source.utf8)) }
+    // A task box the reader ticked is their own edit, like one typed in place: the review's manual-edits diff keeps it
+    // and marks follow it, where a change from another writer moves the snapshot under them.
+    let own = ownTaskWrite == source
+    ownTaskWrite = nil
+    if own { sourceFromDisk = false }
+    if !liveBuffer, !own { rebaseReviewSnapshot(from: Array(self.source.utf8), to: Array(source.utf8)) }
     self.source = source
     overlay.hoverLink = nil
     let selected = overlay.selection.flatMap { range in layout.map { $0.plainText(range) } }
@@ -564,7 +571,7 @@ public struct ViewerInteraction {
       let ringShown = overlay.focus != nil
       focus = state.focus.flatMap { focusable(for: $0, in: page) }
       if focus == nil { focusFromPointer = false }
-      overlay.focus = ringShown ? focus.map(ring(for:)) : nil
+      overlay.focus = ringShown ? focus.flatMap { ring(for: $0, in: page) } : nil
     }
     layout = page
     overlay.hoverLink = nil
@@ -642,6 +649,8 @@ public struct ViewerInteraction {
     case .table(let id): BlockIdentity.regions(in: page)[id]
     case .video: nil
     case .link(let range, _): BlockIdentity.links(in: page)[range]
+    case .task(let id):
+      Self.taskBox(id, in: page).map { BlockIdentity(kind: .task, text: Self.taskKey($0), ordinal: 0) }
     }
   }
 
@@ -661,6 +670,11 @@ public struct ViewerInteraction {
         let link = page.prepared.links.first(where: { $0.range == range })
       else { return nil }
       return .link(range, href: link.href)
+    case .task:
+      return page.targets.lazy.compactMap { area -> Focusable? in
+        guard case .task(let id, _, let box?) = area.target, Self.taskKey(box) == identity.text else { return nil }
+        return .task(id)
+      }.first
     }
   }
 
@@ -716,7 +730,7 @@ public struct ViewerInteraction {
       focusFromPointer = false
       overlay.focus = nil
     } else if overlay.focus != nil {
-      overlay.focus = ring(for: current)
+      overlay.focus = ring(for: current, in: page)
     }
   }
 

@@ -60,8 +60,8 @@ struct Lowering {
       return [Block(quote(blocks(element.children), alert: alert), range: range)]
     case .list(let kind, let isTight):
       let items = element.children.compactMap { node -> ListItem? in
-        guard case .element(let item) = node, case .markdown(.item(let task)) = item.tag else { return nil }
-        return ListItem(task: task, blocks: blocks(item.children), range: item.range)
+        guard case .element(let item) = node, case .markdown(.item(let task, let box)) = item.tag else { return nil }
+        return ListItem(task: task, blocks: blocks(item.children), range: item.range, taskBox: box)
       }
       return [Block(.list(List(kind: kind, isTight: isTight, items: items)), range: range)]
     case .item:
