@@ -169,17 +169,21 @@ public struct InteractionEnvironment {
   public var fileExists: (URL) -> Bool
   public var isSafeToOpenLocally: (URL) -> Bool
   public var openURL: (URL) -> Bool
+  /// Read at each click, so a change to `link-schemes` applies without reopening the preview.
+  public var appLinks: () -> AppLinks
   public var copyOnSelect: () -> Bool
 
   public init(
     fileExists: @escaping (URL) -> Bool = { FileManager.default.fileExists(atPath: $0.path) },
     isSafeToOpenLocally: @escaping (URL) -> Bool = TermDownCore.isSafeToOpenLocally,
     openURL: @escaping (URL) -> Bool,
+    appLinks: @escaping () -> AppLinks = { .none },
     copyOnSelect: @escaping () -> Bool = { RexPreferences().copyOnSelect }
   ) {
     self.fileExists = fileExists
     self.isSafeToOpenLocally = isSafeToOpenLocally
     self.openURL = openURL
+    self.appLinks = appLinks
     self.copyOnSelect = copyOnSelect
   }
 }

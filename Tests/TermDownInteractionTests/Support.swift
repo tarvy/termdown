@@ -12,6 +12,7 @@ final class FakeSystem {
   var openSucceeds = true
   var safeLocal = true
   var copyOnSelect = false
+  var appLinks = AppLinks.none
 }
 
 let second: UInt64 = 1_000_000_000
@@ -46,6 +47,7 @@ struct Harness {
         system.opened.append(url)
         return system.openSucceeds
       },
+      appLinks: { system.appLinks },
       copyOnSelect: { system.copyOnSelect })
     model = ViewerInteraction(
       geometry: ViewGeometry(width: width, contentHeight: height, rowHeight: row),

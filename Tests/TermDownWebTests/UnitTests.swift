@@ -143,10 +143,12 @@ final class NavigationPolicyTests: XCTestCase {
   let current = URL(fileURLWithPath: "/docs/report.html")
   let root = URL(fileURLWithPath: "/docs", isDirectory: true)
 
-  func decide(_ address: String, main: Bool = true, user: Bool = true, canLeave: Bool = true) -> NavigationDecision {
+  func decide(
+    _ address: String, main: Bool = true, user: Bool = true, canLeave: Bool = true, apps: AppLinks = .none
+  ) -> NavigationDecision {
     NavigationPolicy.decide(
       URL(string: address), isMainFrame: main, current: current, root: root, userInitiated: user,
-      canLeave: canLeave, isSafeLocalFile: { $0.pathExtension == "pdf" })
+      canLeave: canLeave, isSafeLocalFile: { $0.pathExtension == "pdf" }, appLinks: apps)
   }
 
   func testThePageItselfAndItsAnchorsLoad() {
@@ -177,11 +179,32 @@ final class NavigationPolicyTests: XCTestCase {
     XCTAssertEqual(decide("mailto:a@example.com"), .openExternally(URL(string: "mailto:a@example.com")!))
   }
 
-  /// Only the browser and mail schemes leave termdown, even from a click: never a share, a remote login or an app.
-  func testOtherSchemesNeverOpen() {
-    for address in ["smb://server/share", "ssh://host", "vnc://host", "x-apple.systempreferences:x", "myapp://go"] {
-      XCTAssertEqual(decide(address), .refuse(NavigationPolicy.unsupportedLinkMessage), address)
-      XCTAssertEqual(decide(address, user: false), .cancel, address)
+  /// By default only the browser and mail schemes leave termdown, even from a click: never a share, a remote login or
+  /// an app.
+  func testOtherSchemesAreOffByDefault() {
+    let apps = AppLinks(schemes: .none, hasApp: { _ in true })
+    for scheme in ["smb", "ssh", "vnc", "x-apple.systempreferences", "myapp"] {
+      let address = scheme + "://go"
+      XCTAssertEqual(
+        decide(address, apps: apps),
+        .refuse("\(scheme): links are off; termdown config set link-schemes \(scheme) turns them on"), address)
+      XCTAssertEqual(decide(address, user: false, apps: apps), .cancel, address)
+    }
+  }
+
+  /// A scheme the setting names opens in its app from a click, only when macOS has an app for it, and never by itself.
+  func testNamedAppSchemesOpenFromAClick() {
+    let apps = AppLinks(schemes: LinkSchemes(setting: "myapp,vscode")!, hasApp: { $0.scheme == "myapp" })
+    XCTAssertEqual(decide("myapp://focus/pane", apps: apps), .openExternally(URL(string: "myapp://focus/pane")!))
+    XCTAssertEqual(decide("myapp://focus/pane", user: false, apps: apps), .cancel)
+    XCTAssertEqual(decide("myapp://focus/pane", main: false, apps: apps), .cancel, "never in a frame")
+    XCTAssertEqual(decide("vscode://file/a", apps: apps), .refuse("No app on this Mac opens vscode: links"))
+  }
+
+  func testScriptAndInlineSchemesNeverOpenWhateverTheSetting() {
+    let apps = AppLinks(schemes: LinkSchemes(setting: "*")!, hasApp: { _ in true })
+    for address in ["javascript:alert(1)", "vbscript:x", "data:text/html,hi", "blob:file:///x", "about:config"] {
+      XCTAssertEqual(decide(address, apps: apps), .cancel, address)
     }
   }
 

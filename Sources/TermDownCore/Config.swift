@@ -79,6 +79,7 @@ public enum SettingKey: String, Sendable, CaseIterable {
   case agentPairing
   case agent
   case reviewStyle
+  case linkSchemes
 
   public func isValid(_ value: String) -> Bool {
     switch self {
@@ -88,6 +89,7 @@ public enum SettingKey: String, Sendable, CaseIterable {
     case .agentPairing: AgentPairing(rawValue: value) != nil
     case .reviewStyle: ReviewStyle(rawValue: value) != nil
     case .editor, .agent: !value.trimmingCharacters(in: .whitespaces).isEmpty
+    case .linkSchemes: LinkSchemes(setting: value) != nil
     }
   }
 }
@@ -101,6 +103,8 @@ public struct Settings: Equatable, Sendable {
   /// The command that starts an agent pinned to a viewer.
   public var agent = Settings.defaultAgent
   public var reviewStyle: ReviewStyle = .standard
+  /// The schemes beyond web and mail that a link may open another app with.
+  public var linkSchemes: LinkSchemes = .none
 
   public static let defaultAgent = "claude"
 
@@ -125,6 +129,7 @@ public struct Settings: Equatable, Sendable {
       .flatMap { $0.isEmpty ? nil : $0 } ?? Self.defaultAgent
     reviewStyle =
       (object[SettingKey.reviewStyle.rawValue] as? String).flatMap(ReviewStyle.init(rawValue:)) ?? .standard
+    linkSchemes = (object[SettingKey.linkSchemes.rawValue] as? String).flatMap(LinkSchemes.init(setting:)) ?? .none
   }
 }
 

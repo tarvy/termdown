@@ -33,6 +33,15 @@ final class SettingsTests: XCTestCase {
     XCTAssertEqual(settings.editorKind, .neovim)
   }
 
+  func testLinkSchemesDecodeAndAnInvalidValueMeansNone() {
+    XCTAssertEqual(Settings().linkSchemes, .none)
+    XCTAssertEqual(
+      Settings(data: Data(#"{"linkSchemes":"vscode,obsidian"}"#.utf8)).linkSchemes,
+      LinkSchemes(named: ["vscode", "obsidian"], anyWithApp: false))
+    XCTAssertEqual(Settings(data: Data(#"{"linkSchemes":"vscode,javascript"}"#.utf8)).linkSchemes, .none)
+    XCTAssertEqual(Settings(data: Data(#"{"linkSchemes":["vscode"]}"#.utf8)).linkSchemes, .none)
+  }
+
   func testDecodesAlongsideRexPath() {
     let json = #"{"rexPath":"/r","termdownPath":"/m","previousHandlers":{},"editMode":"here"}"#
     XCTAssertEqual(Settings(data: Data(json.utf8)).editMode, .here)

@@ -15,7 +15,8 @@ public enum NavigationDecision: Equatable, Sendable {
 
 /// Where a page may go. The page is untrusted: it cannot move itself, open apps or reach files outside the folder of
 /// the file the reviewer opened. Only the reviewer's own click on a link follows it (`userInitiated`), and even then
-/// only to a page in that folder, a web or mail address, or a local file that is safe to open.
+/// only to a page in that folder, a web or mail address, a local file that is safe to open, or another app whose
+/// scheme the `link-schemes` setting names and that macOS has an app for (`appLinks`).
 public enum NavigationPolicy {
   public static let leaveReviewMessage = "End review (m) before leaving this page"
   public static let outsideFolderMessage = "Only pages in this page's folder open here"
@@ -26,7 +27,7 @@ public enum NavigationPolicy {
   /// this page.
   public static func decide(
     _ url: URL?, isMainFrame: Bool, current: URL?, root: URL?, userInitiated: Bool, canLeave: Bool,
-    isSafeLocalFile: (URL) -> Bool = isSafeToOpenLocally
+    isSafeLocalFile: (URL) -> Bool = isSafeToOpenLocally, appLinks: AppLinks = .none
   ) -> NavigationDecision {
     guard let url, let scheme = url.scheme?.lowercased() else { return .cancel }
     guard isMainFrame else { return frame(url, scheme: scheme, root: root) }
@@ -45,11 +46,16 @@ public enum NavigationPolicy {
       guard userInitiated else { return .cancel }
       return isSafeLocalFile(url)
         ? .openExternally(url) : .refuse("\(url.lastPathComponent) is not opened from a page")
-    case "data", "blob", "javascript":
+    case _ where refusedSchemes.contains(scheme):
       return .cancel
     default:
       guard userInitiated else { return .cancel }
-      return externalSchemes.contains(scheme) ? .openExternally(url) : .refuse(unsupportedLinkMessage)
+      if externalSchemes.contains(scheme) { return .openExternally(url) }
+      switch appLinks.action(url, scheme: scheme) {
+      case .openExternal(let target): return .openExternally(target)
+      case .refuse(let reason): return .refuse(reason)
+      default: return .refuse(unsupportedLinkMessage)
+      }
     }
   }
 

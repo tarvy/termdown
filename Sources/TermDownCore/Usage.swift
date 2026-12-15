@@ -26,7 +26,8 @@ public let commandUsage = """
                   With <file>, open its preview first.
     config [get|set|unset <name> [value]]
                   Show or change settings: previews, edit-mode, editor,
-                  editor-kind, agent-pairing, agent, review-style
+                  editor-kind, agent-pairing, agent, review-style,
+                  link-schemes
     setup         Install the handler app and register it
     uninstall     Remove the handler app and restore previous handlers
     doctor        Diagnose the installation

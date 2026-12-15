@@ -97,6 +97,7 @@ public final class HTMLViewerHost {
     }
     page.onNavigation = { [unowned self] decision, url in navigation(decision, url) }
     page.canLeave = { [unowned self] in !reviewIsOn || marks.isEmpty }
+    page.appLinks = services.environment.appLinks
     source.status = status
     nudgePane = { [unowned self] in
       PaneNudge.nudgeInBackground(
@@ -487,11 +488,18 @@ public final class HTMLViewerHost {
     if reviewIsOn || !marks.isEmpty { pushMarks(reportUnmatched: true) }
   }
 
+  /// What the bar names after a link opens: a file's name, a web page's host, or the whole address for any other app.
+  static func openedName(_ url: URL) -> String {
+    if url.isFileURL { return url.lastPathComponent }
+    guard ["http", "https"].contains(url.scheme?.lowercased() ?? "") else { return url.absoluteString }
+    return url.host ?? url.absoluteString
+  }
+
   func navigation(_ decision: NavigationDecision, _ url: URL?) {
     switch decision {
     case .openExternally(let target):
       if services.environment.openURL(target) {
-        show("Opened \(target.isFileURL ? target.lastPathComponent : target.host ?? target.absoluteString)")
+        show("Opened \(Self.openedName(target))")
       } else {
         show("Could not open \(target.absoluteString)", kind: .error)
       }
