@@ -58,12 +58,15 @@ public struct ReviewBarContent: Hashable, Sendable {
   public var sending: Bool
   /// The review runs in speedy style: the badge says so and `w` joins the review keys.
   public var speedy: Bool
+  /// Speedy review's flame: which flicker the badge draws, or nil for no flame.
+  public var flame: Int?
 
-  public init(legend: [LegendEntry], marks: Int, sending: Bool = false, speedy: Bool = false) {
+  public init(legend: [LegendEntry], marks: Int, sending: Bool = false, speedy: Bool = false, flame: Int? = nil) {
     self.legend = legend
     self.marks = marks
     self.sending = sending
     self.speedy = speedy
+    self.flame = flame
   }
 }
 
@@ -227,22 +230,71 @@ public struct StatusBar {
     let line = TextLine(
       speedy ? Self.speedyBadgeText : Self.reviewBadgeText,
       font: NSFont.systemFont(ofSize: fontSize * 0.78, weight: .bold) as CTFont)
-    return (line, line.width + points(6) * 2, fontSize * 1.25)
+    let height = fontSize * 1.25
+    return (line, line.width + points(6) * 2 + (speedy ? flameWidth(height) + points(3) : 0), height)
+  }
+
+  /// Speedy review's badge: a deep red pill, its text white.
+  static let speedyBadgeFill = RGB(hex: 0xb91c1c)
+  static let speedyBadgeInk = RGB(hex: 0xffffff)
+  static let flameOuter = RGB(hex: 0xfb923c)
+  static let flameInner = RGB(hex: 0xfde047)
+
+  func flameWidth(_ badgeHeight: CGFloat) -> CGFloat { (badgeHeight * 0.5).rounded() }
+
+  /// The flame in the speedy badge, `frame` picking its flicker: the tip sways and the body breathes. `rect` is the
+  /// room for it, y down.
+  static func drawFlame(in context: CGContext, rect: CGRect, frame: Int) {
+    // (tip sway as a share of the width, height as a share of the room, inner flame's height)
+    let flickers: [(sway: CGFloat, height: CGFloat, inner: CGFloat)] = [
+      (0, 1, 0.55), (0.2, 0.86, 0.48), (-0.14, 0.96, 0.62), (0.25, 0.82, 0.42), (-0.22, 0.93, 0.58),
+      (0.1, 0.88, 0.5),
+    ]
+    let flicker = flickers[((frame % flickers.count) + flickers.count) % flickers.count]
+    func tongue(width: CGFloat, height: CGFloat, sway: CGFloat) -> CGPath {
+      let bottom = rect.maxY
+      let midX = rect.midX
+      let tip = CGPoint(x: midX + sway * rect.width, y: bottom - height)
+      let path = CGMutablePath()
+      path.move(to: tip)
+      path.addCurve(
+        to: CGPoint(x: midX + width / 2, y: bottom - height * 0.3),
+        control1: CGPoint(x: tip.x + width * 0.15, y: bottom - height * 0.7),
+        control2: CGPoint(x: midX + width / 2, y: bottom - height * 0.55))
+      path.addArc(
+        center: CGPoint(x: midX, y: bottom - height * 0.3), radius: width / 2, startAngle: 0, endAngle: .pi,
+        clockwise: false)
+      path.addCurve(
+        to: tip, control1: CGPoint(x: midX - width / 2, y: bottom - height * 0.55),
+        control2: CGPoint(x: tip.x - width * 0.15, y: bottom - height * 0.7))
+      path.closeSubpath()
+      return path
+    }
+    context.saveGState()
+    defer { context.restoreGState() }
+    context.setFillColor(flameOuter.cgColor)
+    context.addPath(tongue(width: rect.width, height: rect.height * flicker.height, sway: flicker.sway))
+    context.fillPath()
+    context.setFillColor(flameInner.cgColor)
+    context.addPath(
+      tongue(width: rect.width * 0.5, height: rect.height * flicker.inner, sway: -flicker.sway * 0.5))
+    context.fillPath()
   }
 
   /// The review keys after the legend, widest first; the count of marks leads each, after `sending…` while a send is
-  /// on its way. Speedy review adds `w`, which sends one mark.
+  /// on its way. `w` turns speedy review on, and in speedy review turns it off.
   static func reviewTrailers(marks: Int, speedy: Bool = false, sending: Bool = false) -> [String] {
     let count = marks == 1 ? "1 mark" : "\(marks) marks"
     let trailers =
       speedy
       ? [
-        "\(count)   M list   U undo   x clear   D changes   w send one   s send all",
-        "\(marks)   M list   U undo   D changes   w one   s all", "\(marks)   M list   w one   s all",
-        "\(marks)   w one   s all", "\(marks)   w   s",
+        "\(count)   M list   U undo   x clear   D changes   w speedy off   s send all",
+        "\(marks)   M list   U undo   D changes   w off   s all", "\(marks)   M list   w off   s all",
+        "\(marks)   w off   s all", "\(marks)   w   s",
       ]
       : [
-        "\(count)   M list   U undo   x clear   D changes   s send", "\(marks)   M list   U undo   D changes   s send",
+        "\(count)   M list   U undo   x clear   D changes   w speedy   s send",
+        "\(marks)   M list   U undo   D changes   s send",
         "\(marks)   M list   s send", "\(marks)   s send", "\(marks)   s",
       ]
     return sending ? trailers.map { "sending…   " + $0 } : trailers
@@ -466,11 +518,20 @@ public struct StatusBar {
     if let badgePill {
       let pill = CGRect(
         x: x, y: (body.midY - badgePill.height / 2).rounded(), width: badgePill.width, height: badgePill.height)
-      context.setFillColor(palette.focusOutline.cgColor)
+      let speedy = content.review?.speedy == true
+      context.setFillColor(speedy ? Self.speedyBadgeFill.cgColor : palette.focusOutline.cgColor)
       context.addPath(CGPath(roundedRect: pill, cornerWidth: points(4), cornerHeight: points(4), transform: nil))
       context.fillPath()
-      context.setFillColor(palette.statusBarBackground.cgColor)
-      badgePill.line.draw(in: context, at: CGPoint(x: pill.minX + points(6), y: baseline(badgePill.line)))
+      var textX = pill.minX + points(6)
+      if speedy {
+        let width = flameWidth(pill.height)
+        let room = CGRect(
+          x: textX - points(1), y: pill.minY + pill.height * 0.14, width: width, height: pill.height * 0.72)
+        Self.drawFlame(in: context, rect: room, frame: content.review?.flame ?? 0)
+        textX += width + points(3)
+      }
+      context.setFillColor(speedy ? Self.speedyBadgeInk.cgColor : palette.statusBarBackground.cgColor)
+      badgePill.line.draw(in: context, at: CGPoint(x: textX, y: baseline(badgePill.line)))
       x = pill.maxX + points(8)
     }
     if let clientLine {

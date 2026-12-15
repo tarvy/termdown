@@ -160,8 +160,21 @@ public struct ViewerInteraction {
       let changed =
         review.marks != oldValue.marks || review.isOn != oldValue.isOn || review.pass != oldValue.pass
       if marksList != nil, changed { refreshMarksList() }
+      // Speedy on starts the flame in the review badge at the next tick; speedy off stops it.
+      let speedy = review.isOn && review.style == .speedy
+      if speedy != (oldValue.isOn && oldValue.style == .speedy) {
+        flameDeadline = speedy ? 0 : nil
+        flameFrame = 0
+      }
     }
   }
+  /// Speedy review is on: the document text takes a red tint and the review badge burns.
+  public var speedyOn: Bool { review.isOn && review.style == .speedy }
+  /// When the review badge's flame next flickers, while speedy review is on.
+  var flameDeadline: UInt64?
+  /// Which flicker of the flame the badge draws.
+  var flameFrame = 0
+  static let flameNanoseconds: UInt64 = 125_000_000
   /// The marks pop-up (`M`), rebuilt whenever the marks change or move; nil while closed.
   public internal(set) var marksList: MarksListContent?
   /// The agent a review goes to, as the host last reported it.
@@ -188,6 +201,9 @@ public struct ViewerInteraction {
   var noteTargetSeq: Int?
   /// While editing, a mark was the last thing made: the next key, if it is `w` or `s`, sends instead of typing.
   var editMarkJustMade = false
+  /// While viewing, a mark was the last thing made: in speedy review the next key, if it is `w`, sends that mark
+  /// instead of turning speedy off.
+  var viewMarkJustMade = false
 
   public init(geometry: ViewGeometry, typography: Typography, environment: InteractionEnvironment) {
     self.geometry = geometry
@@ -212,7 +228,8 @@ public struct ViewerInteraction {
   }
 
   public var nextDeadline: UInt64? {
-    [message?.expires, copiedUntil, autoScrollDeadline, autosaveDeadline, blinkDeadline].compactMap { $0 }.min()
+    let deadlines = [message?.expires, copiedUntil, autoScrollDeadline, autosaveDeadline, blinkDeadline, flameDeadline]
+    return deadlines.compactMap { $0 }.min()
   }
 
   /// The file's folder for the status bar, abbreviated the way fish does: home as `~`, every folder above the file's
@@ -287,7 +304,7 @@ public struct ViewerInteraction {
     guard review.isOn else { return nil }
     return ReviewBarContent(
       legend: Self.reviewLegend(reviewHotkeys), marks: review.marks.count, sending: review.sending != .idle,
-      speedy: review.style == .speedy)
+      speedy: review.style == .speedy, flame: review.style == .speedy ? flameFrame : nil)
   }
 
   /// The status bar legend for a set of review hotkeys, shared by every document kind.
@@ -1047,6 +1064,11 @@ public struct ViewerInteraction {
     }
     if let deadline = blinkDeadline, now >= deadline {
       effects += blink(at: now)
+    }
+    if let deadline = flameDeadline, now >= deadline {
+      flameFrame &+= 1
+      flameDeadline = now + Self.flameNanoseconds
+      effects.append(.redrawStatusBar)
     }
     if let deadline = autosaveDeadline, now >= deadline {
       autosaveDeadline = nil

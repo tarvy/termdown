@@ -197,4 +197,20 @@ final class RenderPaletteTests: XCTestCase {
       XCTAssertGreaterThanOrEqual(ratio, requirement.minimum, requirement.name, file: file, line: line)
     }
   }
+
+  func testSpeedyTintPullsTheTextTowardRedAndLeavesTheRest() {
+    for dark in [true, false] {
+      let base = RenderPalette.fallback(dark: dark)
+      let tinted = base.speedyTinted()
+      for key in [\RenderPalette.text, \.headingText, \.mutedText] {
+        let before = base[keyPath: key]
+        let after = tinted[keyPath: key]
+        XCTAssertGreaterThan(after.r - (after.g + after.b) / 2, before.r - (before.g + before.b) / 2, "redder")
+      }
+      XCTAssertEqual(tinted.pageBackground, base.pageBackground)
+      XCTAssertEqual(tinted.link, base.link)
+      XCTAssertEqual(tinted.statusBarBackground, base.statusBarBackground)
+      XCTAssertNotEqual(tinted, base, "a toggle changes the palette, so the page redraws")
+    }
+  }
 }

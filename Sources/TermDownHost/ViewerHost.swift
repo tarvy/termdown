@@ -67,6 +67,8 @@ public final class ViewerHost {
   public internal(set) var interaction: ViewerInteraction
   public private(set) var theme: ResolvedTheme
   public private(set) var palette: RenderPalette
+  /// The palette carries speedy review's red tint.
+  var paletteSpeedy = false
   public let transport: DisplayTransport
   /// With TERMDOWN_LATENCY_LOG set to a path, one line per key: unix microseconds, the key, and the microseconds from
   /// reading it to the first frame written afterwards. A key that draws nothing is charged to the next frame.
@@ -378,6 +380,7 @@ public final class ViewerHost {
           filePath: file.path, text: selection.text, startLine: selection.startLine,
           startCharacter: selection.startCharacter, endLine: selection.endLine, endCharacter: selection.endCharacter))
     }
+    if interaction.speedyOn != paletteSpeedy { applyPalette() }
     scheduleTick()
     updateAnimations()
     driver.kick()
@@ -1484,11 +1487,20 @@ public final class ViewerHost {
 
   func applyTheme(_ resolved: ResolvedTheme) {
     theme = resolved
-    let next = resolved.palette
-    trace("theme \(resolved.source) background \(next.pageBackground) changed \(next != palette)")
+    trace("theme \(resolved.source) background \(resolved.palette.pageBackground)")
+    applyPalette()
+  }
+
+  /// Draws with the theme's palette, tinted red while speedy review is on. Called when the theme changes and when
+  /// speedy review turns on or off.
+  func applyPalette() {
+    paletteSpeedy = interaction.speedyOn
+    let next = paletteSpeedy ? theme.palette.speedyTinted() : theme.palette
+    trace("palette speedy \(paletteSpeedy) changed \(next != palette)")
     guard next != palette else { return }
     palette = next
-    mermaidTheme = MermaidTheme(palette: next)
+    // Diagrams keep the theme's own colors: the tint is for the text, and redrawing them on every toggle is slow.
+    mermaidTheme = MermaidTheme(palette: theme.palette)
     if let document { performDocument(document.setPalette(next)) }
     rebuildRasterizer()
     perform(interaction.assetsChanged())

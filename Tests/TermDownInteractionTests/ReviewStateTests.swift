@@ -301,7 +301,7 @@ final class ReviewStateTests: XCTestCase {
     XCTAssertEqual(h.model.review.style, .speedy)
     XCTAssertEqual(h.model.review.marks.count, 1)
     XCTAssertEqual(h.model.status.message?.text, ViewerInteraction.reviewNowSpeedyMessage)
-    XCTAssertEqual(h.model.status.message?.text, "Review is now speedy: w sends one, s sends all")
+    XCTAssertEqual(h.model.status.message?.text, "Speedy on: s sends all, w turns speedy off")
     h.run(h.model.openForReview(guide, at: h.now))
     XCTAssertEqual(h.model.review.style, .speedy, "the request is spent, and a plain one does not switch back")
   }

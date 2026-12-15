@@ -441,7 +441,7 @@ final class ReviewKeysTests: XCTestCase {
     h.run(h.model.applyReviewStyle(.speedy, at: 0))
     XCTAssertEqual(h.model.review.style, .speedy)
     XCTAssertEqual(
-      h.model.status.message?.text, "Speedy review on: select text, then 1-9 to mark, w sends one, s sends all")
+      h.model.status.message?.text, "Speedy review on: select text, then 1-9 to mark, s sends all, w turns speedy off")
     h.key(.char("m"))
     XCTAssertFalse(h.model.review.isOn)
     XCTAssertEqual(h.model.review.style, .standard, "the style ends with the review")
@@ -466,13 +466,77 @@ final class ReviewKeysTests: XCTestCase {
     XCTAssertEqual(h.model.review.marks.count, 2, "the host drops a mark only once it is sent")
   }
 
-  func testWOutsideSpeedyReviewOrWithNoMarksSaysSo() {
+  func testWTurnsSpeedyOnInAStandardReviewKeepingTheMarks() {
+    var h = reviewing("One two three.\n")
+    select("two", in: &h)
+    h.key(.char("1"))
+    h.key(.escape)
+    h.key(.char("j"))
+    h.key(.char("w"))
+    XCTAssertTrue(h.model.speedyOn)
+    XCTAssertEqual(h.model.review.marks.count, 1)
+    XCTAssertEqual(h.model.status.message?.text, ViewerInteraction.reviewNowSpeedyMessage)
+  }
+
+  func testWWithReviewOffStartsASpeedyReview() {
+    var h = Harness("Some text here.\n")
+    h.connectAgent()
+    XCTAssertTrue(h.key(.char("w")).contains(.reviewLaunched))
+    // The host reads the review-style setting as review turns on; the `w` asked for speedy, which wins.
+    h.run(h.model.applyReviewStyle(.standard, at: h.now))
+    XCTAssertTrue(h.model.review.isOn)
+    XCTAssertTrue(h.model.speedyOn)
+  }
+
+  func testWAloneTurnsSpeedyOffAndReviewStaysOnWithItsMarks() {
+    var h = speedy("One two three.\n")
+    select("two", in: &h)
+    h.key(.char("1"))
+    h.key(.char("j"))
+    XCTAssertEqual(h.key(.char("w")).filter { if case .sendMark = $0 { true } else { false } }, [])
+    XCTAssertFalse(h.model.speedyOn)
+    XCTAssertTrue(h.model.review.isOn)
+    XCTAssertEqual(h.model.review.style, .standard)
+    XCTAssertEqual(h.model.review.marks.count, 1)
+    XCTAssertEqual(h.model.status.message?.text, ViewerInteraction.speedyOffMessage)
+    h.key(.char("w"))
+    XCTAssertTrue(h.model.speedyOn, "w again turns it back on")
+  }
+
+  func testWWithNoMarksTurnsSpeedyOff() {
+    var h = speedy("Some text here.\n")
+    h.key(.char("w"))
+    XCTAssertFalse(h.model.speedyOn)
+    XCTAssertTrue(h.model.review.isOn)
+  }
+
+  func testSpeedyStaysOnWhileASendIsOnItsWay() {
+    var h = speedy("One two three.\n")
+    select("two", in: &h)
+    h.key(.char("1"))
+    h.key(.char("s"))
+    h.run(h.model.setReviewSending(.batch))
+    h.key(.char("j"))
+    h.key(.char("w"))
+    XCTAssertTrue(h.model.speedyOn, "the send was made in speedy style, so the style waits for it")
+  }
+
+  func testTheFlameFlickersOnlyWhileSpeedyIsOn() throws {
     var h = reviewing("Some text here.\n")
+    XCTAssertNil(h.model.flameDeadline)
     h.key(.char("w"))
-    XCTAssertEqual(h.model.status.message?.text, "w sends one mark in speedy review; s sends the pass")
-    h.run(h.model.applyReviewStyle(.speedy, at: 0))
+    XCTAssertEqual(h.model.flameDeadline, 0, "due at the next tick")
+    let frame = h.model.flameFrame
+    XCTAssertTrue(h.model.tick(at: 1_000).contains(.redrawStatusBar))
+    XCTAssertEqual(h.model.flameFrame, frame + 1)
+    XCTAssertEqual(h.model.flameDeadline, 1_000 + ViewerInteraction.flameNanoseconds)
+    XCTAssertEqual(h.model.status.review?.flame, frame + 1)
     h.key(.char("w"))
-    XCTAssertEqual(h.model.status.message?.text, "No marks to send: select text, then 1-9")
+    XCTAssertNil(h.model.flameDeadline)
+    XCTAssertNil(h.model.status.review?.flame)
+    h.key(.char("w"))
+    h.key(.char("m"))
+    XCTAssertNil(h.model.flameDeadline, "review off ends speedy and its flame")
   }
 
   func testASentMarkLeavesAndReviewStaysOnWithTheRest() {
