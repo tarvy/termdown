@@ -17,6 +17,8 @@ private struct Converter {
   let lineOffset: Int
   var slugger = Slugger()
   var footnoteLabels: [String] = []
+  /// Start columns that replace cmark's, for the paragraph of an item made a task item here: it starts after the box.
+  var startColumns: [Node: Int] = [:]
 
   init(body: String, lineOffset: Int) {
     self.body = body
@@ -39,6 +41,7 @@ private struct Converter {
     }
     guard let root = cmark_parser_finish(parser) else { return [] }
     defer { cmark_node_free(root) }
+    promoteTaskItems(root)
     footnoteLabels = children(root).filter { cmark_node_get_type($0) == CMARK_NODE_FOOTNOTE_DEFINITION }.map(literal)
     let documentRange = shifted(rawRange(root))
     let builder = TreeBuilder(range: documentRange)
@@ -123,7 +126,7 @@ private struct Converter {
 
   private func rawRange(_ node: Node) -> SourceRange {
     let startLine = Int(cmark_node_get_start_line(node))
-    var startColumn = Int(cmark_node_get_start_column(node))
+    var startColumn = startColumns[node] ?? Int(cmark_node_get_start_column(node))
     var endLine = Int(cmark_node_get_end_line(node))
     var endColumn = Int(cmark_node_get_end_column(node))
     switch cmark_node_get_type(node) {
@@ -295,10 +298,15 @@ private struct Converter {
         ? .ordered(start: Int(cmark_node_get_list_start(node))) : .bullet
       return .list(kind, isTight: cmark_node_get_list_tight(node) != 0)
     case CMARK_NODE_ITEM:
-      let task: TaskState? =
-        typeString(node) == "tasklist"
-        ? (cmark_gfm_extensions_get_tasklist_item_checked(node) ? .checked : .unchecked) : nil
-      return .item(task)
+      guard typeString(node) == "tasklist" else { return .item(nil, box: nil) }
+      let line = Int(cmark_node_get_start_line(node))
+      // The state comes from the box itself: cmark-gfm reports an item checked when "[x]" appears anywhere on its line.
+      guard let box = taskBox(line: line, markerIndex: Int(cmark_node_get_start_column(node)) - 1) else {
+        return .item(cmark_gfm_extensions_get_tasklist_item_checked(node) ? .checked : .unchecked, box: nil)
+      }
+      return .item(
+        box.checked ? .checked : .unchecked,
+        box: SourcePosition(line: line + lineOffset, column: box.index + 1))
     case CMARK_NODE_FOOTNOTE_DEFINITION:
       let label = literal(node)
       return .footnoteDefinition(
@@ -364,6 +372,93 @@ private struct Converter {
       builder.leafMarkdown(.footnoteReference(label: label, number: number), range: range)
     default:
       break
+    }
+  }
+
+  // MARK: Task items
+
+  /// The box of a task item whose marker starts at byte `markerIndex` of `line`: the marker, spaces or tabs, then
+  /// `[ ]`, `[x]` or `[X]` followed by a space, a tab or the line's end. Its byte index in the line, and whether it is
+  /// checked.
+  private func taskBox(line: Int, markerIndex: Int, needsSpaceAfter: Bool = false) -> (index: Int, checked: Bool)? {
+    guard lines.indices.contains(line - 1), markerIndex >= 0 else { return nil }
+    let bytes = Array(lines[line - 1])
+    var index = markerIndex
+    guard index < bytes.count else { return nil }
+    if [UInt8(ascii: "-"), UInt8(ascii: "*"), UInt8(ascii: "+")].contains(bytes[index]) {
+      index += 1
+    } else {
+      let digits = index
+      while index < bytes.count, index - digits < 9, (UInt8(ascii: "0")...UInt8(ascii: "9")).contains(bytes[index]) {
+        index += 1
+      }
+      guard index > digits, index < bytes.count, bytes[index] == UInt8(ascii: ".") || bytes[index] == UInt8(ascii: ")")
+      else { return nil }
+      index += 1
+    }
+    let afterMarker = index
+    while index < bytes.count, bytes[index] == UInt8(ascii: " ") || bytes[index] == UInt8(ascii: "\t") { index += 1 }
+    guard index > afterMarker, index + 2 < bytes.count, bytes[index] == UInt8(ascii: "["),
+      bytes[index + 2] == UInt8(ascii: "]")
+    else { return nil }
+    let mark = bytes[index + 1]
+    guard [UInt8(ascii: " "), UInt8(ascii: "x"), UInt8(ascii: "X")].contains(mark) else { return nil }
+    let after = index + 3
+    let space = after < bytes.count && (bytes[after] == UInt8(ascii: " ") || bytes[after] == UInt8(ascii: "\t"))
+    let end = after == bytes.count || (after == bytes.count - 1 && bytes[after] == UInt8(ascii: "\r"))
+    guard space || (end && !needsSpaceAfter) else { return nil }
+    return (index, mark != UInt8(ascii: " "))
+  }
+
+  /// cmark-gfm only recognizes a task item when its line starts with the list marker, so it misses one inside a block
+  /// quote ("> - [ ] task") or after another marker on the same line ("- - [ ] task"), and shows its box as text. Such
+  /// an item becomes a task item here: its box leaves the paragraph's text, and the paragraph starts after it.
+  private mutating func promoteTaskItems(_ root: Node) {
+    guard let iterator = cmark_iter_new(root) else { return }
+    var items: [Node] = []
+    while true {
+      let event = cmark_iter_next(iterator)
+      guard event != CMARK_EVENT_DONE, let node = cmark_iter_get_node(iterator) else { break }
+      if event == CMARK_EVENT_ENTER, cmark_node_get_type(node) == CMARK_NODE_ITEM, typeString(node) != "tasklist" {
+        items.append(node)
+      }
+    }
+    cmark_iter_free(iterator)
+    guard !items.isEmpty, let tasklist = cmark_find_syntax_extension("tasklist") else { return }
+    for item in items {
+      guard let paragraph = cmark_node_first_child(item), cmark_node_get_type(paragraph) == CMARK_NODE_PARAGRAPH,
+        cmark_node_get_start_line(paragraph) == cmark_node_get_start_line(item),
+        let text = cmark_node_first_child(paragraph), cmark_node_get_type(text) == CMARK_NODE_TEXT
+      else { continue }
+      let line = Int(cmark_node_get_start_line(item))
+      let marker = Int(cmark_node_get_start_column(item)) - 1
+      guard let box = taskBox(line: line, markerIndex: marker, needsSpaceAfter: true),
+        box.index + 1 == Int(cmark_node_get_start_column(paragraph))
+      else { continue }
+      let bytes = Array(lines[line - 1])
+      let literal = Array(literal(text).utf8)
+      guard literal.count >= 3, literal[0..<3].elementsEqual(bytes[box.index..<(box.index + 3)]) else { continue }
+      let rest = literal.dropFirst(3).drop { $0 == UInt8(ascii: " ") || $0 == UInt8(ascii: "\t") }
+      guard rest.count < literal.count - 3 || literal.count == 3 else { continue }
+      var start = box.index + 3
+      while start < bytes.count, bytes[start] == UInt8(ascii: " ") || bytes[start] == UInt8(ascii: "\t") { start += 1 }
+      if !rest.isEmpty {
+        cmark_node_set_literal(text, String(decoding: rest, as: UTF8.self))
+        startColumns[paragraph] = start + 1
+      } else if let next = cmark_node_next(text) {
+        // A break after the box would leave the paragraph starting with a line break: keep such an item as it is.
+        let type = cmark_node_get_type(next)
+        guard type != CMARK_NODE_SOFTBREAK, type != CMARK_NODE_LINEBREAK else { continue }
+        cmark_node_unlink(text)
+        cmark_node_free(text)
+        startColumns[paragraph] = start + 1
+      } else {
+        // Nothing follows the box: the item is empty, as cmark-gfm leaves "- [ ] " outside a quote.
+        cmark_node_unlink(paragraph)
+        cmark_node_free(paragraph)
+      }
+      cmark_node_set_syntax_extension(item, tasklist)
+      cmark_gfm_extensions_set_tasklist_item_checked(item, box.checked)
     }
   }
 

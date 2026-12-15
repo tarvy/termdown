@@ -67,6 +67,7 @@ struct ItemNode {
   var id: BlockID
   var marker: Int?
   var task: TaskState?
+  var taskBox: SourcePosition? = nil
   var children: [Node]
 }
 

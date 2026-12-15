@@ -113,7 +113,8 @@ extension ViewerInteraction {
     clicks = ClickRecord(time: now, point: pane, count: count)
     let hit = layout.hit(page)
     var target = hit.target
-    if case .task = target { target = nil }
+    // While editing (or with no box found in the source) a press on a task box is a press on the text beside it.
+    if case .task(_, _, let box) = target, box == nil || edit != nil || file == nil { target = nil }
     let before = overlay.selection
     press = Press(
       kind: .content(target: target, region: hit.region), start: pane, selectionBefore: before,
@@ -140,6 +141,7 @@ extension ViewerInteraction {
       }
     case .detailsToggle(let id): return .details(id)
     case .copyCode(let id, _): return .codeBlock(id)
+    case .task(let id, _, _?) where canToggleTasks: return .task(id)
     default: break
     }
     if let block = codeBlock(at: page) { return .codeBlock(block) }
@@ -317,7 +319,7 @@ extension ViewerInteraction {
     case .link(let href): return follow(href, at: now)
     case .copyCode(let id, _): return copyCode(id, at: now)
     case .detailsToggle(let id): return toggleDetails(id)
-    case .task: return []
+    case .task(_, _, let box): return toggleTask(box, at: now)
     }
   }
 
@@ -343,6 +345,7 @@ extension ViewerInteraction {
           linkRange = layout.prepared.links.first { $0.range.contains(position) && $0.href == href }?.range
         }
       case .copyCode, .detailsToggle: shape = .pointer
+      case .task(_, _, _?) where canToggleTasks: shape = .pointer
       case .task, nil: shape = layout.isOverText(page) ? .text : .default
       }
       block = codeBlock(at: page)

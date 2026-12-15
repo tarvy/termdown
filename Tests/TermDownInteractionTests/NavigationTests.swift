@@ -277,14 +277,14 @@ final class DocumentStateTests: XCTestCase {
     XCTAssertEqual(h.layout.expandedDetails.count, 1)
   }
 
-  func testTaskBoxesAreReadOnly() {
+  func testATaskBoxClickTogglesTheFile() {
     var h = Harness("- [ ] open task\n- [x] done task")
     let box = h.layout.targets.first { if case .task = $0.target { true } else { false } }!
-    let effects = h.click(CGPoint(x: box.rect.midX, y: box.rect.midY))
-    XCTAssertTrue(effects.layoutRequests.isEmpty)
+    h.click(CGPoint(x: box.rect.midX, y: box.rect.midY))
+    XCTAssertEqual(h.system.files["/docs/guide.md"], "- [x] open task\n- [x] done task")
     XCTAssertEqual(h.layout.targets.filter { if case .task = $0.target { true } else { false } }.count, 2)
     XCTAssertEqual(
-      h.layout.decorations.filter { $0.kind == .taskBox(checked: true) }.count, 1, "nothing toggles")
+      h.layout.decorations.filter { $0.kind == .taskBox(checked: true) }.count, 2, "the reload draws it ticked")
   }
 
   func testZoomAnchorsTheTopContent() {

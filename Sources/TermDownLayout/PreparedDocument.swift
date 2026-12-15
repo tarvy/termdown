@@ -493,11 +493,16 @@ private final class Preparer {
         let stop = editable.blankLineStop(at: start, leaves: leaves)
       {
         if placeholder == stop { placeholder = nil }
-        items.append(ItemNode(id: id, marker: marker, task: item.task, children: [placeholderNode(at: stop, context: inner)]))
+        items.append(
+          ItemNode(
+            id: id, marker: marker, task: item.task, taskBox: item.taskBox,
+            children: [placeholderNode(at: stop, context: inner)]))
         continue
       }
       items.append(
-        ItemNode(id: id, marker: marker, task: item.task, children: blocks(item.blocks, context: inner, container: span)))
+        ItemNode(
+          id: id, marker: marker, task: item.task, taskBox: item.taskBox,
+          children: blocks(item.blocks, context: inner, container: span)))
     }
     return ListNode(isTight: list.isTight, items: items)
   }

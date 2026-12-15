@@ -25,6 +25,7 @@ struct Harness {
   var loads: [URL] = []
   var layoutRequests: [LayoutRequest] = []
   var saves: [SaveRequest] = []
+  var toggles: [TaskToggleRequest] = []
   var effects: [InteractionEffect] = []
   var now: UInt64 = 10 * second
 
@@ -71,6 +72,19 @@ struct Harness {
           run(model.saved(revision: request.revision, text: request.text))
         } else {
           run(model.saveRefused("changed on disk", conflict: true, at: now))
+        }
+      case .toggleTask(let request):
+        // Like the host: flip the box in what is on disk now, or leave the file and say so; then the file watcher
+        // reports the write.
+        let path = request.file.standardizedFileURL.path
+        if let bytes = request.toggle.apply(to: Array((system.files[path] ?? "").utf8), shown: request.shown) {
+          let text = String(decoding: bytes, as: UTF8.self)
+          system.files[path] = text
+          toggles.append(request)
+          model.taskToggled(text)
+          run(model.fileChanged(source: text, at: now))
+        } else {
+          run(model.show(ViewerInteraction.taskChangedMessage, kind: .error, at: now))
         }
       case .writeClipboard(let text, let markdown):
         clipboard.append(text)

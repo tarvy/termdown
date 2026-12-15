@@ -522,6 +522,8 @@ public final class ViewerHost {
       save(request)
     case .reloadEdit(let url):
       if let text = try? read(url) { perform(interaction.takeDiskVersion(text, at: Self.now())) }
+    case .toggleTask(let request):
+      toggleTask(request)
     case .openAgentPicker:
       openAgentPicker()
     case .chooseReviewAgent:
@@ -820,6 +822,31 @@ public final class ViewerHost {
       watcher?.rearmIfNeeded()
     } catch {
       perform(interaction.saveRefused("Could not save \(request.file.lastPathComponent)", conflict: false, at: Self.now()))
+    }
+  }
+
+  /// Ticks or clears a task box in the file. The file is read again first, so a change made since the preview drew it
+  /// (someone typing in an editor beside it) is never overwritten: the box flips only while its line still reads the
+  /// same and is still a task item. The write is atomic, and the file watcher brings the new text back like any other
+  /// change, so there is no second reload path.
+  func toggleTask(_ request: TaskToggleRequest) {
+    let name = request.file.lastPathComponent
+    guard let disk = try? Data(contentsOf: request.file) else {
+      return perform(interaction.show(Self.cannotRead(request.file), kind: .error, at: Self.now()))
+    }
+    guard let bytes = request.toggle.apply(to: Array(disk), shown: request.shown),
+      let text = String(bytes: bytes, encoding: .utf8), text.utf8.elementsEqual(bytes)
+    else {
+      trace("task at line \(request.toggle.box.line) left: the file changed")
+      return perform(interaction.show(ViewerInteraction.taskChangedMessage, kind: .error, at: Self.now()))
+    }
+    do {
+      try services.writeFile(request.file, text)
+      trace("toggled task at line \(request.toggle.box.line)")
+      interaction.taskToggled(text)
+      watcher?.rearmIfNeeded()
+    } catch {
+      perform(interaction.show("Could not save \(name)", kind: .error, at: Self.now()))
     }
   }
 

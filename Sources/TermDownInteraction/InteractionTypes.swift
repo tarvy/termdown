@@ -1,6 +1,7 @@
 import CoreGraphics
 import Foundation
 import TermDownCore
+import TermDownDocument
 import TermDownLayout
 import TermDownRender
 
@@ -31,6 +32,8 @@ public enum InteractionEffect: Equatable {
   case save(SaveRequest)
   /// Read the file again and replace the edited text with it (the person chose the file's version).
   case reloadEdit(URL)
+  /// Tick or clear a task box in the file, re-read now; answer a write with `taskToggled`. The file watcher redraws.
+  case toggleTask(TaskToggleRequest)
   /// `m` with several agents and none chosen: the host opens the agent picker in its review form, and on a choice
   /// routes to that agent and calls `startReview`.
   case chooseReviewAgent
@@ -190,6 +193,7 @@ public enum Focusable: Hashable, Sendable {
   case codeBlock(BlockID)
   case table(BlockID)
   case video(Int, href: String)
+  case task(BlockID)
 }
 
 /// One save: the text, the file it belongs to, and the disk bytes it was edited from. Unless forced, the host
@@ -200,6 +204,20 @@ public struct SaveRequest: Equatable, Sendable {
   public var file: URL
   public var base: [UInt8]
   public var force: Bool
+}
+
+/// One click on a task box: the file, the box, and the text the preview showed when it was clicked. The host writes
+/// only when the box is still there and still the same task item (see `TaskToggle.apply`).
+public struct TaskToggleRequest: Equatable, Sendable {
+  public var file: URL
+  public var toggle: TaskToggle
+  public var shown: [UInt8]
+
+  public init(file: URL, toggle: TaskToggle, shown: [UInt8]) {
+    self.file = file
+    self.toggle = toggle
+    self.shown = shown
+  }
 }
 
 public struct InteractionTiming: Sendable {

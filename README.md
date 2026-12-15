@@ -222,7 +222,7 @@ TermDown previews Markdown files that live on another machine, when the pane nam
 **What works.** Reading, scrolling, find, selection and copy, links to URLs (they open on this Mac), zoom, and images the document references (`png`, `jpg`, `jpeg`, `gif`, `webp` and `svg`, up to 20 MiB each and 100 per document). When the file changes on the host, the preview updates. If the file is deleted, the preview keeps the last copy and says so. Pages cross the network as images, so a large page redraws more slowly than it does locally.
 
 **Not available yet.** For a file on a remote host:
-- Editing (`e`, `E`, `,`, `i`) says `Editing files on build-host isn't available yet`. Clicking text does nothing.
+- Editing (`e`, `E`, `,`, `i`) says `Editing files on build-host isn't available yet`. Clicking text does nothing. Clicking a task box says the same and leaves it as it is.
 - Review (`m`, `M`, `s`, `w`, `1`–`9`) says `Review isn't available for files on build-host yet`. Cmd-Shift-R in a remote pane and `termdown review --server …` open a plain preview, or show the one already open, and the bar says the same.
 - `D` says `Changes since the last pass need review, which isn't available for files on build-host yet`.
 - Pairing an agent (`a`, `A`, Cmd-L) says `Agents can't pair with a preview of a file on build-host yet`.
@@ -338,6 +338,7 @@ termdown config unset editor
 
 - Wheel scrolls. Shift+wheel or a sideways swipe scrolls a wide code block or table.
 - Click follows a link, opens or closes a details section, or copies a code block with its Copy button.
+- Click a task list box (`- [ ] thing`) to tick it, and again to clear it. TermDown changes only that box in the file, `[ ]` to `[x]` and back, and the preview redraws from the saved file. It reads the file again first: if the box's line has changed since the preview drew it, for example while you type in an editor beside it, the file is left alone and the bar says `File changed on disk: task left as it is`. Boxes stay as they are while you edit in place (a click there moves the caret), while an editor syncs the file live, and in a preview of a file on another host.
 - With Neovim beside the preview, click also moves the editor's cursor to the spot you clicked.
 - Drag selects text. Double-click selects a word, and triple-click selects a paragraph, list item or table cell.
 
@@ -363,9 +364,9 @@ termdown config unset editor
 | b, Page Up | Scroll up a page |
 | g, Home | Top |
 | G, End | Bottom |
-| Tab, Shift-Tab | Focus the next or previous link, details section, code block or wide table |
+| Tab, Shift-Tab | Focus the next or previous link, details section, task box, code block or wide table |
 | h, l, Left, Right | Scroll the focused code block or table sideways |
-| Enter | Follow the focused link, open or close the focused details section, or copy the focused code block |
+| Enter | Follow the focused link, open or close the focused details section, tick or clear the focused task box, or copy the focused code block |
 | c | Copy the focused code block |
 | Esc | Close find, then clear the selection, then clear focus |
 | Backspace, h | Go back |

@@ -109,6 +109,8 @@ public struct ListItem: Hashable, Sendable {
   public var task: TaskState?
   public var blocks: [Block]
   public var range: SourceRange
+  /// Where a task item's box (its `[`) is in the file: line and byte column, both from 1, counting front matter.
+  public var taskBox: SourcePosition? = nil
 }
 
 public struct CodeBlock: Hashable, Sendable {
