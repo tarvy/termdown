@@ -100,6 +100,8 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
   public var onStopped: () -> Void = {}
   public var onNavigation: (NavigationDecision, URL?) -> Void = { _, _ in }
   public var canLeave: () -> Bool = { true }
+  /// Which links may open another app; read at each click.
+  public var appLinks: () -> AppLinks = { .none }
 
   /// The folder of the file the reviewer opened: the page reads files only from here, and navigates only within it.
   public private(set) var root: URL?
@@ -339,7 +341,7 @@ public final class WebPage: NSObject, WKNavigationDelegate, WKUIDelegate {
   func decide(_ url: URL?, isMainFrame: Bool) -> NavigationDecision {
     NavigationPolicy.decide(
       url, isMainFrame: isMainFrame, current: webView.url ?? file, root: root,
-      userInitiated: isMainFrame && takeClick(url), canLeave: canLeave())
+      userInitiated: isMainFrame && takeClick(url), canLeave: canLeave(), appLinks: appLinks())
   }
 
   public func webView(

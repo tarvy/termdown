@@ -31,6 +31,7 @@ extension SettingKey {
     case .agentPairing: "agent-pairing"
     case .agent: "agent"
     case .reviewStyle: "review-style"
+    case .linkSchemes: "link-schemes"
     }
   }
 
@@ -46,8 +47,16 @@ extension SettingKey {
     case .editorKind: EditorKind.allCases.map(\.rawValue)
     case .agentPairing: AgentPairing.allCases.map(\.rawValue)
     case .reviewStyle: ReviewStyle.allCases.map(\.rawValue)
-    case .editor, .agent: nil
+    case .editor, .agent, .linkSchemes: nil
     }
+  }
+
+  /// What `config set` says it expected when a value is refused.
+  var expected: String? {
+    if self == .linkSchemes {
+      return "scheme names such as vscode,obsidian, or *; never " + refusedSchemes.sorted().joined(separator: ", ")
+    }
+    return allowedValues?.joined(separator: ", ")
   }
 }
 
@@ -110,6 +119,10 @@ public struct ConfigRunner {
     case .agent: return Effective(value: settings.agent, source: explicit ? "setting" : "default")
     case .reviewStyle:
       return Effective(value: settings.reviewStyle.rawValue, source: explicit ? "setting" : "default")
+    case .linkSchemes:
+      return Effective(
+        value: settings.linkSchemes.isEmpty ? nil : settings.linkSchemes.description,
+        source: explicit ? "setting" : "default")
     case .editor:
       if let editor = settings.editor { return Effective(value: editor, source: "setting") }
       guard case .resolved(let resolved) = resolution.outcome else { return Effective(value: nil, source: "unset") }
@@ -168,7 +181,7 @@ public struct ConfigRunner {
 
   private func set(_ key: SettingKey, _ value: String) -> ConfigOutput {
     guard key.isValid(value) else {
-      let expected = key.allowedValues.map { " (expected \($0.joined(separator: ", ")))" } ?? ""
+      let expected = key.expected.map { " (expected \($0))" } ?? ""
       return .failure("invalid value for \(key.cliName): \(value)\(expected)", status: 64)
     }
     if key == .editor {
@@ -181,6 +194,8 @@ public struct ConfigRunner {
         return .failure("not found: \(first)", status: 1)
       }
     }
+    // A list is saved the way it is shown: lowercased, sorted, comma-separated.
+    let value = key == .linkSchemes ? LinkSchemes(setting: value)?.description ?? value : value
     do {
       try SettingsStore.update(paths, set: [key: value])
     } catch {

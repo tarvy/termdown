@@ -52,7 +52,9 @@ enum ViewCommand {
     nonisolated(unsafe) let resolver = Terminal.themeResolver()
     let services = HostServices(
       output: gate, stagers: stagers,
-      environment: InteractionEnvironment(openURL: { NSWorkspace.shared.open($0) }),
+      environment: InteractionEnvironment(
+        openURL: { NSWorkspace.shared.open($0) },
+        appLinks: { AppLinks.system(SettingsStore.load(paths).linkSchemes) }),
       highlighter: SyntaxHighlighter(), mermaid: MermaidRenderer(),
       resolveTheme: { resolver.resolve(inBand: $0, sourceBlock: source) },
       crossCheck: { $0.note(for: resolver.crossCheck($0, sourceBlock: source)) },

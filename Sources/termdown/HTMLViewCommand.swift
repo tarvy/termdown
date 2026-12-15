@@ -36,7 +36,9 @@ enum HTMLViewCommand {
     if ProcessInfo.processInfo.environment["TERMDOWN_TRACE"] == "1" { trace = { log.write("trace " + $0) } }
     let services = HostServices(
       output: GatedTerminalOutput(FileDescriptorOutput()), stagers: FrameStaging.preferred(),
-      environment: InteractionEnvironment(openURL: { NSWorkspace.shared.open($0) }),
+      environment: InteractionEnvironment(
+        openURL: { NSWorkspace.shared.open($0) },
+        appLinks: { AppLinks.system(SettingsStore.load(paths).linkSchemes) }),
       log: { log.write($0) }, trace: trace, screenScale: NSScreen.main?.backingScaleFactor)
     let host = HTMLViewerHost(size: size, theme: resolved.theme, file: url, services: services)
     host.onQuit = { quit(host) }

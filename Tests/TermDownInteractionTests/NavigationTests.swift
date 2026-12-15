@@ -210,6 +210,27 @@ final class LinkTests: XCTestCase {
     XCTAssertEqual(h.model.status.message?.text, "Cannot open missing.md")
   }
 
+  func testLinksToOtherAppsOpenOnlyWhenNamedAndRegistered() {
+    var h = Harness("[pane](myapp://focus/pane) and [code](vscode://file/a.md)")
+    h.click(h.point(of: "pane"))
+    XCTAssertEqual(h.system.opened, [], "no scheme is on by default")
+    XCTAssertEqual(h.model.status.message?.kind, .error)
+    XCTAssertEqual(h.model.status.message?.text, "No app on this Mac opens myapp: links")
+
+    h.system.appLinks = AppLinks(schemes: LinkSchemes(setting: "myapp,vscode")!, hasApp: { $0.scheme == "myapp" })
+    h.click(h.point(of: "pane"))
+    XCTAssertEqual(h.system.opened, [URL(string: "myapp://focus/pane")!])
+    h.click(h.point(of: "code"))
+    XCTAssertEqual(h.system.opened.count, 1, "vscode is named but has no app here")
+    XCTAssertEqual(h.model.status.message?.text, "No app on this Mac opens vscode: links")
+
+    h.system.appLinks = AppLinks(schemes: .none, hasApp: { _ in true })
+    h.click(h.point(of: "code"))
+    XCTAssertEqual(h.system.opened.count, 1)
+    XCTAssertEqual(
+      h.model.status.message?.text, "vscode: links are off; termdown config set link-schemes vscode turns them on")
+  }
+
   func testUnsafeLocalFilesAreRefused() {
     var h = Harness("[script](run.sh)", files: ["/docs/run.sh": "echo"])
     h.system.safeLocal = false

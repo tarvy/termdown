@@ -562,7 +562,7 @@ extension ViewerInteraction {
 
   mutating func follow(_ href: String, at now: UInt64) -> [InteractionEffect] {
     guard let file else { return [] }
-    switch linkAction(href: href, currentFile: file, fileExists: environment.fileExists) {
+    switch linkAction(href: href, currentFile: file, fileExists: environment.fileExists, apps: environment.appLinks()) {
     case .scrollToAnchor(let name):
       return jump(toAnchor: name, at: now)
     case .openMarkdown(let url, let fragment):
@@ -581,6 +581,8 @@ extension ViewerInteraction {
         return show("Could not open \(url.absoluteString)", kind: .error, at: now)
       }
       return []
+    case .refuse(let reason):
+      return show(reason, kind: .error, at: now)
     case .ignore:
       return show("Cannot open \(href)", kind: .error, at: now)
     }

@@ -37,7 +37,9 @@ final class LinkRoutingTests: XCTestCase {
   func testIgnoresMissingAndDangerousSchemes() {
     XCTAssertEqual(linkAction(href: "missing.md", currentFile: current, fileExists: exists), .ignore)
     XCTAssertEqual(linkAction(href: "javascript:alert(1)", currentFile: current, fileExists: exists), .ignore)
-    XCTAssertEqual(linkAction(href: "ssh://host", currentFile: current, fileExists: exists), .ignore)
+    XCTAssertEqual(
+      linkAction(href: "ssh://host", currentFile: current, fileExists: exists),
+      .refuse("No app on this Mac opens ssh: links"), "by default no link opens another app")
   }
 
   func testPercentEncodedPaths() {
@@ -180,5 +182,62 @@ final class HistoryTests: XCTestCase {
     XCTAssertEqual(history.pop()?.offset, 2)
     XCTAssertEqual(history.pop()?.offset, 1)
     XCTAssertNil(history.pop())
+  }
+}
+
+final class AppLinkRoutingTests: XCTestCase {
+  let current = URL(fileURLWithPath: "/docs/guide/index.md")
+  let registered: Set<String> = ["vscode", "obsidian", "myapp", "smb", "ssh", "x-apple.systempreferences"]
+
+  func action(_ href: String, _ setting: String?) -> LinkAction {
+    let schemes = setting.map { LinkSchemes(setting: $0)! } ?? .none
+    let apps = AppLinks(schemes: schemes, hasApp: { [registered] in registered.contains($0.scheme!.lowercased()) })
+    return linkAction(href: href, currentFile: current, fileExists: { _ in false }, apps: apps)
+  }
+
+  func testNamedSchemesWithAnAppOpen() {
+    XCTAssertEqual(action("myapp://some/path", "myapp"), .openExternal(URL(string: "myapp://some/path")!))
+    XCTAssertEqual(
+      action(" VSCode://file/a.md:3 ", "obsidian, vscode"), .openExternal(URL(string: "VSCode://file/a.md:3")!))
+    XCTAssertEqual(action("obsidian://open?vault=notes", "vscode obsidian"), .openExternal(URL(string: "obsidian://open?vault=notes")!))
+  }
+
+  func testOtherAppsAreOffByDefault() {
+    XCTAssertEqual(
+      action("myapp://some/path", nil), .refuse("myapp: links are off; termdown config set link-schemes myapp turns them on"))
+    XCTAssertEqual(action("obsidian://open", "vscode"), .refuse("obsidian: links are off; termdown config set link-schemes obsidian turns them on"))
+    XCTAssertEqual(action("https://example.com", nil), .openExternal(URL(string: "https://example.com")!), "web is always on")
+  }
+
+  func testUnregisteredSchemesSayNoAppOpensThem() {
+    XCTAssertEqual(action("nothing://x", "nothing"), .refuse("No app on this Mac opens nothing: links"))
+    XCTAssertEqual(action("nothing://x", "*"), .refuse("No app on this Mac opens nothing: links"))
+    XCTAssertEqual(action("nothing://x", nil), .refuse("No app on this Mac opens nothing: links"))
+  }
+
+  func testStarOpensAppsButNotSharesOrRemoteLogins() {
+    XCTAssertEqual(action("myapp://go", "*"), .openExternal(URL(string: "myapp://go")!))
+    XCTAssertEqual(action("x-apple.systempreferences:x", "*"), .openExternal(URL(string: "x-apple.systempreferences:x")!))
+    for href in ["smb://server/share", "ssh://host"] {
+      guard case .refuse = action(href, "*") else { return XCTFail(href) }
+    }
+    XCTAssertEqual(action("ssh://host", "*,ssh"), .openExternal(URL(string: "ssh://host")!), "named, it opens")
+  }
+
+  func testScriptAndInlineSchemesNeverOpen() {
+    for href in ["javascript:alert(1)", "JavaScript:alert(1)", "vbscript:x", "data:text/html,hi", "blob:x", "about:blank"] {
+      XCTAssertEqual(action(href, "*"), .ignore, href)
+    }
+  }
+
+  func testTheSettingParses() {
+    XCTAssertEqual(LinkSchemes(setting: "VSCode, obsidian")?.description, "obsidian,vscode")
+    XCTAssertEqual(LinkSchemes(setting: "myapp *")?.description, "*,myapp")
+    XCTAssertEqual(LinkSchemes(setting: "x-apple.systempreferences")?.named, ["x-apple.systempreferences"])
+    for bad in ["", " , ", "javascript", "vscode,file", "data", "my app:", "1abc", "vscode://"] {
+      XCTAssertNil(LinkSchemes(setting: bad), bad)
+    }
+    XCTAssertFalse(LinkSchemes(setting: "*")!.allows("javascript"))
+    XCTAssertTrue(LinkSchemes.none.isEmpty)
   }
 }

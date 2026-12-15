@@ -219,7 +219,7 @@ TermDown previews Markdown files that live on another machine, when the pane nam
 
 **What the host needs.** Python 3.8 or later on the login shell's `PATH`, and a Rex server with API revision 23 or later that allows copying files (not started with `--no-fs`). An older server is refused with a message that names its revision. The first time, TermDown copies a small helper to `~/.cache/termdown/` on the host and leaves it there for later previews. `termdown doctor` names the file; remove it by hand if you stop previewing files on that host. If python3 is missing or too old, Cmd-Shift-R says so and opens nothing.
 
-**What works.** Reading, scrolling, find, selection and copy, links to URLs (they open on this Mac), zoom, and images the document references (`png`, `jpg`, `jpeg`, `gif`, `webp` and `svg`, up to 20 MiB each and 100 per document). When the file changes on the host, the preview updates. If the file is deleted, the preview keeps the last copy and says so. Pages cross the network as images, so a large page redraws more slowly than it does locally.
+**What works.** Reading, scrolling, find, selection and copy, links to URLs and, with `link-schemes`, to other apps (they open on this Mac), zoom, and images the document references (`png`, `jpg`, `jpeg`, `gif`, `webp` and `svg`, up to 20 MiB each and 100 per document). When the file changes on the host, the preview updates. If the file is deleted, the preview keeps the last copy and says so. Pages cross the network as images, so a large page redraws more slowly than it does locally.
 
 **Not available yet.** For a file on a remote host:
 - Editing (`e`, `E`, `,`, `i`) says `Editing files on build-host isn't available yet`. Clicking text does nothing.
@@ -252,7 +252,7 @@ Not yet for PDFs: zoom, links and annotations inside the PDF, typing edits (`i`)
 
 - `j`, `k`, the arrows, `d`, `u`, Space, `b`, Page Up, Page Down, `g`, `G`, Home and End scroll; the wheel scrolls whatever is under the pointer. Arrows, Space, Page Up, Page Down, Home, End and Enter go to the page first, so a deck can use them, and scroll only when it does not.
 - Drag selects text, double-click a word and triple-click a paragraph; `y` copies, Cmd-A selects all, Esc clears.
-- A click goes to the page. Web and mail links open in your browser or mail app, links to other HTML files in the same folder open in the pane, and other local files open only when they are safe to open (images, PDFs, plain text). Only your own click follows a link: a page cannot follow one, redirect itself, open a window or open any other kind of link by itself.
+- A click goes to the page. Web and mail links open in your browser or mail app, links to other HTML files in the same folder open in the pane, and other local files open only when they are safe to open (images, PDFs, plain text). Links to other apps follow the `link-schemes` setting, as in [Links](#links). Only your own click follows a link: a page cannot follow one, redirect itself, open a window or open any other kind of link by itself.
 - `r` reloads, `?` lists the keys, `q` quits.
 
 **Review.** `m`, `1` to `9`, `U`, `x` and `s` work as in [Review](#review): marks color the page with the CSS Custom Highlight API, so the page's own HTML is never changed. A mark remembers its passage by the quoted text, up to 32 characters around it and the CSS path of the element holding it, so it is found again after the page reloads; marks whose text is gone are reported in the bar. A pass names the file, and for each mark the quote, its heading and CSS path, and the line where its words first appear in the source; quoted text is labelled as page content, not instructions. `A` picks which connected agent reviews go to. After a pass review stays on with the marks cleared, as for Markdown. With review on, a link to another page in the folder opens only when no marks are unsent, and following it ends review; with unsent marks the bar says `End review (m) before leaving this page`.
@@ -292,7 +292,7 @@ termdown config get <name>
 termdown config set <name> <value>
 termdown config unset <name>
 ```
-`termdown config` shows each setting with its effective value and whether it comes from a setting, a default or detection, then how the editor resolves and which editors it found. `get` prints one value, `set` validates and saves it, and `unset` removes it. The names are `previews`, `edit-mode`, `editor`, `editor-kind`, `agent-pairing` and `agent`; see [Settings](#settings).
+`termdown config` shows each setting with its effective value and whether it comes from a setting, a default or detection, then how the editor resolves and which editors it found. `get` prints one value, `set` validates and saves it, and `unset` removes it. The names are `previews`, `edit-mode`, `editor`, `editor-kind`, `agent-pairing`, `agent`, `review-style` and `link-schemes`; see [Settings](#settings).
 
 ### Edit
 ```
@@ -325,6 +325,7 @@ Change settings with `termdown config`, the editor picker (`,`) or `termdown set
 | `agent-pairing` | `opener`, `all`, `ask` | `opener` | Which connected Claude Code sessions get a preview's highlights: the one in the pane that opened it (every session when none is), all of them, or ask when a second connects. `A` overrides it for one preview. See [Pairing agents with a preview](#pairing-agents-with-a-preview). |
 | `agent` | a command | `claude` | What `termdown claude` and Start a new agent run. |
 | `review-style` | `standard`, `speedy` | `standard` | How a review sends: `standard` sends each pass as a file for the agent to read; `speedy` sends the marks themselves in one short message, and `w` sends one mark at a time (see Speedy review). |
+| `link-schemes` | scheme names, comma-separated, or `*` | none | Which links may open another app, beyond web and mail links, when an app on this Mac is registered for them. `*` allows any such scheme except shares and remote logins. See [Links](#links). |
 
 ```
 termdown config set editor nvim
@@ -350,6 +351,9 @@ termdown config unset editor
 - Links to other Markdown files and to PDFs open in the preview. Backspace goes back.
 - Web and mailto links open in your browser or mail app.
 - Links to local files open only when the target is an image, audio or video, or plain text. Scripts, apps, HTML, and SVG are blocked.
+- Links that open another app, such as `vscode://`, `obsidian://`, `slack://`, `zoommtg://` or a scheme your own app registers, are off until you name their schemes: `termdown config set link-schemes vscode,obsidian`. Such a link then opens when you click it, if an app on this Mac is registered for the scheme; otherwise the status bar says `No app on this Mac opens myapp: links`. A scheme you have not named says `myapp: links are off` and how to turn it on. `*` allows every scheme an app is registered for, except shares and remote logins (`smb`, `afp`, `nfs`, `ftp`, `sftp`, `ssh`, `telnet`, `vnc` and the like), which open only when named. `javascript:`, `vbscript:`, `data:`, `blob:` and `about:` links never open.
+
+Why off by default: a preview shows Markdown you may not have written, and TermDown opens a link the moment you click it, without asking first as a browser does. A link's text can say anything, so a click could otherwise start a call, join a meeting, mount a share or hand an app a crafted request. Naming the schemes you use keeps that to apps you chose.
 
 ## Keys
 

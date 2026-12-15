@@ -39,6 +39,23 @@ final class ConfigCLITests: XCTestCase {
     XCTAssertTrue(runner().run(.show).stdout.contains("review-style  speedy  (setting)"))
   }
 
+  func testLinkSchemesIsAListSavedLowercasedAndSorted() throws {
+    XCTAssertEqual(try parsed(["set", "link-schemes", "VSCode, myapp"]), .set(.linkSchemes, "VSCode, myapp"))
+    XCTAssertEqual(runner().run(.get(.linkSchemes)).status, 1, "unset by default")
+    XCTAssertEqual(runner().run(.set(.linkSchemes, "VSCode, myapp")).stdout, "link-schemes = myapp,vscode\n")
+    XCTAssertEqual(runner().run(.get(.linkSchemes)).stdout, "myapp,vscode\n")
+    XCTAssertEqual(SettingsStore.load(paths).linkSchemes, LinkSchemes(named: ["myapp", "vscode"], anyWithApp: false))
+    XCTAssertTrue(runner().run(.show).stdout.contains("link-schemes  myapp,vscode  (setting)"))
+    let refused = runner().run(.set(.linkSchemes, "vscode,javascript"))
+    XCTAssertEqual(refused.status, 64)
+    XCTAssertEqual(
+      refused.stderr,
+      "invalid value for link-schemes: vscode,javascript (expected scheme names such as vscode,obsidian, or *;"
+        + " never about, blob, data, file, javascript, vbscript)")
+    XCTAssertEqual(runner().run(.unset(.linkSchemes)).status, 0)
+    XCTAssertEqual(SettingsStore.load(paths).linkSchemes, .none)
+  }
+
   func testParsesEveryForm() throws {
     XCTAssertEqual(try parsed([]), .show)
     XCTAssertEqual(try parsed(["get", "edit-mode"]), .get(.editMode))
@@ -150,6 +167,7 @@ final class ConfigCLITests: XCTestCase {
       agent-pairing opener  (default)
       agent         claude  (default)
       review-style  standard  (default)
+      link-schemes  -  (default)
 
       Editor resolution: /login/bin/nvim ($VISUAL), neovim, live sync
       Detected editors: nvim (/login/bin/nvim), hx (/login/bin/hx)
