@@ -52,7 +52,7 @@ public struct HelpOverlay {
       ("Cmd-B  Cmd-I  Cmd-K", "Review mode, editing: bold, italic or link the selection or word"),
       ("U", "Remove the last review mark"),
       ("x", "Remove the review marks in the selection"),
-      ("w", "Speedy review: send one mark now, the one in the selection or else the last made; review stays on"),
+      ("w", "Speedy review on or off; in speedy, right after a mark or with one selected, send that mark"),
       (
         "s",
         "Send the marks and your edits to the agent as one pass (speedy: the marks only); review stays on, m ends it"

@@ -82,7 +82,9 @@ public func reviewGuide(hotkeys: [ReviewHotkey] = ReviewHotkeys.load()) -> Strin
 
     Speedy style. A review started with `termdown review --speedy FILE`, or with the `review-style` setting at
     `speedy`, sends no pass file. `termdown review --speedy FILE` on a review that is already on switches it to
-    speedy, keeping its marks; a plain `termdown review FILE` never switches it back. Marks arrive as a message starting
+    speedy, keeping its marks; a plain `termdown review FILE` never switches it back. The reviewer can also switch
+    between the two styles with `w` in the preview, so the next send may be either kind. Marks arrive as a message
+    starting
     `TermDown mark on @<draft>` or `TermDown marks on @<draft>`, one mark or several. It holds everything: each mark's
     number, type and line, the reviewer's note when there is one, and the quoted passage. Do not run this guide or open
     the edits file for it.

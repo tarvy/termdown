@@ -30,6 +30,14 @@ final class ReviewHostTests: XCTestCase {
     spin(until: { host.interaction.review.sending == .idle && host.queuedMarkSends.isEmpty })
   }
 
+  /// Selects `needle`, so a `w` in speedy review sends the mark on it.
+  func select(_ needle: String, in host: ViewerHost) throws {
+    let text = try XCTUnwrap(host.interaction.layout?.prepared.text)
+    let found = text.range(of: needle)
+    XCTAssertNotEqual(found.location, NSNotFound)
+    host.perform(host.interaction.setSelection(found.location..<(found.location + found.length)))
+  }
+
   func mark(_ needle: String, key: String, in host: ViewerHost) throws {
     let text = try XCTUnwrap(host.interaction.layout?.prepared.text)
     let found = text.range(of: needle)
@@ -180,8 +188,11 @@ final class ReviewHostTests: XCTestCase {
     XCTAssertEqual(host.interaction.review.marks.marks.map(\.type), ["delete"])
     XCTAssertEqual(fixture.status, "Mark sent to claude: 1 mark left")
 
+    // w alone would turn speedy off; with the mark in the selection it sends that one.
+    try select("quick", in: host)
     send("w", in: host)
     XCTAssertTrue(host.interaction.review.isOn, "review stays on with no marks left")
+    XCTAssertTrue(host.interaction.speedyOn)
     XCTAssertEqual(fixture.status, "Mark sent to claude: no marks left")
     let submits = try logRecords(review).filter { $0["event"] == nil }
     XCTAssertEqual(submits.map { $0["pass"] as? Int }, [1, 2])
@@ -433,7 +444,9 @@ final class ReviewHostTests: XCTestCase {
     type("\u{1b}", into: host)
     spin(until: { host.interaction.edit == nil })
     XCTAssertNotEqual(host.interaction.source, Self.draft, "the hand edit is saved")
+    try select("second", in: host)
     send("w", in: host)
+    try select("quick", in: host)
     send("w", in: host)
     let submits = try logRecords(review).filter { $0["event"] == nil }
     XCTAssertEqual(submits.count, 2)

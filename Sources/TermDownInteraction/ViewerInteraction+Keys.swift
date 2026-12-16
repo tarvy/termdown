@@ -80,6 +80,8 @@ extension ViewerInteraction {
     if let remote, let message = Self.remoteGateMessage(for: key, host: remote.host) {
       return show(message, kind: .info, at: now)
     }
+    let justMarked = viewMarkJustMade
+    viewMarkJustMade = false
     if review.sending == .batch, Self.changesMarks(key) { return show(Self.sendingMessage, kind: .info, at: now) }
     let view = geometry.contentHeight
     switch key {
@@ -144,7 +146,7 @@ extension ViewerInteraction {
     case .char("U"): return removeLastMark(at: now)
     case .char("x"): return removeSelectedMarks(at: now)
     case .char("s"): return submitReview(at: now)
-    case .char("w"): return sendOneMark(at: now)
+    case .char("w"): return speedyKey(justMarked: justMarked, at: now)
     case .char("D"): return showChanges(at: now)
     default: return []
     }

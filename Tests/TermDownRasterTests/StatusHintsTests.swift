@@ -476,7 +476,7 @@ final class StatusHintsTests: XCTestCase {
     }
     let wide = try XCTUnwrap(layout(2900))
     XCTAssertEqual(wide.items.first?.label?.string, "Delete")
-    XCTAssertEqual(wide.trailer.string, "2 marks   M list   U undo   x clear   D changes   s send")
+    XCTAssertEqual(wide.trailer.string, "2 marks   M list   U undo   x clear   D changes   w speedy   s send")
     let middle = try XCTUnwrap(layout(1200))
     XCTAssertEqual(middle.items.map { $0.label?.string }, abbreviations)
     let narrow = try XCTUnwrap(layout(640))
@@ -546,21 +546,21 @@ final class StatusHintsTests: XCTestCase {
   func testTheReviewTrailerSaysSendingWhileASendIsOnItsWay() {
     XCTAssertEqual(
       StatusBar.reviewTrailers(marks: 2, sending: true).first,
-      "sending…   2 marks   M list   U undo   x clear   D changes   s send")
+      "sending…   2 marks   M list   U undo   x clear   D changes   w speedy   s send")
     XCTAssertEqual(
-      StatusBar.reviewTrailers(marks: 2).first, "2 marks   M list   U undo   x clear   D changes   s send")
+      StatusBar.reviewTrailers(marks: 2).first, "2 marks   M list   U undo   x clear   D changes   w speedy   s send")
   }
 
   func testSpeedyReviewShowsItsTagAndTheSendOneKey() {
     XCTAssertEqual(StatusBar.reviewBadgeText, "IR")
     XCTAssertEqual(StatusBar.speedyBadgeText, "Speedy")
     let speedy = StatusBar.reviewTrailers(marks: 2, speedy: true)
-    XCTAssertEqual(speedy.first, "2 marks   M list   U undo   x clear   D changes   w send one   s send all")
+    XCTAssertEqual(speedy.first, "2 marks   M list   U undo   x clear   D changes   w speedy off   s send all")
     XCTAssertEqual(speedy.last, "2   w   s")
     XCTAssertEqual(StatusBar.reviewTrailers(marks: 2, speedy: true, sending: true).last, "sending…   2   w   s")
     XCTAssertEqual(
       HelpOverlay.entries(editMode: .split).first { $0.keys == "w" }?.action,
-      "Speedy review: send one mark now, the one in the selection or else the last made; review stays on")
+      "Speedy review on or off; in speedy, right after a mark or with one selected, send that mark")
     XCTAssertTrue(
       HelpOverlay.entries(editMode: .split).first { $0.keys == "9" }?.action.contains("Ctrl-Enter records and sends")
         == true)
@@ -577,5 +577,37 @@ final class StatusHintsTests: XCTestCase {
     XCTAssertEqual(speedy.footerLines(width: 4000), [MarksList.speedyFooter])
     let standard = MarksList(content: MarksListContent(rows: [row], pass: 1), backingScale: 2)
     XCTAssertEqual(standard.footerLines(width: 4000), [MarksList.footer])
+  }
+
+  // MARK: Speedy review's badge
+
+  private func drawSpeedy(flame: Int?) throws -> RasterBitmap {
+    let content = StatusBarContent(
+      fileName: "draft.md", folder: nil, progress: ScrollProgress(start: 0, fraction: 0),
+      review: ReviewBarContent(legend: [], marks: 0, speedy: true, flame: flame))
+    let bitmap = try XCTUnwrap(RasterBitmap(width: 900, height: 44))
+    let rect = CGRect(x: 0, y: 0, width: 900, height: 44)
+    StatusBar(palette: palette, backingScale: 2).draw(content, in: rect, bitmap: bitmap)
+    return bitmap
+  }
+
+  private func pixels(_ bitmap: RasterBitmap, near color: RGB) -> [Int] {
+    var found: [Int] = []
+    for y in 0..<44 {
+      for x in 0..<200 where bitmap.pixel(x: x, y: y).map({ $0.distance(to: color.pixel) < 40 }) == true {
+        found.append(y * 200 + x)
+      }
+    }
+    return found
+  }
+
+  func testTheSpeedyBadgeIsRedWithAFlameThatFlickers() throws {
+    let first = try drawSpeedy(flame: 0)
+    XCTAssertGreaterThan(pixels(first, near: StatusBar.speedyBadgeFill).count, 100, "a red pill")
+    let flame = pixels(first, near: StatusBar.flameOuter)
+    XCTAssertGreaterThan(flame.count, 10, "a flame in it")
+    XCTAssertGreaterThan(pixels(first, near: StatusBar.flameInner).count, 3, "with a yellow core")
+    let next = try drawSpeedy(flame: 1)
+    XCTAssertNotEqual(pixels(next, near: StatusBar.flameOuter), flame, "the next frame flickers")
   }
 }

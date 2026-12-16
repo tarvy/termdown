@@ -263,3 +263,19 @@ extension RGB {
     self.init(r + offset, g + offset, b + offset)
   }
 }
+
+extension RenderPalette {
+  /// How far speedy review pulls the document's text toward red.
+  public static let speedyTint = 0.35
+
+  /// The palette while speedy review is on: body text, headings and muted text take a slight red, so the mode shows at
+  /// a glance. Everything else stays as the theme drew it.
+  public func speedyTinted() -> RenderPalette {
+    let red = dark ? RGB(hex: 0xff5c5c) : RGB(hex: 0xc81e1e)
+    var tinted = self
+    tinted.text = text.mixed(with: red, Self.speedyTint)
+    tinted.headingText = headingText.mixed(with: red, Self.speedyTint)
+    tinted.mutedText = mutedText.mixed(with: red, Self.speedyTint)
+    return tinted
+  }
+}

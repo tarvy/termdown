@@ -106,7 +106,7 @@ extension ViewerInteraction {
     return [.redrawStatusBar]
   }
 
-  static let reviewNowSpeedyMessage = "Review is now speedy: w sends one, s sends all"
+  static let reviewNowSpeedyMessage = "Speedy on: s sends all, w turns speedy off"
 
   /// `termdown review` for the file already shown: start review the way `m` does. With no agent connected the request
   /// waits and starts when one is chosen; with several and no choice it asks which. A request that cannot start drops
@@ -173,7 +173,7 @@ extension ViewerInteraction {
     return [.reviewLaunched] + show("Review on: select text, then 1-9 to mark, s to send", kind: .info, at: now)
   }
 
-  static let speedyReviewOnMessage = "Speedy review on: select text, then 1-9 to mark, w sends one, s sends all"
+  static let speedyReviewOnMessage = "Speedy review on: select text, then 1-9 to mark, s sends all, w turns speedy off"
 
   /// The host's `review-style` setting, read as review turns on. A `termdown review --speedy` request for this review
   /// wins, and is spent.
@@ -300,6 +300,7 @@ extension ViewerInteraction {
       editMarkJustMade = true
       spent = syncEditOverlay(reveal: false)
     } else {
+      viewMarkJustMade = true
       spent = setSelection(nil)
     }
     return markRedraws([range]) + spent + show("\(hotkey.label): \(marksCount)", kind: .info, at: now)
@@ -392,6 +393,27 @@ extension ViewerInteraction {
   }
 
   static let speedyOnlyMessage = "w sends one mark in speedy review; s sends the pass"
+  static let speedyOffMessage = "Speedy off: review stays on, s sends a pass, w turns speedy back on"
+
+  /// `w` while viewing: speedy review on or off. Off, it starts a speedy review the way `termdown review --speedy`
+  /// does, or switches a standard review to speedy with its marks kept. On, it sends one mark when pressed right after
+  /// a mark or with a mark in the selection, and otherwise turns speedy off; review stays on, with its marks.
+  mutating func speedyKey(justMarked: Bool, at now: UInt64) -> [InteractionEffect] {
+    guard speedyOn else {
+      reviewStyleRequest = .speedy
+      return requestReview(at: now)
+    }
+    let marks = review.marks.marks
+    let selected = reviewSelection.map { range in marks.filter { $0.range.overlaps(range) } } ?? []
+    if justMarked || !selected.isEmpty { return sendOneMark(at: now) }
+    // A send on its way was made in speedy style and lands as one, so the style waits for it.
+    if review.sending != .idle { return show(Self.sendingMessage, kind: .info, at: now) }
+    review.style = .standard
+    // An open marks list says whether `w` sends from it, so it is rebuilt.
+    let listed: [InteractionEffect] = marksList == nil ? [] : [.redrawAll]
+    refreshMarksList()
+    return listed + [.redrawStatusBar] + show(Self.speedyOffMessage, kind: .info, at: now)
+  }
 
   /// `w`: in speedy review, send one mark now: one in the selection (the latest pressed), else the last made.
   mutating func sendOneMark(at now: UInt64) -> [InteractionEffect] {
