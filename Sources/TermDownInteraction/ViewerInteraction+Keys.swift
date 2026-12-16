@@ -352,7 +352,7 @@ extension ViewerInteraction {
 
   mutating func setFocus(_ item: Focusable?, fromPointer: Bool = false) -> [InteractionEffect] {
     guard let layout else { return [] }
-    let ring = fromPointer ? nil : item.flatMap { ring(for: $0, in: layout) }
+    let ring: FocusRing? = fromPointer ? nil : item.flatMap { self.ring(for: $0, in: layout) }
     guard item != focus || ring != overlay.focus else { return [] }
     var effects: [InteractionEffect] = []
     if overlay.focus != nil, let rect = focusRedrawRect(focus, in: layout) { effects.append(.redraw(rect)) }
