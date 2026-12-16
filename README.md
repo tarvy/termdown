@@ -25,7 +25,8 @@
 
 - macOS 14 or later
 - Rex
-- Xcode Command Line Tools with Swift 6 (Xcode 16 or later CLT). The formula builds from source.
+- Xcode Command Line Tools with Swift 6.2 or later. The formula builds from source.
+- Apple silicon or Intel. Every change is built on both before it is merged.
 
 ## Install
 
