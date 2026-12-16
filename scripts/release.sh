@@ -87,7 +87,9 @@ class Termdown < Formula
               '$cmark_line',
               '.package(path: "vendor/swift-cmark")'
     rm "Package.resolved"
-    system "swift", "build", "--disable-sandbox", "-c", "release"
+    # Swift Build, the default build system in recent Swift, runs clang with a cleaned environment that
+    # Homebrew's compiler shims refuse, so the build fails with no message. Keep the native one.
+    system "swift", "build", "--disable-sandbox", "-c", "release", "--build-system", "native"
     bin.install ".build/release/termdown"
     libexec.install ".build/release/termdown_TermDownRender.bundle"
     libexec.install ".build/release/termdown_TermDownMermaid.bundle"
